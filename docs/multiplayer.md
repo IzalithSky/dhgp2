@@ -21,6 +21,10 @@ Use separate traffic channels for input, snapshots, and reliable session or enti
 
 ## First implementation
 
-The server simulates at 60 Hz and publishes full snapshots at 20 Hz. Each snapshot includes the recipient's acknowledged input sequence. Clients resend a bounded window of unacknowledged commands. After briefly waiting for a gap, the server advances to the next available sequence. It simulates neutral input whenever it has no command to consume. Reliable messages carry membership, and input and snapshots travel on separate ordered-unreliable channels. The local client restores the authoritative position, velocity, ground contact, jump latch, and pad occupancy before replaying pending moves. Remote actors and active projectiles interpolate between recent snapshots.
+The server simulates at 60 Hz and publishes full snapshots at 20 Hz. Each snapshot includes the recipient's acknowledged input sequence. Reliable messages carry membership, and input and snapshots travel on separate ordered-unreliable channels. Each command reports the selected weapon independently of any fire press.
 
-Movement collides with the static arena. Server combat queries can hit player and AI bodies. Attack checks use current server positions, and eliminated actors respawn at their starting position after two seconds.
+Clients resend up to ten recent unacknowledged commands. The server waits up to two ticks for a gap, coasting with neutral input while preserving crouch and the jump latch. If the backlog exceeds ten ticks, the server keeps the newest three commands and any earlier moves back to the first jump or attack press within the resend window. Older presses expire. Recovery still runs at most one movement step per player per tick.
+
+The local client restores the authoritative position, velocity, ground contact, crouch, jump latch, and pad occupancy before replaying pending moves through the same motor as the server. Remote actors and active projectiles interpolate between recent snapshots.
+
+Movement collides with the arena and living actors. The predicting client uses the latest authoritative hulls for other actors during replay. Attack checks use current server positions. Falling below the arena eliminates an actor. Eliminated actors respawn at their starting position after two seconds when it is clear. Snapshots carry a life number so clients snap to the new position even if they missed the death snapshot.

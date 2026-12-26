@@ -1,10 +1,13 @@
 extends Node
 
 const Bindings = preload("res://ui/bindings.gd")
+const ViewSettings = preload("res://ui/view_settings.gd")
+const Weapon = preload("res://game/weapon.gd")
 const Session = preload("res://game/session.gd")
 const Command = preload("res://game/command.gd")
 const Motor = preload("res://game/motor.gd")
 
+const JOIN_CONFIG := "user://join.cfg"
 const INK := Color("#e5eef6")
 const MUTED := Color("#a9bfce")
 const ACCENT := Color("#ffbd7e")
@@ -12,6 +15,7 @@ const WEAPONS := ["", "Hitscan", "Projectile", "Melee"]
 
 var session: Session
 var camera: Camera3D
+var view_weapon: Weapon
 var layer: CanvasLayer
 var backdrop: ColorRect
 var center: CenterContainer
@@ -25,9 +29,14 @@ var port_edit: SpinBox
 var notice: Label
 
 var bindings := Bindings.new()
+var view_settings := ViewSettings.new()
+var zoom_weight := 0.0
+var default_fov_input: SpinBox
+var zoom_fov_input: SpinBox
 var page := ""
-var binding_return := ""
+var submenu_return := "main"
 var waiting_for := ""
+var waiting_slot := -1
 var binding_buttons := {}
 var launch_address := ""
 var launch_port := Session.DEFAULT_PORT
@@ -62,12 +71,20 @@ func _ready() -> void:
 			get_tree().quit(1)
 		return
 	bindings.load_saved()
+	view_settings.load_saved()
+	var config := ConfigFile.new()
+	if config.load(JOIN_CONFIG) == OK:
+		launch_address = str(config.get_value("join", "address", ""))
 	session.local_input = _command
 	session.entered.connect(_entered)
 	session.ended.connect(_ended)
 	camera = Camera3D.new()
-	camera.fov = 88
+	camera.keep_aspect = Camera3D.KEEP_WIDTH
+	camera.fov = view_settings.normal_fov
 	add_child(camera)
+	view_weapon = Weapon.new()
+	camera.add_child(view_weapon)
+	view_weapon.hide()
 	_build_canvas()
 	_show("main")
 
@@ -99,8 +116,8 @@ func _build_canvas() -> void:
 	theme.set_type_variation("BindingButton", "Button")
 	for state in ["normal", "hover", "pressed", "focus"]:
 		var compact: StyleBoxFlat = theme.get_stylebox(state, "Button").duplicate()
-		compact.content_margin_top = 3
-		compact.content_margin_bottom = 3
+		compact.content_margin_top = 2
+		compact.content_margin_bottom = 2
 		theme.set_stylebox(state, "BindingButton", compact)
 	theme.set_stylebox("panel", "PanelContainer", _style(Color("#101f2d"), Color("#426073")))
 	theme.set_stylebox("normal", "LineEdit", _style(Color("#162735"), Color("#537184")))
@@ -148,8 +165,11 @@ func _hud_panel(anchor: int, offset: Vector2) -> Label:
 
 
 func _show(next: String) -> void:
+	if page == "join":
+		_remember_join_address()
 	page = next
 	waiting_for = ""
+	waiting_slot = -1
 	binding_buttons.clear()
 	attacks.clear()
 	jump_edge = false
@@ -168,7 +188,10 @@ func _show(next: String) -> void:
 	center.add_child(panel)
 	var inset := MarginContainer.new()
 	for side in ["left", "right", "top", "bottom"]:
-		inset.add_theme_constant_override("margin_" + side, 20)
+		var margin := 20
+		if next == "bindings" and side in ["top", "bottom"]:
+			margin = 12
+		inset.add_theme_constant_override("margin_" + side, margin)
 	panel.add_child(inset)
 	menu = VBoxContainer.new()
 	menu.add_theme_constant_override("separation", 8)
@@ -180,7 +203,9 @@ func _show(next: String) -> void:
 			_button("Singleplayer", "Singleplayer", _start.bind(Session.Mode.SINGLEPLAYER))
 			_button("Host", "Host", _show.bind("host"))
 			_button("Join", "Join", _show.bind("join"))
-			_button("KeyBindings", "Key Bindings", _show.bind("bindings"))
+			_button("KeyBindings", "Key Bindings", _open_submenu.bind("bindings"))
+			_button("Settings", "Settings", _open_submenu.bind("settings"))
+			_button("Exit", "Exit Game", _exit_game)
 		"host", "join":
 			_title("Host Session" if next == "host" else "Join Session", "Test Arena")
 			if next == "join":
@@ -210,27 +235,45 @@ func _show(next: String) -> void:
 		"pause":
 			_title("Game Menu", "Test Arena  /  Session running")
 			_button("Resume", "Resume", _show.bind(""))
-			_button("KeyBindings", "Key Bindings", _show.bind("bindings"))
-			_button("Leave", "Leave Session", session.stop)
+			_button("KeyBindings", "Key Bindings", _open_submenu.bind("bindings"))
+			_button("Settings", "Settings", _open_submenu.bind("settings"))
+			_button("Leave", "Leave Session", session.leave)
+			_button("Exit", "Exit Game", _exit_game)
 		"bindings":
-			_title("Key Bindings", "Select an action, then press a key or mouse button.")
+			_title("Key Bindings", "Choose a slot, then press a key, click, or scroll.")
 			var grid := GridContainer.new()
-			grid.columns = 2
-			grid.add_theme_constant_override("h_separation", 18)
+			grid.columns = 3
+			grid.add_theme_constant_override("h_separation", 16)
+			grid.add_theme_constant_override("v_separation", 3)
 			menu.add_child(grid)
+			for heading in ["Action", "Primary", "Alternate"]:
+				var label := Label.new()
+				label.text = heading
+				label.add_theme_color_override("font_color", MUTED)
+				grid.add_child(label)
 			for action in Bindings.LABELS:
 				var label := Label.new()
 				label.text = Bindings.LABELS[action]
 				grid.add_child(label)
-				var button := Button.new()
-				button.name = action
-				button.theme_type_variation = "BindingButton"
-				button.text = bindings.description(action)
-				button.custom_minimum_size = Vector2(134, 34)
-				button.pressed.connect(_capture.bind(action))
-				grid.add_child(button)
-				binding_buttons[action] = button
-			_button("Back", "Back", _back_from_bindings)
+				var buttons: Array[Button] = []
+				for slot in range(Bindings.SLOTS):
+					var button := Button.new()
+					button.name = "%s%d" % [action, slot + 1]
+					button.theme_type_variation = "BindingButton"
+					button.text = bindings.description(action, slot)
+					button.custom_minimum_size = Vector2(126, 26)
+					button.pressed.connect(_capture.bind(action, slot))
+					grid.add_child(button)
+					buttons.append(button)
+				binding_buttons[action] = buttons
+			_label("While binding, Esc cancels and Backspace clears the slot.", MUTED)
+			_button("Back", "Back", _back)
+		"settings":
+			_title("Settings", "Horizontal field of view")
+			default_fov_input = _fov_setting("DefaultFov", "Default FOV", view_settings.normal_fov)
+			zoom_fov_input = _fov_setting("ZoomFov", "Held zoom FOV", view_settings.zoom_fov)
+			_button("Apply", "Apply", _save_view_settings)
+			_button("Back", "Back", _back)
 	notice = _label(message, ACCENT)
 	notice.visible = not message.is_empty()
 
@@ -261,23 +304,71 @@ func _button(id: String, caption: String, callback: Callable) -> void:
 	menu.add_child(button)
 	if id in ["Singleplayer", "Resume", "StartHost", "Cancel"]:
 		button.grab_focus()
-	if id == "KeyBindings":
-		var origin := page
-		button.pressed.connect(func(): binding_return = origin)
 
 
-func _capture(action: String) -> void:
+func _open_submenu(next: String) -> void:
+	submenu_return = page
+	_show(next)
+
+
+func _capture(action: String, slot: int) -> void:
 	waiting_for = action
-	for name in binding_buttons:
-		binding_buttons[name].text = "Press input…" if name == action else bindings.description(name)
+	waiting_slot = slot
+	_refresh_binding_buttons()
 
 
-func _back_from_bindings() -> void:
+func _refresh_binding_buttons() -> void:
+	for binding in binding_buttons:
+		for slot in range(Bindings.SLOTS):
+			var listening: bool = binding == waiting_for and slot == waiting_slot
+			binding_buttons[binding][slot].text = "Press input…" if listening else bindings.description(binding, slot)
+
+
+func _fov_setting(id: String, caption: String, value: float) -> SpinBox:
+	_label(caption, MUTED)
+	var setting := SpinBox.new()
+	setting.name = id
+	setting.min_value = ViewSettings.MIN_FOV
+	setting.max_value = ViewSettings.MAX_FOV
+	setting.step = 0.5
+	setting.suffix = "°"
+	setting.value = value
+	menu.add_child(setting)
+	return setting
+
+
+func _save_view_settings() -> void:
+	var result := view_settings.save(default_fov_input.value, zoom_fov_input.value)
+	if result == OK:
+		zoom_fov_input.value = view_settings.zoom_fov
+		notice.text = "Settings saved."
+		notice.show()
+	else:
+		_error("Could not save settings. " + error_string(result))
+
+
+func _back() -> void:
 	message = ""
-	_show(binding_return)
+	_show(submenu_return)
 
 
-func _start(mode: int) -> void:
+func _exit_game() -> void:
+	if session.mode != Session.Mode.CLOSED:
+		session.stop()
+	get_tree().quit()
+
+
+func _escape() -> void:
+	match page:
+		"": _show("pause")
+		"pause": _show("")
+		"host", "join": _show("main")
+		"bindings", "settings": _back()
+		"connecting": session.stop()
+		"main": _exit_game()
+
+
+func _start(mode: Session.Mode) -> void:
 	if mode == Session.Mode.HOST:
 		launch_port = int(port_edit.value)
 	var result := session.start_server(mode, launch_port)
@@ -285,8 +376,25 @@ func _start(mode: int) -> void:
 		_error("Could not start the session. " + error_string(result))
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and page == "join":
+		_remember_join_address()
+
+
+func _remember_join_address() -> void:
+	var value := address.text.strip_edges()
+	if value == launch_address:
+		return
+	launch_address = value
+	var config := ConfigFile.new()
+	config.set_value("join", "address", launch_address)
+	var result := config.save(JOIN_CONFIG)
+	if result != OK:
+		push_warning("Could not save the Join address. " + error_string(result))
+
+
 func _connect_to_host() -> void:
-	launch_address = address.text.strip_edges()
+	_remember_join_address()
 	launch_port = int(port_edit.value)
 	if launch_address.is_empty():
 		_error("Enter a server address.")
@@ -311,57 +419,60 @@ func _entered() -> void:
 	pitch = 0.0
 	profile = Motor.Profile.VQ3
 	weapon = 1
+	zoom_weight = 0.0
 	_show("")
 
 
 func _ended(reason: String) -> void:
 	message = reason
+	view_weapon.hide()
 	_show("main")
 
 
 func _refresh_help() -> void:
-	hud_help.text = "%s  /  %s  /  %s   attacks    %s   profile    %s   menu" % [
+	hud_help.text = "%s / %s / %s   attacks    %s   zoom    %s   crouch    %s   profile    Esc   menu" % [
 		bindings.description("hitscan"), bindings.description("projectile"), bindings.description("melee"),
-		bindings.description("profile"), bindings.description("menu")]
+		bindings.description("zoom"), bindings.description("crouch"), bindings.description("profile")]
 
 
 func _input(event: InputEvent) -> void:
-	if waiting_for.is_empty():
+	if not session or not camera:
 		return
-	var code := 0
-	if event is InputEventKey and event.pressed and not event.echo:
-		code = event.physical_keycode
-		if code == 0:
-			code = event.keycode
-	elif event is InputEventMouseButton and event.pressed:
-		code = -event.button_index
-	if code != 0:
+	if not waiting_for.is_empty():
+		if event is InputEventKey and event.pressed and not event.echo:
+			var code: int = event.physical_keycode if event.physical_keycode else event.keycode
+			_finish_capture(code, code == KEY_ESCAPE)
+		elif event is InputEventMouseButton and event.pressed:
+			_finish_capture(-event.button_index, false)
+		return
+	var escape: bool = event is InputEventKey and event.pressed and not event.echo and (
+		event.physical_keycode == KEY_ESCAPE or event.keycode == KEY_ESCAPE)
+	if escape or (page in ["", "pause"] and event.is_action_pressed("menu")):
 		get_viewport().set_input_as_handled()
-		var result := bindings.rebind(waiting_for, code)
+		_escape()
+
+
+func _finish_capture(code: int, cancel: bool) -> void:
+	get_viewport().set_input_as_handled()
+	if not cancel:
+		var result := bindings.rebind(waiting_for, waiting_slot, 0 if code == KEY_BACKSPACE else code)
 		if result != OK:
 			_error("Could not save bindings. " + error_string(result))
 		else:
 			message = ""
 			notice.hide()
-		waiting_for = ""
-		for name in binding_buttons:
-			binding_buttons[name].text = bindings.description(name)
+	waiting_for = ""
+	waiting_slot = -1
+	_refresh_binding_buttons()
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not session or session.own == 0:
-		return
-	if event.is_action_pressed("menu"):
-		if page == "":
-			_show("pause")
-		elif page == "pause":
-			_show("")
-		return
-	if page != "":
+	if not session or session.own == 0 or page != "":
 		return
 	if event is InputEventMouseMotion:
-		yaw = wrapf(yaw - event.relative.x * 0.0023, -PI, PI)
-		pitch = clampf(pitch - event.relative.y * 0.0023, -Motor.PITCH_LIMIT, Motor.PITCH_LIMIT)
+		var look_scale := _zoom_sensitivity()
+		yaw = wrapf(yaw - event.relative.x * 0.0023 * look_scale, -PI, PI)
+		pitch = clampf(pitch - event.relative.y * 0.0023 * look_scale, -Motor.PITCH_LIMIT, Motor.PITCH_LIMIT)
 	elif event.is_action_pressed("hitscan"):
 		weapon = 1
 	elif event.is_action_pressed("projectile"):
@@ -369,7 +480,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("melee"):
 		weapon = 3
 	elif event.is_action_pressed("profile"):
-		profile = 1 - profile
+		profile = Motor.Profile.WARSOW_CLASSIC if profile == Motor.Profile.VQ3 else Motor.Profile.VQ3
 	elif event.is_action_pressed("jump"):
 		jump_edge = true
 	elif event.is_action_pressed("attack") and attacks.size() < 10:
@@ -382,21 +493,39 @@ func _command(seq: int) -> PackedFloat32Array:
 	var attack := 0
 	if page == "":
 		axis = Input.get_vector("left", "right", "forward", "back")
-		jump = jump_edge or Input.is_action_pressed("jump")
-		jump_edge = false
+		jump = bindings.is_held("jump")
 		if not attacks.is_empty():
 			attack = attacks.pop_front()
-	return Command.make(seq, axis, yaw, pitch, jump, profile, attack)
+	var crouch := page == "" and Input.is_action_pressed("crouch")
+	var command := Command.make(seq, axis, yaw, pitch, jump, profile, attack, jump_edge, crouch, weapon)
+	jump_edge = false
+	return command
 
 
-func _process(_delta: float) -> void:
+func _zoom_held() -> bool:
+	return page == "" and Input.is_action_pressed("zoom")
+
+
+func _zoom_sensitivity() -> float:
+	if not _zoom_held():
+		return 1.0
+	var size := get_viewport().get_visible_rect().size
+	var vertical := rad_to_deg(2.0 * atan(tan(deg_to_rad(camera.fov * 0.5)) * size.y / maxf(size.x, 1.0)))
+	return vertical / 75.0
+
+
+func _process(delta: float) -> void:
 	if not camera or session.own == 0:
 		return
 	camera.position = session.camera_position()
 	camera.rotation = Vector3(pitch, yaw, 0)
+	zoom_weight = move_toward(zoom_weight, 1.0 if _zoom_held() else 0.0, delta / ViewSettings.ZOOM_SECONDS)
+	camera.fov = lerpf(view_settings.normal_fov, view_settings.zoom_fov, zoom_weight)
 	var health := 100
 	if session.latest_rows.has(session.own):
 		health = session.latest_rows[session.own][3]
-	hud_status.text = "%s   |   %s   |   %s   |   %.1f m/s" % [
+	view_weapon.select(weapon)
+	view_weapon.visible = health > 0 and zoom_weight < 0.5
+	hud_status.text = "%s   |   %s   |   %s   |   %.1f m/s   |   %d FPS" % [
 		"%d HP" % health if health > 0 else "Respawning…", WEAPONS[weapon],
-		"VQ3" if profile == Motor.Profile.VQ3 else "CPM", session.local_speed()]
+		"VQ3" if profile == Motor.Profile.VQ3 else "CPM", session.local_speed(), Engine.get_frames_per_second()]

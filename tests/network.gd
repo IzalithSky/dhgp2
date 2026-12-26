@@ -1,6 +1,5 @@
 extends "res://tests/checks.gd"
 
-const Main = preload("res://ui/main.tscn")
 const Session = preload("res://game/session.gd")
 const Arena = preload("res://game/arena.gd")
 const Motor = preload("res://game/motor.gd")
@@ -10,9 +9,11 @@ const Link = preload("res://tests/udp_link.gd")
 var axis := Vector2.ZERO
 var heading := 0.0
 var jump := false
+var crouch := false
 var profile := 0
 var fire := 0
 var viewports: Array[SubViewport] = []
+var main_scene: PackedScene
 
 
 func _initialize() -> void:
@@ -20,6 +21,11 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	main_scene = load(ProjectSettings.get_setting("application/run/main_scene")) as PackedScene
+	check(main_scene != null, "load configured game scene for network endpoints")
+	if not main_scene:
+		finish("network")
+		return
 	var host_ui := _endpoint("Server")
 	var one := _endpoint("ClientOne")
 	var two := _endpoint("ClientTwo")
@@ -32,6 +38,10 @@ func _run() -> void:
 		check(false, "bind dedicated ENet server")
 		finish("network")
 		return
+	# Keep the bots running, outside aggro range of the two spawn slots.
+	# Otherwise the stationary second client dies during the movement checks.
+	server.arena.actors[-1].motor.reset(Vector3(-25, 0.87, -4))
+	server.arena.actors[-2].motor.reset(Vector3(-25, 0.87, -10))
 	var link := Link.new()
 	root.add_child(link)
 	check(link.start(port) == OK, "bind delayed/lossy loopback link")
@@ -45,10 +55,45 @@ func _run() -> void:
 		finish("network")
 		return
 
+	for session in [server, first, second]:
+		var map := session.arena.get_node_or_null("TestMap") as Node3D
+		check(map != null and map.get_child_count() > 0, "each network endpoint runs the playable arena scene")
 	var first_id := first.own
 	var second_id := second.own
+	var selection := InputEventKey.new()
+	selection.physical_keycode = KEY_2
+	selection.pressed = true
+	var before_switch := server.arena.next_effect
+	one._unhandled_input(selection)
+	var sees_selection := func():
+		return (second.view.weapons.has(first_id)
+			and second.view.weapons[first_id].selected == Arena.Attack.PROJECTILE)
+	var switched := await _until(sees_selection, 60)
+	check(switched and server.arena.actors[first_id].weapon == Arena.Attack.PROJECTILE
+		and server.arena.next_effect == before_switch, "a weapon switch replicates through loss before firing")
+
+	# Let ENet continue to receive both command streams during a simulation hitch.
+	server.set_physics_process(false)
+	await frames(24)
+	server.set_physics_process(true)
+	await frames(30)
+	check(first.sequence - server.arena.actors[first_id].ack < 18
+		and second.sequence - server.arena.actors[second_id].ack < 12,
+		"server discards stale movement after a hitch on both direct and lossy connections")
 	first.local_input = _input_command
 	await frames(20)
+	crouch = true
+	await frames(26)
+	var player: Motor = server.arena.actors[first_id].motor
+	check(player.crouched and first.predicted.crouched and
+		second.view.weapons[first_id].position.y < Motor.EYE.y - 0.4,
+		"crouch reaches the server, predicting client and remote view through packet loss")
+	crouch = false
+	await frames(26)
+	check(not player.crouched and not first.predicted.crouched and
+		is_equal_approx(second.view.weapons[first_id].position.y, Motor.EYE.y),
+		"standing reaches both clients after crouch release")
+
 	axis = Vector2.UP
 	var peak := 0.0
 	var client_peak := 0.0
@@ -81,12 +126,23 @@ func _run() -> void:
 		check(hops >= 2 and not too_fast, "profile %d hops and remains capped under loss" % active_profile)
 		axis = Vector2.ZERO
 		jump = false
-		await frames(65)
+		await frames(90)
 		_converged(server, first, second, first_id)
 
-	# Place both players in a clear range slot and keep bots outside the engagement radius.
-	server.arena.actors[-1].motor.reset(Vector3(-25, 0.87, -4))
-	server.arena.actors[-2].motor.reset(Vector3(-25, 0.87, -10))
+	# Place both players in a clear range slot.
+	player.reset(Vector3(14, 0.87, 4))
+	var opponent: Motor = server.arena.actors[second_id].motor
+	opponent.reset(Vector3(14, 0.87, 1))
+	heading = 0.0
+	await frames(20)
+	axis = Vector2.UP
+	await frames(45)
+	check(player.position.z >= opponent.position.z + Motor.BODY_WIDTH - 0.02
+		and first.predicted.position.z >= opponent.position.z + Motor.BODY_WIDTH - 0.08
+		and player.position.z < opponent.position.z + Motor.BODY_WIDTH + 0.12,
+		"both authoritative and predicted motion stop at another player")
+	axis = Vector2.ZERO
+	await frames(20)
 	server.arena.actors[first_id].motor.reset(Vector3(14, 0.87, 4))
 	server.arena.actors[second_id].motor.reset(Vector3(14, 0.87, -3))
 	heading = 0.0
@@ -110,16 +166,28 @@ func _run() -> void:
 	_health(server, first, second, second_id, 14)
 	check(server.arena.next_effect == effect + 3, "redundant command sends create each attack only once")
 
+	fire = Arena.Attack.HITSCAN
+	var saw_death := await _until(func(): return not first.view.actors[second_id].visible, 40)
+	check(saw_death, "the remote player disappears when killed")
+	if saw_death:
+		var saw_respawn := await _until(func(): return first.view.actors[second_id].visible, 155)
+		var spawn: Vector3 = server.arena.actors[second_id].spawn
+		check(saw_respawn and first.view.actors[second_id].position.distance_to(spawn) < 0.10,
+			"the first visible multiplayer respawn frame is at the spawn point")
+
 	var menu_event := InputEventKey.new()
 	menu_event.physical_keycode = KEY_ESCAPE
 	menu_event.pressed = true
-	one._unhandled_input(menu_event)
+	one._input(menu_event)
 	var running := server.arena.tick_number
 	await frames(8)
 	check(server.arena.tick_number >= running + 7 and first.own == first_id, "game menu leaves multiplayer running")
 	_press(one, "Leave")
-	var left := await _until(func(): return not server.arena.actors.has(first_id) and not second.roster.has(first_id), 240)
-	check(left and one.page == "main", "leave removes player on server and other client")
+	var departed := func():
+		return (one.page == "main" and not server.arena.actors.has(first_id)
+			and not second.roster.has(first_id))
+	var left := await _until(departed, 240)
+	check(left, "leave removes player on server and other client")
 	if left:
 		_join(one, link.front.get_local_port())
 		var rejoined := await _until(func(): return first.own != 0 and second.roster.has(first.own), 240)
@@ -154,7 +222,7 @@ func _endpoint(name: String) -> Node:
 	root.add_child(viewport)
 	set_multiplayer(MultiplayerAPI.create_default_interface(), viewport.get_path())
 	viewports.append(viewport)
-	var ui := Main.instantiate()
+	var ui := main_scene.instantiate()
 	viewport.add_child(ui)
 	return ui
 
@@ -191,19 +259,19 @@ func _until(predicate: Callable, ticks: int) -> bool:
 
 
 func _input_command(seq: int) -> PackedFloat32Array:
-	var result := Command.make(seq, axis, heading, 0.0, jump, profile, fire)
+	var result := Command.make(seq, axis, heading, 0.0, jump, profile, fire, false, crouch)
 	fire = 0
 	return result
 
 
 func _converged(server: Session, first: Session, second: Session, id: int) -> void:
 	var at: Vector3 = server.arena.actors[id].motor.position
-	check(first.predicted.position.distance_to(at) < 0.08, "own predicted position converges to server")
+	check(first.predicted.position.distance_to(at) < 0.08, "own prediction %s converges to server %s" % [first.predicted.position, at])
 	var remote: Vector3 = second.view.actors[id].position if second.view.actors.has(id) else Vector3.INF
 	check(remote.distance_to(at) < 0.12, "remote interpolated position %s converges to server %s" % [remote, at])
 	check(first.ack > 0 and first.sequence - first.ack < 30, "client acknowledges current command stream")
 
 
 func _health(server: Session, first: Session, second: Session, id: int, amount: int) -> void:
-	check(server.arena.actors[id].health == amount and first.latest_rows[id][3] == amount
-		and second.latest_rows[id][3] == amount, "server and both clients agree on %d HP" % amount)
+	var hp := [server.arena.actors[id].health, first.latest_rows[id][3], second.latest_rows[id][3]]
+	check(hp == [amount, amount, amount], "server and both clients agree on %d HP, got %s" % [amount, hp])

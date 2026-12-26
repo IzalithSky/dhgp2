@@ -1,7 +1,12 @@
 extends CharacterBody3D
 
+const Command = preload("res://game/command.gd")
+
 enum Profile { VQ3, WARSOW_CLASSIC }
 
+const WORLD_LAYER := 1
+const ACTOR_LAYER := 2
+const SOLID_LAYERS := WORLD_LAYER | ACTOR_LAYER
 const DT := 1.0 / 60.0
 const RUN_SPEED := 9.6
 const SPEED_CAP := 16.0
@@ -10,6 +15,13 @@ const GRAVITY := 24.0
 const STEP_HEIGHT := 0.36
 const WALKABLE := 0.70
 const LAUNCH := Vector3(0, 8.5, -23)
+const BODY_WIDTH := 0.7
+const STANDING_HEIGHT := 1.7
+const CROUCH_HEIGHT := STANDING_HEIGHT * (40.0 / 56.0)
+const HEIGHT_CHANGE := STANDING_HEIGHT - CROUCH_HEIGHT
+const CROUCH_SPEED_SCALE := 0.25
+const CROUCH_STATE := 8
+const EYE_DROP := STANDING_HEIGHT * (14.0 / 56.0)
 const EYE := Vector3(0, 0.61, 0)
 const PITCH_LIMIT := 1.55
 
@@ -17,16 +29,43 @@ var grounded := false
 var ground_normal := Vector3.UP
 var jump_held := false
 var on_pad := false
+var crouched := false
+var hull: CollisionShape3D
+var solid_body: StaticBody3D
+var solid_hull: CollisionShape3D
+var headroom: PhysicsShapeQueryParameters3D
 
 
 func _ready() -> void:
-	collision_layer = 2
-	collision_mask = 1
-	var hull := CollisionShape3D.new()
+	collision_layer = 0
+	collision_mask = SOLID_LAYERS
+	hull = CollisionShape3D.new()
 	var box := BoxShape3D.new()
-	box.size = Vector3(0.7, 1.7, 0.7)
+	box.size = Vector3(BODY_WIDTH, STANDING_HEIGHT, BODY_WIDTH)
 	hull.shape = box
 	add_child(hull)
+
+	# Kinematic motion can defer its physics transform until the next step.
+	# Publish a static hull immediately for the next actor's sweep and weapon rays.
+	solid_body = StaticBody3D.new()
+	solid_body.collision_layer = ACTOR_LAYER
+	solid_body.collision_mask = 0
+	solid_hull = CollisionShape3D.new()
+	solid_hull.shape = box
+	solid_body.add_child(solid_hull)
+	add_child(solid_body)
+	add_collision_exception_with(solid_body)
+
+	var upper_hull := BoxShape3D.new()
+	upper_hull.size = Vector3(BODY_WIDTH, HEIGHT_CHANGE, BODY_WIDTH)
+	headroom = PhysicsShapeQueryParameters3D.new()
+	headroom.shape = upper_hull
+	headroom.collision_mask = collision_mask
+	headroom.exclude = [solid_body.get_rid()]
+
+
+func set_solid(active: bool) -> void:
+	solid_body.collision_layer = ACTOR_LAYER if active else 0
 
 
 func reset(at: Vector3) -> void:
@@ -36,10 +75,13 @@ func reset(at: Vector3) -> void:
 	ground_normal = Vector3.UP
 	jump_held = false
 	on_pad = false
+	_set_crouched(false)
+	solid_body.force_update_transform()
 
 
 func save_state() -> Array:
-	return [position, velocity, ground_normal, int(grounded) | (int(jump_held) << 1) | (int(on_pad) << 2)]
+	var flags := int(grounded) | (int(jump_held) << 1) | (int(on_pad) << 2) | int(crouched) * CROUCH_STATE
+	return [position, velocity, ground_normal, flags]
 
 
 func restore(state: Array) -> void:
@@ -50,6 +92,29 @@ func restore(state: Array) -> void:
 	grounded = bool(flags & 1)
 	jump_held = bool(flags & 2)
 	on_pad = bool(flags & 4)
+	_set_crouched(bool(flags & CROUCH_STATE))
+	solid_body.force_update_transform()
+
+
+func eye_position() -> Vector3:
+	return position + EYE - Vector3.UP * (EYE_DROP if crouched else 0.0)
+
+
+func _set_crouched(active: bool) -> void:
+	if crouched == active:
+		return
+	crouched = active
+	var box := hull.shape as BoxShape3D
+	box.size.y = CROUCH_HEIGHT if active else STANDING_HEIGHT
+	# Keep the bottom of both hulls at the same height relative to the body.
+	hull.position.y = -HEIGHT_CHANGE * 0.5 if active else 0.0
+	solid_hull.position.y = hull.position.y
+
+
+func _can_stand() -> bool:
+	var upper_center := global_position + Vector3.UP * (CROUCH_HEIGHT * 0.5)
+	headroom.transform = Transform3D(Basis.IDENTITY, upper_center)
+	return get_world_3d().direct_space_state.intersect_shape(headroom, 1).is_empty()
 
 
 static func accelerate(current: Vector3, wish: Vector3, speed: float, rate: float) -> Vector3:
@@ -61,26 +126,50 @@ static func horizontal(value: Vector3) -> Vector3:
 	return Vector3(value.x, 0, value.z)
 
 
-func tick(axis: Vector2, yaw: float, jump: bool, profile: int, pad: AABB, speed := RUN_SPEED) -> void:
+func apply_command(command: PackedFloat32Array, pad: AABB) -> void:
+	var buttons := int(command[5])
+	tick(Vector2(command[1], command[2]), command[3], bool(buttons & Command.JUMP_HELD),
+		int(command[6]), pad, RUN_SPEED, bool(buttons & Command.JUMP_PRESSED), bool(buttons & Command.CROUCH_HELD))
+
+
+func coast(profile: int, pad: AABB) -> void:
+	# A missing input packet is neither a new jump nor a release.
+	var latched := jump_held
+	tick(Vector2.ZERO, 0.0, false, profile, pad, RUN_SPEED, false, crouched)
+	jump_held = latched
+
+
+func tick(axis: Vector2, yaw: float, jump: bool, profile: int, pad: AABB, speed := RUN_SPEED, jump_press := false, crouch := false) -> void:
+	if crouch or (crouched and _can_stand()):
+		_set_crouched(crouch)
 	var classic := profile == Profile.WARSOW_CLASSIC
 	var flat := horizontal(velocity)
 	var speed_budget := maxf(SPEED_CAP, flat.length())
-	var jumping := grounded and jump and (classic or not jump_held)
-	jump_held = jump
+	var jumping := grounded and (jump_press or (jump and (classic or not jump_held)))
+	# Latch a held key only after takeoff. A fresh press in the air stays
+	# eligible for the first grounded tick, while a wheel pulse lasts one tick.
+	jump_held = jump and (jump_held or jumping)
 	if jumping:
 		velocity.y = JUMP_SPEED + (maxf(velocity.y, 0.0) if classic else 0.0)
 		grounded = false
 
 	var wish := Vector3(axis.x, 0, axis.y).rotated(Vector3.UP, yaw).normalized()
 	var wish_speed := minf(axis.length(), 1.0) * speed
+	var gravity_delta := 0.0
 	if grounded:
-		var length := flat.length()
+		if crouched:
+			wish_speed *= CROUCH_SPEED_SCALE
+		# Accelerate along the surface. Adding the rise on top of a full
+		# horizontal run speed creates a free boost at the crest of a ramp.
+		var along := velocity.slide(ground_normal)
+		var length := along.length()
 		var friction := 8.0 if classic else 6.0
 		var stop_speed := 0.4 if classic else 3.0
 		if length > 0.0:
-			flat *= maxf(0.0, length - maxf(length, stop_speed) * friction * DT) / length
-		speed_budget = maxf(SPEED_CAP, flat.length())
-		flat = accelerate(flat, wish, wish_speed, 12.0 if classic else 10.0)
+			along *= maxf(0.0, length - maxf(length, stop_speed) * friction * DT) / length
+		speed_budget = maxf(SPEED_CAP, horizontal(along).length())
+		var tangent := wish.slide(ground_normal).normalized()
+		flat = horizontal(accelerate(along, tangent, wish_speed, 12.0 if classic else 10.0))
 	else:
 		var rate := 1.0
 		if classic:
@@ -93,7 +182,8 @@ func tick(axis: Vector2, yaw: float, jump: bool, profile: int, pad: AABB, speed 
 		if classic and absf(axis.x) < 0.001 and flat.dot(wish) > 0.0:
 			var alignment := flat.normalized().dot(wish)
 			flat = flat.lerp(wish * flat.length(), 2.5 * alignment * alignment * DT).normalized() * flat.length()
-		velocity.y -= GRAVITY * DT
+		gravity_delta = GRAVITY * DT
+		velocity.y -= gravity_delta
 
 	# Input may steer or brake existing impulse speed. Apply a new pad impulse afterwards.
 	flat = flat.limit_length(speed_budget)
@@ -109,11 +199,14 @@ func tick(axis: Vector2, yaw: float, jump: bool, profile: int, pad: AABB, speed 
 	var collision_speed_limit := horizontal(velocity).length()
 	var can_step := grounded
 	var start := transform
-	var motion := velocity * DT
+	# Sweep with the mean vertical speed, retain the end-of-tick velocity.
+	var motion := (velocity + Vector3.UP * (gravity_delta * 0.5)) * DT
 	var collision := move_and_collide(motion)
 	grounded = false
-	if collision and can_step and collision.get_normal().y < WALKABLE and _step(start, motion):
-		collision = null
+	if collision and can_step and collision.get_normal().y < WALKABLE:
+		var obstacle := collision.get_collider() as CollisionObject3D
+		if obstacle and obstacle.collision_layer & WORLD_LAYER and _step(start, motion):
+			collision = null
 	for bounce in range(4):
 		if not collision:
 			break
@@ -131,13 +224,17 @@ func tick(axis: Vector2, yaw: float, jump: bool, profile: int, pad: AABB, speed 
 	if not grounded and (velocity.y <= 0.0 or can_step):
 		_find_floor(0.12 if can_step else 0.025)
 	var post_slide := horizontal(velocity)
+	# Walkable landings cannot turn fall speed into horizontal gain.
+	# On a steep face, gravity must still be able to slide us downhill.
+	if not grounded:
+		collision_speed_limit = maxf(collision_speed_limit, SPEED_CAP)
 	if post_slide.length() > collision_speed_limit:
-		# Landing and slope projection must not turn falling speed into horizontal gain.
 		post_slide = post_slide.limit_length(collision_speed_limit)
 		velocity.x = post_slide.x
 		velocity.z = post_slide.z
 	if grounded and velocity.y < 0.0:
-		velocity.y = 0.0
+		velocity.y = -post_slide.dot(ground_normal) / ground_normal.y
+	solid_body.force_update_transform()
 
 
 func _step(start: Transform3D, motion: Vector3) -> bool:
@@ -156,6 +253,8 @@ func _find_floor(distance: float) -> bool:
 	var motion := Vector3.DOWN * distance
 	var probe := move_and_collide(motion, true)
 	if not probe or probe.get_normal().y < WALKABLE:
+		return false
+	if velocity.y > 0.0 and velocity.dot(probe.get_normal()) > 0.3:
 		return false
 	move_and_collide(motion)
 	ground_normal = probe.get_normal()

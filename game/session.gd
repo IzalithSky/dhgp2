@@ -10,6 +10,7 @@ const Motor = preload("res://game/motor.gd")
 const View = preload("res://game/session_view.gd")
 const DEFAULT_PORT := 27020
 const CONNECT_TIMEOUT := 8.0
+const LEAVE_TIMEOUT := 2.0
 
 enum Mode { CLOSED, SINGLEPLAYER, HOST, DEDICATED, CLIENT }
 
@@ -17,6 +18,7 @@ var mode := Mode.CLOSED
 var arena: Arena
 var view: View
 var predicted: Motor
+var blockers: Dictionary[int, Motor] = {}
 var own := 0
 var local_input := Callable()
 var history: Array[PackedFloat32Array] = []
@@ -28,16 +30,17 @@ var server_tick := 0
 var pending_snapshot: Array = []
 var latest_rows := {}
 var connect_time := 0.0
+var leave_time := 0.0
 
 
 func _ready() -> void:
 	multiplayer.peer_connected.connect(_add_player)
 	multiplayer.peer_disconnected.connect(_remove_player)
 	multiplayer.connection_failed.connect(func(): stop("Could not connect to the server."))
-	multiplayer.server_disconnected.connect(func(): stop("Connection to the server lost."))
+	multiplayer.server_disconnected.connect(func(): stop("" if leave_time > 0.0 else "Connection to the server lost."))
 
 
-func start_server(kind: int, port := DEFAULT_PORT) -> Error:
+func start_server(kind: Mode, port := DEFAULT_PORT) -> Error:
 	if mode != Mode.CLOSED:
 		return ERR_ALREADY_IN_USE
 	if kind != Mode.SINGLEPLAYER:
@@ -48,7 +51,7 @@ func start_server(kind: int, port := DEFAULT_PORT) -> Error:
 		multiplayer.multiplayer_peer = peer
 	mode = kind
 	_create_arena()
-	arena.start()
+	arena.spawn_bots()
 	for id in arena.actors:
 		roster[id] = arena.actors[id].kind
 	if mode != Mode.DEDICATED:
@@ -72,7 +75,17 @@ func join(address: String, port := DEFAULT_PORT) -> Error:
 	return OK
 
 
+func leave() -> void:
+	if mode != Mode.CLIENT or own == 0:
+		stop()
+	elif leave_time <= 0.0:
+		# Keep polling ENet until the server acknowledges the disconnect.
+		leave_time = LEAVE_TIMEOUT
+		multiplayer.multiplayer_peer.disconnect_peer(1)
+
+
 func stop(reason := "") -> void:
+	leave_time = 0.0
 	mode = Mode.CLOSED
 	if multiplayer.has_multiplayer_peer():
 		multiplayer.multiplayer_peer.close()
@@ -83,6 +96,7 @@ func stop(reason := "") -> void:
 	arena = null
 	view = null
 	predicted = null
+	blockers.clear()
 	own = 0
 	sequence = 0
 	ack = 0
@@ -141,7 +155,7 @@ func welcome(id: int, spawn: Vector3, members: Dictionary) -> void:
 	roster = members
 	predicted = Motor.new()
 	arena.add_child(predicted)
-	predicted.collision_layer = 0
+	predicted.set_solid(false)
 	predicted.reset(spawn)
 	entered.emit()
 
@@ -171,6 +185,11 @@ func snapshot(tick: int, acknowledged: int, rows: Dictionary, projectiles: Dicti
 func _physics_process(delta: float) -> void:
 	if mode == Mode.CLOSED:
 		return
+	if leave_time > 0.0:
+		leave_time -= delta
+		if leave_time <= 0.0:
+			stop()
+		return
 	if mode == Mode.CLIENT and own == 0:
 		connect_time -= delta
 		if connect_time <= 0:
@@ -190,7 +209,7 @@ func _physics_process(delta: float) -> void:
 
 	if mode != Mode.CLIENT:
 		arena.tick()
-		if arena.tick_number % 3 == 0:
+		if arena.tick_number % Arena.SNAPSHOT_INTERVAL == 0:
 			_publish()
 
 
@@ -199,13 +218,9 @@ func _client_tick(command: PackedFloat32Array) -> void:
 	if history.size() > Command.WINDOW:
 		history.pop_front()
 	if latest_rows.has(own) and latest_rows[own][3] > 0:
-		_simulate(command)
+		predicted.apply_command(command, Map.PAD)
 	var batch := PackedFloat32Array()
-	# The first unacknowledged commands survive bursts longer than the rolling resend tail.
-	# A small tail also keeps the server aware of newer inputs if an old command was skipped.
-	var oldest := maxi(0, history.size() - (Command.HISTORY - 2))
-	for i in range(mini(oldest, 2)):
-		batch.append_array(history[i])
+	var oldest := maxi(0, history.size() - Command.HISTORY)
 	for i in range(oldest, history.size()):
 		batch.append_array(history[i])
 	inputs.rpc_id(1, batch)
@@ -219,27 +234,43 @@ func _reconcile() -> void:
 	pending_snapshot = []
 	while not history.is_empty() and history.front()[0] <= ack:
 		history.pop_front()
+	_sync_blockers()
 	if not latest_rows.has(own):
 		return
 	var row: Array = latest_rows[own]
 	predicted.restore(row[0])
 	if row[3] > 0:
 		for command in history:
-			_simulate(command)
+			predicted.apply_command(command, Map.PAD)
 
 
-func _simulate(command: PackedFloat32Array) -> void:
-	predicted.tick(Vector2(command[1], command[2]), command[3], bool(command[5]), int(command[6]), Map.PAD)
+func _sync_blockers() -> void:
+	for id in blockers.keys():
+		if not latest_rows.has(id) or latest_rows[id][3] <= 0:
+			var blocker := blockers[id]
+			blocker.set_solid(false)
+			blocker.queue_free()
+			blockers.erase(id)
+	for id in latest_rows:
+		var row: Array = latest_rows[id]
+		if id == own or row[3] <= 0:
+			continue
+		if not blockers.has(id):
+			var blocker := Motor.new()
+			arena.add_child(blocker)
+			blockers[id] = blocker
+		blockers[id].restore(row[0])
 
 
 func _publish() -> void:
 	var rows := {}
 	for id in arena.actors:
 		var actor := arena.actors[id]
-		rows[id] = [actor.motor.save_state(), actor.yaw, actor.pitch, actor.health, actor.profile]
+		rows[id] = [actor.motor.save_state(), actor.yaw, actor.pitch, actor.health, actor.profile, actor.weapon, actor.life]
 	var shots := {}
 	for id in arena.projectiles:
-		shots[id] = arena.projectiles[id][0]
+		var shot: Array = arena.projectiles[id]
+		shots[id] = [shot[0], shot[4], shot[5]]
 	if mode == Mode.HOST or mode == Mode.DEDICATED:
 		for id in spawn_slots:
 			if id != 1:
@@ -251,8 +282,8 @@ func _publish() -> void:
 
 func camera_position() -> Vector3:
 	if mode == Mode.CLIENT:
-		return predicted.position + Motor.EYE
-	return arena.actors[own].motor.position + Motor.EYE
+		return predicted.eye_position()
+	return arena.actors[own].motor.eye_position()
 
 
 func local_speed() -> float:

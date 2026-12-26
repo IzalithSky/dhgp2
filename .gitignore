@@ -5,6 +5,8 @@
 /export_credentials.cfg
 
 # Local configuration and logs
+/.performance/
+__pycache__/
 /.env
 /.env.*
 !/.env.example
@@ -15,3 +17,6 @@
 *.swp
 *~
 .DS_Store
+
+# Local source references (excluded from Godot by .gdignore)
+/references/

@@ -1,0 +1,158 @@
+extends "res://tests/checks.gd"
+
+const BASE_SIZE := Vector2i(1280, 720)
+
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+
+func _run() -> void:
+	var entry: String = ProjectSettings.get_setting("application/run/main_scene")
+	var result := change_scene_to_file(entry)
+	check(result == OK, "load the configured main scene")
+	if result != OK:
+		finish("game launch")
+		return
+	await scene_changed
+	await frames(2)
+	var game := current_scene
+	var singleplayer := game.find_child("Singleplayer", true, false) as Button
+	check(singleplayer != null and singleplayer.is_visible_in_tree(), "main menu shows Singleplayer")
+	check(root.content_scale_size == BASE_SIZE and root.content_scale_aspect == Window.CONTENT_SCALE_ASPECT_KEEP,
+		"window uses a 1280 × 720 reference size with a fixed aspect ratio")
+	if not singleplayer:
+		finish("game launch")
+		return
+
+	var rendered := DisplayServer.get_name() != "headless"
+	if rendered:
+		check(root.size == BASE_SIZE, "standalone window starts at the configured size")
+		await RenderingServer.frame_post_draw
+		check(_has_visible_content(root.get_texture().get_image()), "main menu renders visible content")
+		var bindings_button := game.find_child("KeyBindings", true, false) as Button
+		bindings_button.pressed.emit()
+		await RenderingServer.frame_post_draw
+		var panel := game.center.get_child(0) as Control
+		check(game.find_child("crouch1", true, false) != null
+			and root.get_visible_rect().encloses(panel.get_global_rect()),
+			"the rendered binding menu fits both crouch slots and navigation (%s within %s)" % [
+				panel.get_global_rect(), root.get_visible_rect()])
+		game.find_child("Back", true, false).pressed.emit()
+
+	_send_key(KEY_ENTER, true)
+	_send_key(KEY_ENTER, false)
+	await frames(5)
+	check(game.session.own == 1 and game.camera.is_current() and game.hud.is_visible_in_tree(),
+		"activate Singleplayer with Enter and enter the playable arena")
+	if game.session.own != 1:
+		finish("game launch")
+		return
+	var status := game.hud_status as Label
+	check(status.is_visible_in_tree() and status.text.ends_with(" FPS")
+		and status.text.trim_suffix(" FPS").rsplit(" ", false, 1)[-1].is_valid_int(),
+		"gameplay HUD shows a numeric FPS counter")
+
+	var standing_eye: float = game.session.camera_position().y
+	_send_key(KEY_CTRL, true)
+	await frames(8)
+	check(game.session.camera_position().y < standing_eye - 0.4,
+		"holding Ctrl crouches in the running game (eye %s, standing %s, action %s)" % [
+			game.session.camera_position().y, standing_eye, Input.is_action_pressed("crouch")])
+	_send_key(KEY_CTRL, false)
+	await frames(4)
+	check(absf(game.session.camera_position().y - standing_eye) < 0.04, "releasing Ctrl stands in open space")
+
+	var start: Vector3 = game.session.camera_position()
+	_send_key(KEY_W, true)
+	await frames(25)
+	_send_key(KEY_W, false)
+	check(game.session.camera_position().z < start.z - 0.7, "default forward key moves the player in the arena")
+	var jump_start: float = game.session.camera_position().y
+	_send_mouse(MOUSE_BUTTON_WHEEL_DOWN, true)
+	_send_mouse(MOUSE_BUTTON_WHEEL_DOWN, false)
+	await frames(8)
+	check(game.session.camera_position().y > jump_start + 0.3, "a single wheel-down pulse jumps")
+	check(game.view_weapon.receiver.shading_mode == BaseMaterial3D.SHADING_MODE_PER_PIXEL
+		and game.view_weapon.tip.material_override != game.view_weapon.receiver, "weapon placeholders use shaded materials")
+	check(game.view_weapon.muzzle.global_position.y < game.camera.position.y,
+		"visible weapon muzzle sits below the eye")
+	_send_mouse(MOUSE_BUTTON_RIGHT, true)
+	await create_timer(0.22).timeout
+	check(absf(game.camera.fov - 22.5) < 0.1 and game._zoom_sensitivity() < 0.4,
+		"holding zoom narrows FOV and scales look sensitivity")
+	_send_mouse(MOUSE_BUTTON_RIGHT, false)
+	await create_timer(0.22).timeout
+	check(absf(game.camera.fov - 90.0) < 0.1, "releasing zoom restores the default FOV")
+	if rendered:
+		await RenderingServer.frame_post_draw
+		check(_has_visible_content(root.get_texture().get_image()), "arena renders visible content")
+
+	_send_key(KEY_ESCAPE, true)
+	_send_key(KEY_ESCAPE, false)
+	await frames(2)
+	var resume := game.find_child("Resume", true, false) as Button
+	check(not status.is_visible_in_tree(), "the FPS counter hides with the gameplay HUD")
+	check(resume != null and resume.has_focus(), "Escape opens the game menu and focuses Resume")
+	if rendered:
+		var resized := Vector2i(1024, 768)
+		root.size = resized
+		await frames(4)
+		await RenderingServer.frame_post_draw
+		var frame := root.get_texture().get_image()
+		check(root.size == resized and _has_visible_content(frame),
+			"resized standalone window renders the game menu")
+		check(frame.get_width() * 9 == frame.get_height() * 16,
+			"4:3 window preserves a 16:9 render area, got %s" % frame.get_size())
+	_send_key(KEY_ENTER, true)
+	_send_key(KEY_ENTER, false)
+	await frames(3)
+	check(game.hud.is_visible_in_tree(), "resume returns to the running game")
+	_send_key(KEY_ESCAPE, true)
+	_send_key(KEY_ESCAPE, false)
+	await frames(2)
+	var leave := game.find_child("Leave", true, false) as Button
+	if leave:
+		leave.pressed.emit()
+	check(game.session.own == 0 and game.find_child("Exit", true, false) != null,
+		"Leave Session returns to a main menu with an Exit button")
+	var label := "rendered launch, resize and play" if rendered else "headless launch and play"
+	if failures > 0:
+		finish(label)
+		return
+	print("PASS: ", label)
+	# Let the ordinary main-menu shortcut terminate the actual process.
+	_send_key(KEY_ESCAPE, true)
+	_send_key(KEY_ESCAPE, false)
+	await frames(12)
+	check(false, "Escape on the main menu exits the game")
+	finish(label)
+
+
+func _send_key(code: Key, pressed: bool) -> void:
+	var event := InputEventKey.new()
+	event.keycode = code
+	event.physical_keycode = code
+	event.pressed = pressed
+	Input.parse_input_event(event)
+
+
+func _send_mouse(button_index: MouseButton, pressed: bool) -> void:
+	var event := InputEventMouseButton.new()
+	event.button_index = button_index
+	event.pressed = pressed
+	Input.parse_input_event(event)
+
+
+func _has_visible_content(frame: Image) -> bool:
+	var size := frame.get_size()
+	if size.x < 64 or size.y < 64:
+		return false
+	var corner := frame.get_pixelv(Vector2i(Vector2(size) * 0.125))
+	for row in range(2, 7):
+		for column in range(2, 7):
+			var point := Vector2i(Vector2(size) * Vector2(column, row) * 0.125)
+			var sample := frame.get_pixelv(point)
+			if not sample.is_equal_approx(corner):
+				return true
+	return false
