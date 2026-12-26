@@ -1,0 +1,16 @@
+# Source and licensing decisions
+
+## Technical base
+
+- **Movement** uses goose-moves as the reference for the test map, movement behavior, and regression cases. Its `VQ3` profile comes from Quake III and its `WARSOW_CLASSIC` profile supplies CPM-style movement via Warsow/qfusion. DHGP2 adds its own cap on speed gained from air strafing and bunnyhopping. [goose-moves](https://github.com/IzalithSky/goose-moves) · [Technical slice](game-design.md#test-scene-and-movement)
+- **Netcode** follows ioquake3's Quake III model for sequenced commands, server snapshots, client prediction, and reconciliation. Implement the gameplay layer in Godot with ENet as the transport. [ioquake3](https://github.com/ioquake/ioq3) · [Multiplayer design](multiplayer.md)
+
+## MIT release plan
+
+MIT remains the proposed license for DHGP2's original code. Use the references above to write independent implementations. goose-moves is GPL-3.0-only and the referenced ioquake3 code is GPL-covered. Recreate the needed goose-moves scene fixtures and tests unless MIT-compatible reuse rights are established for the specific files. Include the required Godot and third-party notices in distributed builds. [goose-moves license](https://github.com/IzalithSky/goose-moves#license) · [ioquake3 prediction file license](https://github.com/ioquake/ioq3/blob/main/code/cgame/cg_predict.c) · [Godot license guidance](https://docs.godotengine.org/en/stable/about/complying_with_licenses.html)
+
+## First playable arena
+
+The behavioral reference is goose-moves revision `da0b9efb68cbd0c02f4d59aa8a07b491cc48cd62`. The relevant paths are `scenes/primitive_test_level.tscn`, `docs/q3-movement.md`, `docs/q3-movement-extensions.md`, and the movement math, controller behavior, engine assumptions, uphill jump, and Warsow double-jump tests under `tests/`. The arena geometry, GDScript, and tests are original. Unity remains a roster reference under the revision recorded in [Prototype roster](prototype-roster.md).
+
+The recreated arena has block heights, steps, several ramps, kerbs, a launch lane, and a combat area. The VQ3 and CPM-style profiles share the motor and collision fixtures. CPM adds air steering, strafe acceleration, held jumps, and upward carry on ramps. This slice uses dry surfaces and a dedicated impulse pad.

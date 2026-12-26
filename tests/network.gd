@@ -1,0 +1,209 @@
+extends "res://tests/checks.gd"
+
+const Main = preload("res://ui/main.tscn")
+const Session = preload("res://game/session.gd")
+const Arena = preload("res://game/arena.gd")
+const Motor = preload("res://game/motor.gd")
+const Command = preload("res://game/command.gd")
+const Link = preload("res://tests/udp_link.gd")
+
+var axis := Vector2.ZERO
+var heading := 0.0
+var jump := false
+var profile := 0
+var fire := 0
+var viewports: Array[SubViewport] = []
+
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+
+func _run() -> void:
+	var host_ui := _endpoint("Server")
+	var one := _endpoint("ClientOne")
+	var two := _endpoint("ClientTwo")
+	var server: Session = host_ui.session
+	var first: Session = one.session
+	var second: Session = two.session
+
+	var port := _port()
+	if port == 0 or server.start_server(Session.Mode.DEDICATED, port) != OK:
+		check(false, "bind dedicated ENet server")
+		finish("network")
+		return
+	var link := Link.new()
+	root.add_child(link)
+	check(link.start(port) == OK, "bind delayed/lossy loopback link")
+	_join(one, link.front.get_local_port())
+	# Connect one first so it starts in the launch pad's lane.
+	await _until(func(): return first.own != 0, 240)
+	_join(two, port)
+	await _until(func(): return second.own != 0 and first.latest_rows.has(second.own), 240)
+	check(first.own != 0 and second.own != 0 and first.own != second.own, "dedicated server accepts two ENet clients")
+	if first.own == 0 or second.own == 0:
+		finish("network")
+		return
+
+	var first_id := first.own
+	var second_id := second.own
+	first.local_input = _input_command
+	await frames(20)
+	axis = Vector2.UP
+	var peak := 0.0
+	var client_peak := 0.0
+	for i in range(75):
+		await physics_frame
+		peak = maxf(peak, Motor.horizontal(server.arena.actors[first_id].motor.velocity).length())
+		client_peak = maxf(client_peak, first.local_speed())
+	axis = Vector2.ZERO
+	await frames(105)
+	check(peak > Motor.SPEED_CAP and client_peak > Motor.SPEED_CAP, "predicted and authoritative pad launch exceed the cap")
+	check(peak < 34.0 and client_peak < 34.0, "loss and replay never stack the launch impulse")
+	_converged(server, first, second, first_id)
+
+	for active_profile in range(2):
+		profile = active_profile
+		server.arena.actors[first_id].motor.reset(Vector3(-3, 0.85, 11))
+		heading = 0.0
+		await frames(20)
+		axis = Vector2(1, -1).normalized()
+		var hops := 0
+		var too_fast := false
+		var body := server.arena.actors[first_id].motor
+		for i in range(140):
+			var was_grounded: bool = body.grounded
+			heading = wrapf(heading + 0.055, -PI, PI)
+			jump = active_profile == 1 or i % 44 < 6
+			await physics_frame
+			hops += int(was_grounded and not body.grounded)
+			too_fast = too_fast or Motor.horizontal(body.velocity).length() > Motor.SPEED_CAP + 0.02
+		check(hops >= 2 and not too_fast, "profile %d hops and remains capped under loss" % active_profile)
+		axis = Vector2.ZERO
+		jump = false
+		await frames(65)
+		_converged(server, first, second, first_id)
+
+	# Place both players in a clear range slot and keep bots outside the engagement radius.
+	server.arena.actors[-1].motor.reset(Vector3(-25, 0.87, -4))
+	server.arena.actors[-2].motor.reset(Vector3(-25, 0.87, -10))
+	server.arena.actors[first_id].motor.reset(Vector3(14, 0.87, 4))
+	server.arena.actors[second_id].motor.reset(Vector3(14, 0.87, -3))
+	heading = 0.0
+	await frames(20)
+	var effect := server.arena.next_effect
+	fire = Arena.Attack.HITSCAN
+	await frames(26)
+	_health(server, first, second, second_id, 72)
+	fire = Arena.Attack.PROJECTILE
+	var saw_projectile := [false, false]
+	for i in range(45):
+		await physics_frame
+		saw_projectile[0] = saw_projectile[0] or not first.view.projectiles.is_empty()
+		saw_projectile[1] = saw_projectile[1] or not second.view.projectiles.is_empty()
+	_health(server, first, second, second_id, 36)
+	check(saw_projectile.all(func(seen: bool): return seen), "both clients display the authoritative projectile in flight")
+	server.arena.actors[second_id].motor.reset(Vector3(14, 0.87, 2.6))
+	await frames(15)
+	fire = Arena.Attack.MELEE
+	await frames(26)
+	_health(server, first, second, second_id, 14)
+	check(server.arena.next_effect == effect + 3, "redundant command sends create each attack only once")
+
+	var menu_event := InputEventKey.new()
+	menu_event.physical_keycode = KEY_ESCAPE
+	menu_event.pressed = true
+	one._unhandled_input(menu_event)
+	var running := server.arena.tick_number
+	await frames(8)
+	check(server.arena.tick_number >= running + 7 and first.own == first_id, "game menu leaves multiplayer running")
+	_press(one, "Leave")
+	var left := await _until(func(): return not server.arena.actors.has(first_id) and not second.roster.has(first_id), 240)
+	check(left and one.page == "main", "leave removes player on server and other client")
+	if left:
+		_join(one, link.front.get_local_port())
+		var rejoined := await _until(func(): return first.own != 0 and second.roster.has(first.own), 240)
+		check(rejoined and server.spawn_slots[first.own] == 0, "rejoin replicates and reuses open spawn slot")
+	check(link.dropped > 12 and link.forwarded > 100, "loopback delivered traffic with actual packet loss")
+	one.session.stop()
+	two.session.stop()
+	server.stop()
+	link.queue_free()
+
+	_press(host_ui, "Host")
+	host_ui.port_edit.value = _port()
+	var host_port: int = int(host_ui.port_edit.value)
+	_press(host_ui, "StartHost")
+	_join(two, host_port)
+	var joined_host := await _until(func(): return second.own != 0 and second.latest_rows.has(1), 150)
+	check(host_ui.page == "" and server.own == 1 and joined_host, "Host menu enters the map and accepts Join")
+	two.session.stop()
+	server.stop()
+	for viewport in viewports:
+		set_multiplayer(null, viewport.get_path())
+		viewport.queue_free()
+	await frames(3)
+	finish("two ENet clients, prediction, loss, convergence, combat, leave/rejoin and Host/Join")
+
+
+func _endpoint(name: String) -> Node:
+	var viewport := SubViewport.new()
+	viewport.name = name
+	viewport.size = Vector2i(1152, 720)
+	viewport.own_world_3d = true
+	root.add_child(viewport)
+	set_multiplayer(MultiplayerAPI.create_default_interface(), viewport.get_path())
+	viewports.append(viewport)
+	var ui := Main.instantiate()
+	viewport.add_child(ui)
+	return ui
+
+
+func _port() -> int:
+	var socket := PacketPeerUDP.new()
+	if socket.bind(0, "127.0.0.1") != OK:
+		return 0
+	var port := socket.get_local_port()
+	socket.close()
+	return port
+
+
+func _join(ui: Node, port: int) -> void:
+	_press(ui, "Join")
+	ui.address.text = "127.0.0.1"
+	ui.port_edit.value = port
+	_press(ui, "Connect")
+
+
+func _press(ui: Node, id: String) -> void:
+	var button: Button = ui.find_child(id, true, false)
+	check(button != null, "menu contains " + id)
+	if button:
+		button.pressed.emit()
+
+
+func _until(predicate: Callable, ticks: int) -> bool:
+	for i in range(ticks):
+		if predicate.call():
+			return true
+		await physics_frame
+	return false
+
+
+func _input_command(seq: int) -> PackedFloat32Array:
+	var result := Command.make(seq, axis, heading, 0.0, jump, profile, fire)
+	fire = 0
+	return result
+
+
+func _converged(server: Session, first: Session, second: Session, id: int) -> void:
+	var at: Vector3 = server.arena.actors[id].motor.position
+	check(first.predicted.position.distance_to(at) < 0.08, "own predicted position converges to server")
+	var remote: Vector3 = second.view.actors[id].position if second.view.actors.has(id) else Vector3.INF
+	check(remote.distance_to(at) < 0.12, "remote interpolated position %s converges to server %s" % [remote, at])
+	check(first.ack > 0 and first.sequence - first.ack < 30, "client acknowledges current command stream")
+
+
+func _health(server: Session, first: Session, second: Session, id: int, amount: int) -> void:
+	check(server.arena.actors[id].health == amount and first.latest_rows[id][3] == amount
+		and second.latest_rows[id][3] == amount, "server and both clients agree on %d HP" % amount)

@@ -1,0 +1,260 @@
+extends Node3D
+
+signal entered
+signal ended(reason: String)
+
+const Arena = preload("res://game/arena.gd")
+const Command = preload("res://game/command.gd")
+const Map = preload("res://game/test_map.gd")
+const Motor = preload("res://game/motor.gd")
+const View = preload("res://game/session_view.gd")
+const DEFAULT_PORT := 27020
+const CONNECT_TIMEOUT := 8.0
+
+enum Mode { CLOSED, SINGLEPLAYER, HOST, DEDICATED, CLIENT }
+
+var mode := Mode.CLOSED
+var arena: Arena
+var view: View
+var predicted: Motor
+var own := 0
+var local_input := Callable()
+var history: Array[PackedFloat32Array] = []
+var roster := {}
+var spawn_slots := {}
+var sequence := 0
+var ack := 0
+var server_tick := 0
+var pending_snapshot: Array = []
+var latest_rows := {}
+var connect_time := 0.0
+
+
+func _ready() -> void:
+	multiplayer.peer_connected.connect(_add_player)
+	multiplayer.peer_disconnected.connect(_remove_player)
+	multiplayer.connection_failed.connect(func(): stop("Could not connect to the server."))
+	multiplayer.server_disconnected.connect(func(): stop("Connection to the server lost."))
+
+
+func start_server(kind: int, port := DEFAULT_PORT) -> Error:
+	if mode != Mode.CLOSED:
+		return ERR_ALREADY_IN_USE
+	if kind != Mode.SINGLEPLAYER:
+		var peer := ENetMultiplayerPeer.new()
+		var result := peer.create_server(port, Map.PLAYER_SPAWNS.size() - int(kind == Mode.HOST), 3)
+		if result != OK:
+			return result
+		multiplayer.multiplayer_peer = peer
+	mode = kind
+	_create_arena()
+	arena.start()
+	for id in arena.actors:
+		roster[id] = arena.actors[id].kind
+	if mode != Mode.DEDICATED:
+		own = 1
+		_add_player(own)
+		entered.emit()
+	return OK
+
+
+func join(address: String, port := DEFAULT_PORT) -> Error:
+	if mode != Mode.CLOSED:
+		return ERR_ALREADY_IN_USE
+	var peer := ENetMultiplayerPeer.new()
+	var result := peer.create_client(address, port, 3)
+	if result != OK:
+		return result
+	mode = Mode.CLIENT
+	multiplayer.multiplayer_peer = peer
+	connect_time = CONNECT_TIMEOUT
+	_create_arena()
+	return OK
+
+
+func stop(reason := "") -> void:
+	mode = Mode.CLOSED
+	if multiplayer.has_multiplayer_peer():
+		multiplayer.multiplayer_peer.close()
+	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+	if is_instance_valid(arena):
+		remove_child(arena)
+		arena.queue_free()
+	arena = null
+	view = null
+	predicted = null
+	own = 0
+	sequence = 0
+	ack = 0
+	server_tick = 0
+	roster.clear()
+	spawn_slots.clear()
+	history.clear()
+	pending_snapshot.clear()
+	latest_rows.clear()
+	ended.emit(reason)
+
+
+func _create_arena() -> void:
+	arena = Arena.new()
+	add_child(arena)
+	if mode != Mode.DEDICATED:
+		view = View.new()
+		arena.add_child(view)
+
+
+func _add_player(id: int) -> void:
+	if mode != Mode.HOST and mode != Mode.DEDICATED and mode != Mode.SINGLEPLAYER:
+		return
+	var slot := 0
+	while spawn_slots.values().has(slot):
+		slot += 1
+	if slot >= Map.PLAYER_SPAWNS.size():
+		return
+	spawn_slots[id] = slot
+	var spawn: Vector3 = Map.PLAYER_SPAWNS[slot]
+	arena.add_actor(id, Arena.Kind.PLAYER, spawn)
+	roster[id] = Arena.Kind.PLAYER
+	if id != 1:
+		welcome.rpc_id(id, id, spawn, roster)
+		for existing in spawn_slots:
+			if existing != 1 and existing != id:
+				member.rpc_id(existing, id, Arena.Kind.PLAYER)
+
+
+func _remove_player(id: int) -> void:
+	if mode != Mode.HOST and mode != Mode.DEDICATED:
+		return
+	arena.remove_actor(id)
+	spawn_slots.erase(id)
+	roster.erase(id)
+	for existing in spawn_slots:
+		if existing != 1:
+			member.rpc_id(existing, id, -1)
+
+
+@rpc("authority", "call_remote", "reliable", 0)
+func welcome(id: int, spawn: Vector3, members: Dictionary) -> void:
+	if mode != Mode.CLIENT or own != 0:
+		return
+	own = id
+	roster = members
+	predicted = Motor.new()
+	arena.add_child(predicted)
+	predicted.collision_layer = 0
+	predicted.reset(spawn)
+	entered.emit()
+
+
+@rpc("authority", "call_remote", "reliable", 0)
+func member(id: int, kind: int) -> void:
+	if kind < 0:
+		roster.erase(id)
+	else:
+		roster[id] = kind
+
+
+@rpc("any_peer", "call_remote", "unreliable_ordered", 1)
+func inputs(batch: PackedFloat32Array) -> void:
+	if mode == Mode.HOST or mode == Mode.DEDICATED:
+		arena.submit(multiplayer.get_remote_sender_id(), batch)
+
+
+@rpc("authority", "call_remote", "unreliable_ordered", 2)
+func snapshot(tick: int, acknowledged: int, rows: Dictionary, projectiles: Dictionary, traces: Dictionary) -> void:
+	if mode == Mode.CLIENT and own != 0 and tick > server_tick:
+		server_tick = tick
+		pending_snapshot = [acknowledged, rows]
+		view.push(tick, own, roster, rows, projectiles, traces)
+
+
+func _physics_process(delta: float) -> void:
+	if mode == Mode.CLOSED:
+		return
+	if mode == Mode.CLIENT and own == 0:
+		connect_time -= delta
+		if connect_time <= 0:
+			stop("Connection timed out.")
+		return
+	if mode == Mode.CLIENT:
+		_reconcile()
+	if own != 0:
+		sequence += 1
+		var command := Command.make(sequence, Vector2.ZERO, 0.0, 0.0, false, 0, 0)
+		if local_input.is_valid():
+			command = local_input.call(sequence)
+		if mode == Mode.CLIENT:
+			_client_tick(command)
+		else:
+			arena.submit(own, command)
+
+	if mode != Mode.CLIENT:
+		arena.tick()
+		if arena.tick_number % 3 == 0:
+			_publish()
+
+
+func _client_tick(command: PackedFloat32Array) -> void:
+	history.append(command)
+	if history.size() > Command.WINDOW:
+		history.pop_front()
+	if latest_rows.has(own) and latest_rows[own][3] > 0:
+		_simulate(command)
+	var batch := PackedFloat32Array()
+	# The first unacknowledged commands survive bursts longer than the rolling resend tail.
+	# A small tail also keeps the server aware of newer inputs if an old command was skipped.
+	var oldest := maxi(0, history.size() - (Command.HISTORY - 2))
+	for i in range(mini(oldest, 2)):
+		batch.append_array(history[i])
+	for i in range(oldest, history.size()):
+		batch.append_array(history[i])
+	inputs.rpc_id(1, batch)
+
+
+func _reconcile() -> void:
+	if pending_snapshot.is_empty():
+		return
+	ack = pending_snapshot[0]
+	latest_rows = pending_snapshot[1]
+	pending_snapshot = []
+	while not history.is_empty() and history.front()[0] <= ack:
+		history.pop_front()
+	if not latest_rows.has(own):
+		return
+	var row: Array = latest_rows[own]
+	predicted.restore(row[0])
+	if row[3] > 0:
+		for command in history:
+			_simulate(command)
+
+
+func _simulate(command: PackedFloat32Array) -> void:
+	predicted.tick(Vector2(command[1], command[2]), command[3], bool(command[5]), int(command[6]), Map.PAD)
+
+
+func _publish() -> void:
+	var rows := {}
+	for id in arena.actors:
+		var actor := arena.actors[id]
+		rows[id] = [actor.motor.save_state(), actor.yaw, actor.pitch, actor.health, actor.profile]
+	var shots := {}
+	for id in arena.projectiles:
+		shots[id] = arena.projectiles[id][0]
+	if mode == Mode.HOST or mode == Mode.DEDICATED:
+		for id in spawn_slots:
+			if id != 1:
+				snapshot.rpc_id(id, arena.tick_number, arena.actors[id].ack, rows, shots, arena.traces)
+	if view:
+		latest_rows = rows
+		view.push(arena.tick_number, own, roster, rows, shots, arena.traces)
+
+
+func camera_position() -> Vector3:
+	if mode == Mode.CLIENT:
+		return predicted.position + Motor.EYE
+	return arena.actors[own].motor.position + Motor.EYE
+
+
+func local_speed() -> float:
+	var motor: Motor = predicted if mode == Mode.CLIENT else arena.actors[own].motor
+	return Motor.horizontal(motor.velocity).length()

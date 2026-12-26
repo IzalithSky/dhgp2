@@ -1,0 +1,17 @@
+# Godot editor data and generated builds
+/.godot/
+/build/
+/exports/
+/export_credentials.cfg
+
+# Local configuration and logs
+/.env
+/.env.*
+!/.env.example
+*.local
+*.log
+
+# Editor and OS temporary files
+*.swp
+*~
+.DS_Store
