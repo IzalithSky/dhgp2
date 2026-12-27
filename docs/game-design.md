@@ -10,6 +10,7 @@ Use goose-moves’ `scenes/primitive_test_level.tscn` as the layout for the mult
 - Cap horizontal speed gained from player input at 368 u/s (11.04 m/s), 15% above Half-Life 2's sprint value of 320 u/s. The cap applies during air strafing, landing, and takeoff. At or above the cap, input can steer or brake. External impulses can raise speed above the cap, with normal friction and collisions still applying. Apply the same cap and impulse order during server simulation and client replay.
 - Held crouch lowers the camera and the collision hull while keeping the feet at the same height. Standing requires clearance above the player.
 - Holding jump takes off on each landing. Players run along walkable slopes at surface speed and slide down steep faces under gravity. Ground friction uses the Warsow coefficient of 8. Vanilla Quake III uses 6 with a higher minimum control speed.
+- The first-person camera bobs with grounded movement, leans slightly during strafes, rises briefly at takeoff, and dips in proportion to landing speed. A confirmed hit briefly tilts the view and flashes red around its edges. These effects are local presentation and preserve firing aim. FOV follows the normal and held zoom settings. [Quake III view effects](https://github.com/id-Software/Quake-III-Arena/blob/dbe4ddb10315479fc00086f08e25d968b4b43c49/code/cgame/cg_view.c#L352)
 
 ### Scale comparison
 
@@ -33,7 +34,7 @@ The Synty mobs are normalized to a 1.70 m mesh height in their rest pose. The ar
 - Aim through the crosshair and fire from the weapon muzzle below the eye line. The first-person weapon and projectile presentation share that muzzle offset. A close target or cover retracts the start to the grip so a shot can reach the target or hit the intervening cover. Melee uses a short trace.
 - Run one melee AI that approaches and attacks in reach, and one ranged AI that attacks from a distance. Both run on the server.
 - Every valid hit deals its full configured damage, regardless of whether the attacker or target is a player or AI. Keep the fixture free of teams and mode rules.
-- Skeletons visibly collapse on death and remain on the floor until respawn. A player's view drops toward the floor, rolls, and turns toward the killer with the weapon and crosshair hidden. The first-person fall uses Quake III's dead view angles. [Quake III camera code](https://github.com/id-Software/Quake-III-Arena/blob/master/code/cgame/cg_view.c#L327)
+- Mobs briefly flash red when hit. Skeletons visibly collapse on death and remain on the floor until respawn. A player's view drops toward the floor, rolls, and turns toward the killer with the weapon and crosshair hidden. The first-person fall uses Quake III's dead view angles. [Quake III camera code](https://github.com/id-Software/Quake-III-Arena/blob/master/code/cgame/cg_view.c#L327)
 
 Magazine and reload systems are deferred. The later ammo design tracks each detachable magazine by ID, compatibility type, capacity, and rounds remaining. A partially used magazine retains its rounds when swapped. The [Unity roster](prototype-roster.md) records weapon and enemy archetypes for later work.
 
@@ -46,5 +47,5 @@ Magazine and reload systems are deferred. The later ammo design tracks each deta
 | Singleplayer | Choose Test Arena or Fort Carmick and run the authoritative simulation locally. Singleplayer and Host share the map choice saved across restarts. |
 | Game menu | Resume, Key Bindings, Settings, Leave Session, and Exit Game. The menu and its submenus pause Singleplayer. Multiplayer simulation continues. |
 | Key Bindings | Save two inputs per action locally. Both slots accept keys, mouse buttons, and mouse scroll. Space and wheel down jump by default. |
-| Settings | Save the default and held zoom horizontal FOV locally. Right mouse zooms while held by default. |
+| Settings | Save the default and held zoom horizontal FOV and separate jump and landing camera strengths locally. Both strengths default to 40% and can be set to 0% to turn off their effect. Right mouse zooms while held by default. |
 | Escape | Open or close the game menu, back out of a submenu, cancel a connection, or exit from the main menu. |

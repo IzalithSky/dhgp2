@@ -34,6 +34,7 @@ var hud: Control
 var hud_status: Label
 var hud_help: Label
 var hud_crosshair: Label
+var damage_flash: TextureRect
 var theme: Theme
 var address: LineEdit
 var port_edit: SpinBox
@@ -44,6 +45,8 @@ var view_settings := ViewSettings.new()
 var zoom_weight := 0.0
 var default_fov_input: SpinBox
 var zoom_fov_input: SpinBox
+var jump_effect_input: SpinBox
+var land_effect_input: SpinBox
 var page := ""
 var submenu_return := "main"
 var waiting_for := ""
@@ -187,6 +190,7 @@ func _build_canvas() -> void:
 	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.theme = theme
+	_build_damage_flash()
 	var cross := Label.new()
 	cross.text = "+"
 	cross.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -208,6 +212,28 @@ func _build_canvas() -> void:
 	backdrop.add_child(center)
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	center.theme = theme
+
+
+func _build_damage_flash() -> void:
+	var gradient := Gradient.new()
+	gradient.offsets = PackedFloat32Array([0.0, 0.55, 1.0])
+	gradient.colors = PackedColorArray([
+		Color(1.0, 0.04, 0.05, 0.02),
+		Color(1.0, 0.04, 0.05, 0.05),
+		Color(0.9, 0.015, 0.03, 0.26),
+	])
+	var texture := GradientTexture2D.new()
+	texture.gradient = gradient
+	texture.fill = GradientTexture2D.FILL_RADIAL
+	texture.fill_from = Vector2(0.5, 0.5)
+	texture.fill_to = Vector2(0.5, 0.0)
+	damage_flash = TextureRect.new()
+	damage_flash.texture = texture
+	damage_flash.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	damage_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	damage_flash.hide()
+	hud.add_child(damage_flash)
+	damage_flash.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 
 func _hud_panel(anchor: int, offset: Vector2) -> Label:
@@ -338,9 +364,11 @@ func _show(next: String) -> void:
 			_label("While binding, Esc cancels and Backspace clears the slot.", MUTED)
 			_button("Back", "Back", _back)
 		"settings":
-			_title("Settings", "Horizontal field of view")
-			default_fov_input = _fov_setting("DefaultFov", "Default FOV", view_settings.normal_fov)
-			zoom_fov_input = _fov_setting("ZoomFov", "Held zoom FOV", view_settings.zoom_fov)
+			_title("Settings")
+			default_fov_input = _view_setting("DefaultFov", "Default horizontal FOV", view_settings.normal_fov, true)
+			zoom_fov_input = _view_setting("ZoomFov", "Held zoom horizontal FOV", view_settings.zoom_fov, true)
+			jump_effect_input = _view_setting("JumpEffect", "Jump camera effect", view_settings.jump_effect)
+			land_effect_input = _view_setting("LandEffect", "Landing camera effect", view_settings.land_effect)
 			_button("Apply", "Apply", _save_view_settings)
 			_button("Back", "Back", _back)
 	notice = _label(message, ACCENT)
@@ -408,21 +436,22 @@ func _refresh_binding_buttons() -> void:
 			binding_buttons[binding][slot].text = "Press input…" if listening else bindings.description(binding, slot)
 
 
-func _fov_setting(id: String, caption: String, value: float) -> SpinBox:
+func _view_setting(id: String, caption: String, value: float, fov := false) -> SpinBox:
 	_label(caption, MUTED)
 	var setting := SpinBox.new()
 	setting.name = id
-	setting.min_value = ViewSettings.MIN_FOV
-	setting.max_value = ViewSettings.MAX_FOV
-	setting.step = 0.5
-	setting.suffix = "°"
+	setting.min_value = ViewSettings.MIN_FOV if fov else 0.0
+	setting.max_value = ViewSettings.MAX_FOV if fov else 100.0
+	setting.step = 0.5 if fov else 1.0
+	setting.suffix = "°" if fov else "%"
 	setting.value = value
 	menu.add_child(setting)
 	return setting
 
 
 func _save_view_settings() -> void:
-	var result := view_settings.save(default_fov_input.value, zoom_fov_input.value)
+	var result := view_settings.save(default_fov_input.value, zoom_fov_input.value,
+		jump_effect_input.value, land_effect_input.value)
 	if result == OK:
 		zoom_fov_input.value = view_settings.zoom_fov
 		notice.text = "Settings saved."
@@ -517,6 +546,7 @@ func _entered() -> void:
 	weapon = 1
 	zoom_weight = 0.0
 	death_camera_time = -1.0
+	damage_flash.hide()
 	_show("")
 
 
@@ -524,6 +554,7 @@ func _ended(reason: String) -> void:
 	message = reason
 	weapon_layer.hide()
 	view_weapon.hide()
+	damage_flash.hide()
 	_show("main")
 
 
@@ -619,16 +650,27 @@ func _process(delta: float) -> void:
 		return
 	var health := session.local_health()
 	var death := session.local_death()
+	var flash := session.view.advance_damage_flash(delta)
+	damage_flash.self_modulate.a = flash
+	damage_flash.visible = flash > 0.0
+	zoom_weight = move_toward(zoom_weight, 1.0 if health > 0 and _zoom_held() else 0.0, delta / ViewSettings.ZOOM_SECONDS)
+	camera.fov = lerpf(view_settings.normal_fov, view_settings.zoom_fov, zoom_weight)
 	if death.is_empty():
-		camera.position = session.camera_position()
-		camera.position.y += session.view.smooth_camera_step(delta)
-		camera.rotation = Vector3(pitch, yaw, 0)
+		var eye := session.camera_position()
+		var aim := Vector3(pitch, yaw, 0)
+		var motion_weight := minf(lerpf(1.0, 0.35, zoom_weight), camera.fov / 45.0)
+		var motion := session.camera_motion(yaw, delta, motion_weight,
+			view_settings.jump_effect / 100.0, view_settings.land_effect / 100.0)
+		camera.position = eye + Vector3.UP * motion.x
+		camera.rotation = aim + Vector3(motion.y, 0.0, motion.z)
+		weapon_camera.global_transform = camera.global_transform
+		view_weapon.global_transform = Transform3D(Basis.from_euler(aim), eye)
+		# Project the unshaken aim direction so flinching never shifts the shot.
+		var aim_point := eye + Arena.aim(yaw, pitch) * 90.0
+		hud_crosshair.position = camera.unproject_position(aim_point) - get_viewport().get_visible_rect().get_center()
 		death_camera_time = -1.0
 	else:
 		_fall_camera(death, delta)
-	zoom_weight = move_toward(zoom_weight, 1.0 if health > 0 and _zoom_held() else 0.0, delta / ViewSettings.ZOOM_SECONDS)
-	camera.fov = lerpf(view_settings.normal_fov, view_settings.zoom_fov, zoom_weight)
-	weapon_camera.global_transform = camera.global_transform
 	weapon_camera.fov = camera.fov
 	view_weapon.select(weapon)
 	view_weapon.visible = health > 0 and zoom_weight < 0.5

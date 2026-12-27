@@ -38,6 +38,8 @@ class Actor:
 	var pending := {}
 	var missing_ticks := 0
 	var health := MAX_HEALTH
+	var damage_from := Vector3.ZERO
+	var damage_tick := -1
 	var respawn_at := 0
 	var life := 0
 	var death: Array = []
@@ -120,6 +122,8 @@ func _try_spawn(actor: Actor) -> bool:
 		return false
 	actor.motor.reset(actor.spawn)
 	actor.health = MAX_HEALTH
+	actor.damage_from = Vector3.ZERO
+	actor.damage_tick = -1
 	actor.motor.set_solid(true)
 	actor.life += 1
 	actor.death = []
@@ -280,7 +284,7 @@ func attack(id: int, weapon: int) -> void:
 
 	var hit := _ray(muzzle, end + muzzle.direction_to(end) * 0.02, id)
 	if not hit.is_empty():
-		_damage_hit(hit, weapon, id)
+		_damage_hit(hit, weapon, id, hit.position.direction_to(muzzle))
 		end = hit.position
 	traces[next_effect] = [muzzle, end, tick_number + 8, weapon]
 	next_effect += 1
@@ -326,7 +330,7 @@ func _step_projectile(id: int, shot: Projectile) -> void:
 		shot.position = end
 		shot.velocity = next_velocity
 	else:
-		_damage_hit(hit, shot.weapon, shot.source)
+		_damage_hit(hit, shot.weapon, shot.source, end.direction_to(shot.position))
 		# Keep a short trail for impacts that happen between snapshots.
 		var trace_start := shot.position
 		if trace_start.distance_squared_to(hit.position) < 0.0001:
@@ -347,7 +351,7 @@ func _ray(start: Vector3, end: Vector3, source: int) -> Dictionary:
 	return get_world_3d().direct_space_state.intersect_ray(query)
 
 
-func _damage_hit(hit: Dictionary, weapon: int, attacker := 0) -> void:
+func _damage_hit(hit: Dictionary, weapon: int, attacker := 0, damage_from := Vector3.ZERO) -> void:
 	if not hit.collider.has_meta("actor_id"):
 		return
 	var id: int = hit.collider.get_meta("actor_id")
@@ -357,6 +361,8 @@ func _damage_hit(hit: Dictionary, weapon: int, attacker := 0) -> void:
 	if target.health <= 0:
 		return
 	target.health = maxi(0, target.health - DAMAGE[weapon])
+	target.damage_from = damage_from
+	target.damage_tick = tick_number
 	if target.health == 0:
 		_eliminate(target, attacker)
 

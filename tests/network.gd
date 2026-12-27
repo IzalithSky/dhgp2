@@ -133,6 +133,8 @@ func _run() -> void:
 	var hops := 0
 	var too_fast := false
 	var body := server.arena.actors[first_id].motor
+	var saw_takeoff := false
+	var saw_landing := false
 	jump = true
 	for i in range(140):
 		var was_grounded: bool = body.grounded
@@ -140,7 +142,11 @@ func _run() -> void:
 		await physics_frame
 		hops += int(was_grounded and not body.grounded)
 		too_fast = too_fast or maxf(Motor.horizontal(body.velocity).length(), first.local_speed()) > Motor.SPEED_CAP + 0.02
+		saw_takeoff = saw_takeoff or first.view.jump_time < 0.10
+		saw_landing = saw_landing or first.view.land_time < 0.12
 	check(hops >= 2 and not too_fast, "CPM repeats held jumps and remains capped under loss")
+	check(saw_takeoff and saw_landing and is_equal_approx(one.camera.fov, 90.0),
+		"the predicting client shows takeoff and landing at fixed FOV through packet loss")
 	axis = Vector2.ZERO
 	jump = false
 	await frames(90)
@@ -166,8 +172,22 @@ func _run() -> void:
 	await frames(20)
 	var effect := server.arena.next_effect
 	fire = Arena.Attack.REVOLVER
-	await frames(26)
+	var saw_flinch := await _until(func(): return two.camera.rotation.x < -0.015, 26)
+	check(saw_flinch and absf(one.camera.rotation.x) < 0.001 and two.damage_flash.visible and not one.damage_flash.visible,
+		"confirmed projectile damage kicks and flashes only the victim's camera")
+	await frames(24)
 	_health(server, first, second, second_id, 72)
+	check(absf(two.camera.rotation.x) < 0.001 and not two.damage_flash.visible,
+		"repeated snapshots cannot replay damage feedback")
+	var mob := server.arena.actors[-1]
+	var mob_mesh: MeshInstance3D = first.view.mob_hit_meshes[-1][0]
+	var normal_material := mob_mesh.material_override
+	server.arena._damage_hit({"collider": mob.motor.solid_body}, Arena.Attack.REVOLVER, first_id)
+	var mob_flashed := await _until(func(): return mob_mesh.material_overlay != null, 26)
+	check(mob_flashed and mob_mesh.material_override == normal_material and not one.damage_flash.visible,
+		"a confirmed mob hit shows a red overlay on the lossy client without flashing its screen")
+	await frames(18)
+	check(mob_mesh.material_overlay == null, "the mob reverts to its normal appearance while still injured")
 	fire = Arena.Attack.SHOTGUN
 	var saw_projectile := [false, false]
 	for i in range(45):

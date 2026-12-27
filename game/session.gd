@@ -201,11 +201,15 @@ func _physics_process(delta: float) -> void:
 		return
 	if mode == Mode.CLIENT:
 		_reconcile()
+	var local_yaw := 0.0
 	if own != 0:
+		# Capture only the fresh move so reconciliation cannot replay camera impulses.
+		view.begin_local_motion(_local_motor())
 		sequence += 1
 		var command := Command.make(sequence, Vector2.ZERO, 0.0, 0.0, false, 0)
 		if local_input.is_valid():
 			command = local_input.call(sequence)
+		local_yaw = command[3]
 		if mode == Mode.CLIENT:
 			_client_tick(command)
 		else:
@@ -216,11 +220,13 @@ func _physics_process(delta: float) -> void:
 		if arena.tick_number % Arena.SNAPSHOT_INTERVAL == 0:
 			_publish()
 	if own != 0:
-		# Sample the final local pose once, after any prediction replay.
-		var life: int = latest_rows[own][5] if mode == Mode.CLIENT and latest_rows.has(own) else 0
-		if mode != Mode.CLIENT:
-			life = arena.actors[own].life
-		view.sample_local_step(_local_motor(), life)
+		if mode == Mode.CLIENT:
+			if latest_rows.has(own):
+				var row: Array = latest_rows[own]
+				view.sample_local_motion(predicted, row[5], row[3], row[8], local_yaw)
+		else:
+			var actor := arena.actors[own]
+			view.sample_local_motion(actor.motor, actor.life, actor.health, actor.damage_from, local_yaw)
 
 
 func _client_tick(command: PackedFloat32Array) -> void:
@@ -277,7 +283,7 @@ func _publish() -> void:
 	for id in arena.actors:
 		var actor := arena.actors[id]
 		rows[id] = [actor.motor.save_state(), actor.yaw, actor.pitch, actor.health, actor.weapon, actor.life,
-			actor.shot_tick, actor.death]
+			actor.shot_tick, actor.death, actor.damage_from, actor.damage_tick]
 	var shots := {}
 	for id in arena.projectiles:
 		var shot := arena.projectiles[id]
@@ -293,6 +299,10 @@ func _publish() -> void:
 
 func camera_position() -> Vector3:
 	return _local_motor().eye_position()
+
+
+func camera_motion(yaw: float, delta: float, weight: float, jump_scale: float, land_scale: float) -> Vector3:
+	return view.local_camera_motion(_local_motor(), yaw, delta, weight, jump_scale, land_scale)
 
 
 func local_health() -> int:

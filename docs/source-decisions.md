@@ -19,6 +19,8 @@ Quake III Arena revision `dbe4ddb10315479fc00086f08e25d968b4b43c49` supplies beh
 
 The same revision provides movement and networking references. Under `code/`, see `game/bg_pmove.c` and `game/bg_slidemove.c` for jumps, slope movement and gravity, `game/g_missile.c` for projectile sweeps, and `server/sv_client.c`, `game/g_active.c` and `cgame/cg_predict.c` for command timing, deduplication and replay. The fixed-tick backlog policy is specific to DHGP2. Git ignores the local `references/` directory. Keep a `.gdignore` file there to exclude reference sources from Godot imports.
 
+The camera motion also uses this revision as a behavioral reference. `code/cgame/cg_view.c` layers speed-based bob, landing compression, and damage kick onto the view. `code/cgame/cg_event.c` selects the kick for each fall severity, and `code/cgame/cg_playerstate.c` derives damage kick from the direction of the hit. DHGP2 uses original camera curves and its own landing and damage measurements. [Quake III Arena source](https://github.com/id-Software/Quake-III-Arena/tree/dbe4ddb10315479fc00086f08e25d968b4b43c49/code/cgame)
+
 ## Fort Carmick
 
 The optional arena uses the project's original Fort Carmick geometry from Unity prototype revision `4be4671bf50dcaab77434d8035af12af929d477a`. Blender 5.3 assembled the six ProBuilder OBJ meshes from `Assets/Art/Models/Carmick/` using the placements in `Assets/Prefabs/Level/Fort Carmick.prefab` and `Assets/Prefabs/Level/Location.prefab`. The Blender scene includes a recreated ground slab and new materials. The port contains the author's level geometry and newly authored presentation. [Unity prototype source revision](https://github.com/IzalithSky/mvp_unity_game/tree/4be4671bf50dcaab77434d8035af12af929d477a)

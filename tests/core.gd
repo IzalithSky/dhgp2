@@ -30,6 +30,7 @@ func _run() -> void:
 	_command_stream()
 	await _actor_collisions_and_spawn()
 	_spawn_presentation()
+	_camera_effects()
 	await _combat()
 	await _menus()
 	finish("movement, combat, menus and persisted bindings")
@@ -296,11 +297,14 @@ func _spawn_presentation() -> void:
 	var roster := {2: Arena.Kind.PLAYER, -1: Arena.Kind.MELEE_AI}
 	var old := Vector3(5, 0.85, 5)
 	var spawn := Vector3(-7, 0.85, -5)
-	var death := [[old, Vector3.ZERO, Vector3.UP, 0], 0.0, 0.0, 0, Arena.Attack.REVOLVER, 1, -1, [28, 0.0, 0.0]]
+	var death := [[old, Vector3.ZERO, Vector3.UP, 0], 0.0, 0.0, 0, Arena.Attack.REVOLVER, 1, -1,
+		[28, 0.0, 0.0], Vector3.ZERO, 28]
 	var before := death.duplicate()
 	before[3] = Arena.MAX_HEALTH
 	before[7] = []
-	var respawn := [[spawn, Vector3.ZERO, Vector3.UP, 0], 0.0, 0.0, Arena.MAX_HEALTH, Arena.Attack.REVOLVER, 2, -1, []]
+	before[9] = -1
+	var respawn := [[spawn, Vector3.ZERO, Vector3.UP, 0], 0.0, 0.0, Arena.MAX_HEALTH, Arena.Attack.REVOLVER, 2, -1,
+		[], Vector3.ZERO, -1]
 	# The player's death snapshot is missing while the mob's death is received.
 	view.push(60, 1, roster, {2: before, -1: death}, {}, {})
 	view.push(63, 1, roster, {2: respawn, -1: respawn}, {}, {})
@@ -316,6 +320,29 @@ func _spawn_presentation() -> void:
 		check(view.actors[id].visible and view.actors[id].position.is_equal_approx(spawn),
 			"respawned actor appears directly at the new lifetime position")
 	check(is_zero_approx(body.rotation.x), "respawn restores the upright mob pose")
+	view.free()
+
+
+func _camera_effects() -> void:
+	var view := View.new()
+	var stationary := Motor.new()
+	view.jump_time = 0.045
+	view.land_time = 0.055
+	view.land_strength = 1.0
+	var jump := view.local_camera_motion(stationary, 0.0, 0.0, 1.0, 0.4, 0.0)
+	var land := view.local_camera_motion(stationary, 0.0, 0.0, 1.0, 0.0, 0.4)
+	var disabled := view.local_camera_motion(stationary, 0.0, 0.0, 1.0, 0.0, 0.0)
+	check(jump.x > 0.0 and land.x < 0.0 and disabled.is_zero_approx(),
+		"jump and landing strength independently control height and pitch")
+	stationary.grounded = true
+	stationary.velocity = Vector3.FORWARD * Motor.WALK_SPEED
+	view.local_camera_motion(stationary, 0.0, 0.5, 1.0, 0.0, 0.0)
+	var walking_bob := view.bob_weight
+	stationary.velocity = Vector3.FORWARD * Motor.SPRINT_SPEED
+	view.local_camera_motion(stationary, 0.0, 0.5, 1.0, 0.0, 0.0)
+	check(view.bob_weight > walking_bob and view.bob_weight < walking_bob * 1.3,
+		"sprint bob stays close to walking amplitude")
+	stationary.free()
 	view.free()
 
 
@@ -420,6 +447,10 @@ func _menus() -> void:
 	var legacy := ConfigFile.new()
 	legacy.set_value("bindings", "jump", KEY_SPACE)
 	legacy.save(Bindings.PATH)
+	var legacy_view := ConfigFile.new()
+	legacy_view.set_value("view", "normal_fov", 95.0)
+	legacy_view.set_value("view", "zoom_fov", 25.0)
+	legacy_view.save(ViewSettings.PATH)
 	var ui := Main.instantiate()
 	root.add_child(ui)
 	check(ui.find_child("Exit", true, false) != null, "main menu has Exit Game")
@@ -452,12 +483,18 @@ func _menus() -> void:
 	ui._input(escape_event)
 	check(ui.page == "main", "Escape backs out of bindings")
 	_press(ui, "Settings")
+	check(ui.default_fov_input.value == 95.0 and ui.zoom_fov_input.value == 25.0
+		and ui.jump_effect_input.value == 40.0 and ui.land_effect_input.value == 40.0,
+		"older view settings keep their FOV and get the softer camera defaults")
 	ui.default_fov_input.value = 100.0
 	ui.zoom_fov_input.value = 32.5
+	ui.jump_effect_input.value = 0.0
+	ui.land_effect_input.value = 65.0
 	_press(ui, "Apply")
 	var view := ViewSettings.new()
 	view.load_saved()
 	check(view.normal_fov == 100.0 and view.zoom_fov == 32.5, "both FOV settings persist")
+	check(view.jump_effect == 0.0 and view.land_effect == 65.0, "both impact strengths persist independently")
 	ui._input(escape_event)
 	check(ui.page == "main", "Escape backs out of settings")
 	_press(ui, "Singleplayer")
