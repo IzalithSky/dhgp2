@@ -5,7 +5,6 @@ signal ended(reason: String)
 
 const Arena = preload("res://game/arena.gd")
 const Command = preload("res://game/command.gd")
-const Map = preload("res://game/test_map.gd")
 const Motor = preload("res://game/motor.gd")
 const View = preload("res://game/session_view.gd")
 const DEFAULT_PORT := 27020
@@ -40,17 +39,17 @@ func _ready() -> void:
 	multiplayer.server_disconnected.connect(func(): stop("" if leave_time > 0.0 else "Connection to the server lost."))
 
 
-func start_server(kind: Mode, port := DEFAULT_PORT) -> Error:
+func start_server(kind: Mode, port := DEFAULT_PORT, map_id := Arena.MapId.TEST) -> Error:
 	if mode != Mode.CLOSED:
 		return ERR_ALREADY_IN_USE
 	if kind != Mode.SINGLEPLAYER:
 		var peer := ENetMultiplayerPeer.new()
-		var result := peer.create_server(port, Map.PLAYER_SPAWNS.size() - int(kind == Mode.HOST), 3)
+		var result := peer.create_server(port, Arena.player_spawns(map_id).size() - int(kind == Mode.HOST), 3)
 		if result != OK:
 			return result
 		multiplayer.multiplayer_peer = peer
 	mode = kind
-	_create_arena()
+	_create_arena(map_id)
 	arena.spawn_bots()
 	for id in arena.actors:
 		roster[id] = arena.actors[id].kind
@@ -71,7 +70,6 @@ func join(address: String, port := DEFAULT_PORT) -> Error:
 	mode = Mode.CLIENT
 	multiplayer.multiplayer_peer = peer
 	connect_time = CONNECT_TIMEOUT
-	_create_arena()
 	return OK
 
 
@@ -91,6 +89,8 @@ func stop(reason := "") -> void:
 		multiplayer.multiplayer_peer.close()
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 	if is_instance_valid(arena):
+		if view:
+			view.audio.stop()
 		remove_child(arena)
 		arena.queue_free()
 	arena = null
@@ -109,12 +109,14 @@ func stop(reason := "") -> void:
 	ended.emit(reason)
 
 
-func _create_arena() -> void:
+func _create_arena(map_id: Arena.MapId) -> void:
 	arena = Arena.new()
+	arena.map_id = map_id
 	add_child(arena)
 	if mode != Mode.DEDICATED:
 		view = View.new()
 		arena.add_child(view)
+		view.audio.start()
 
 
 func _add_player(id: int) -> void:
@@ -123,14 +125,15 @@ func _add_player(id: int) -> void:
 	var slot := 0
 	while spawn_slots.values().has(slot):
 		slot += 1
-	if slot >= Map.PLAYER_SPAWNS.size():
+	var spawns := Arena.player_spawns(arena.map_id)
+	if slot >= spawns.size():
 		return
 	spawn_slots[id] = slot
-	var spawn: Vector3 = Map.PLAYER_SPAWNS[slot]
+	var spawn: Vector3 = spawns[slot]
 	arena.add_actor(id, Arena.Kind.PLAYER, spawn)
 	roster[id] = Arena.Kind.PLAYER
 	if id != 1:
-		welcome.rpc_id(id, id, spawn, roster)
+		welcome.rpc_id(id, id, spawn, roster, arena.map_id)
 		for existing in spawn_slots:
 			if existing != 1 and existing != id:
 				member.rpc_id(existing, id, Arena.Kind.PLAYER)
@@ -148,9 +151,13 @@ func _remove_player(id: int) -> void:
 
 
 @rpc("authority", "call_remote", "reliable", 0)
-func welcome(id: int, spawn: Vector3, members: Dictionary) -> void:
+func welcome(id: int, spawn: Vector3, members: Dictionary, map_id: Arena.MapId) -> void:
 	if mode != Mode.CLIENT or own != 0:
 		return
+	if map_id != Arena.MapId.TEST and map_id != Arena.MapId.CARMICK:
+		stop("The server is running an unknown map.")
+		return
+	_create_arena(map_id)
 	own = id
 	roster = members
 	predicted = Motor.new()
@@ -175,11 +182,12 @@ func inputs(batch: PackedFloat32Array) -> void:
 
 
 @rpc("authority", "call_remote", "unreliable_ordered", 2)
-func snapshot(tick: int, acknowledged: int, rows: Dictionary, projectiles: Dictionary, traces: Dictionary) -> void:
+func snapshot(tick: int, acknowledged: int, rows: Dictionary, projectiles: Dictionary, traces: Dictionary, sounds: Array) -> void:
 	if mode == Mode.CLIENT and own != 0 and tick > server_tick:
 		server_tick = tick
 		pending_snapshot = [acknowledged, rows]
 		view.push(tick, own, roster, rows, projectiles, traces)
+		view.audio.receive(sounds, own)
 
 
 func _physics_process(delta: float) -> void:
@@ -197,11 +205,15 @@ func _physics_process(delta: float) -> void:
 		return
 	if mode == Mode.CLIENT:
 		_reconcile()
+	var local_yaw := 0.0
 	if own != 0:
+		# Capture only the fresh move so reconciliation cannot replay camera impulses.
+		view.begin_local_motion(_local_motor())
 		sequence += 1
 		var command := Command.make(sequence, Vector2.ZERO, 0.0, 0.0, false, 0)
 		if local_input.is_valid():
 			command = local_input.call(sequence)
+		local_yaw = command[3]
 		if mode == Mode.CLIENT:
 			_client_tick(command)
 		else:
@@ -211,6 +223,14 @@ func _physics_process(delta: float) -> void:
 		arena.tick()
 		if arena.tick_number % Arena.SNAPSHOT_INTERVAL == 0:
 			_publish()
+	if own != 0:
+		if mode == Mode.CLIENT:
+			if latest_rows.has(own):
+				var row: Array = latest_rows[own]
+				view.sample_local_motion(predicted, row[5], row[3], row[8], local_yaw)
+		else:
+			var actor := arena.actors[own]
+			view.sample_local_motion(actor.motor, actor.life, actor.health, actor.damage_from, local_yaw)
 
 
 func _client_tick(command: PackedFloat32Array) -> void:
@@ -218,7 +238,7 @@ func _client_tick(command: PackedFloat32Array) -> void:
 	if history.size() > Command.WINDOW:
 		history.pop_front()
 	if latest_rows.has(own) and latest_rows[own][3] > 0:
-		predicted.apply_command(command, Map.PAD)
+		predicted.apply_command(command, arena.pad)
 	var batch := PackedFloat32Array()
 	var oldest := maxi(0, history.size() - Command.HISTORY)
 	for i in range(oldest, history.size()):
@@ -241,7 +261,7 @@ func _reconcile() -> void:
 	predicted.restore(row[0])
 	if row[3] > 0:
 		for command in history:
-			predicted.apply_command(command, Map.PAD)
+			predicted.apply_command(command, arena.pad)
 
 
 func _sync_blockers() -> void:
@@ -267,7 +287,7 @@ func _publish() -> void:
 	for id in arena.actors:
 		var actor := arena.actors[id]
 		rows[id] = [actor.motor.save_state(), actor.yaw, actor.pitch, actor.health, actor.weapon, actor.life,
-			actor.shot_tick, actor.death]
+			actor.shot_tick, actor.death, actor.damage_from, actor.damage_tick]
 	var shots := {}
 	for id in arena.projectiles:
 		var shot := arena.projectiles[id]
@@ -275,16 +295,19 @@ func _publish() -> void:
 	if mode == Mode.HOST or mode == Mode.DEDICATED:
 		for id in spawn_slots:
 			if id != 1:
-				snapshot.rpc_id(id, arena.tick_number, arena.actors[id].ack, rows, shots, arena.traces)
+				snapshot.rpc_id(id, arena.tick_number, arena.actors[id].ack, rows, shots, arena.traces, arena.sound_events)
 	if view:
 		latest_rows = rows
 		view.push(arena.tick_number, own, roster, rows, shots, arena.traces)
+		view.audio.receive(arena.sound_events, own)
 
 
 func camera_position() -> Vector3:
-	if mode == Mode.CLIENT:
-		return predicted.eye_position()
-	return arena.actors[own].motor.eye_position()
+	return _local_motor().eye_position()
+
+
+func camera_motion(yaw: float, delta: float, weight: float, jump_scale: float, land_scale: float) -> Vector3:
+	return view.local_camera_motion(_local_motor(), yaw, delta, weight, jump_scale, land_scale)
 
 
 func local_health() -> int:
@@ -300,5 +323,8 @@ func local_death() -> Array:
 
 
 func local_speed() -> float:
-	var motor: Motor = predicted if mode == Mode.CLIENT else arena.actors[own].motor
-	return Motor.horizontal(motor.velocity).length()
+	return Motor.horizontal(_local_motor().velocity).length()
+
+
+func _local_motor() -> Motor:
+	return predicted if mode == Mode.CLIENT else arena.actors[own].motor

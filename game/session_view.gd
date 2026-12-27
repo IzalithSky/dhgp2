@@ -5,21 +5,147 @@ const Motor = preload("res://game/motor.gd")
 const Arena = preload("res://game/arena.gd")
 const CombatArt = preload("res://game/combat_art.gd")
 const MobArt = preload("res://game/mob_art.gd")
+const ArenaAudio = preload("res://game/arena_audio.gd")
 
 const TICKS_PER_SECOND := 60.0
 const INTERPOLATION_TICKS := 6.0
 const CORPSE_FALL_SECONDS := 0.52
+const STEP_CAMERA_SECONDS := 0.05
+const DAMAGE_PEAK_SECONDS := 0.045
+const MOB_HIT_TICKS := 9.0
+# Leave the descending camera below the top of the crouched hull.
+const STEP_CAMERA_HEADROOM := 0.17
 
 var frames: Array[Array] = []
 var clock := -1.0
 var actors := {}
 var weapons: Dictionary[int, Weapon] = {}
 var mobs: Dictionary[int, MobArt] = {}
+var mob_hit_meshes: Dictionary[int, Array] = {}
+var mob_hit_material := StandardMaterial3D.new()
 var seen_shot := {}
 var projectiles := {}
 var projectile_samples := {}
 var projectile_ends := {}
 var traces := {}
+var audio: ArenaAudio
+var local_position := Vector3.ZERO
+var local_velocity := Vector3.ZERO
+var local_grounded := false
+var local_on_pad := false
+var local_life := -1
+var local_health := 0
+var step_camera_offset := 0.0
+var bob_phase := 0.0
+var bob_weight := 0.0
+var strafe_lean := 0.0
+var jump_time := 1.0
+var land_time := 1.0
+var land_strength := 0.0
+var damage_time := 1.0
+var damage_angles := Vector2.ZERO
+var damage_strength := 0.0
+
+
+func _ready() -> void:
+	audio = ArenaAudio.new()
+	add_child(audio)
+	mob_hit_material.albedo_color = Color(1.0, 0.035, 0.045, 0.72)
+	mob_hit_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mob_hit_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+
+
+func begin_local_motion(motor: Motor) -> void:
+	local_position = motor.position
+	local_velocity = motor.velocity
+	local_grounded = motor.grounded
+	local_on_pad = motor.on_pad
+
+
+func sample_local_motion(motor: Motor, life: int, health: int, damage_from: Vector3, yaw: float) -> void:
+	if life != local_life:
+		local_health = health
+		damage_time = 1.0
+	if health < local_health:
+		var incoming := damage_from.rotated(Vector3.UP, -yaw)
+		damage_strength = clampf(float(local_health - health) / 32.0, 0.25, 1.0)
+		var pitch_kick := 1.8 if incoming.is_zero_approx() else -incoming.z * 1.8 + 0.6
+		damage_angles = Vector2(pitch_kick, incoming.x * 3.2) * damage_strength
+		damage_time = 0.0
+	local_health = health
+
+	if life != local_life or health <= 0:
+		audio.forget_actor(0)
+		local_life = life
+		step_camera_offset = 0.0
+		bob_phase = 0.0
+		bob_weight = 0.0
+		strafe_lean = 0.0
+		jump_time = 1.0
+		land_time = 1.0
+		return
+
+	if local_grounded and motor.grounded:
+		var travel := motor.position - local_position
+		audio.step(0, travel, Motor.horizontal(motor.velocity).length(), motor.crouched, motor.position)
+		# Subtract the vertical travel accounted for by the floor's slope.
+		var rise := travel.dot(motor.ground_normal) / motor.ground_normal.y
+		if absf(rise) > 0.05 and absf(rise) <= Motor.STEP_HEIGHT:
+			step_camera_offset = clampf(step_camera_offset - rise, -Motor.STEP_HEIGHT, STEP_CAMERA_HEADROOM)
+	else:
+		audio.forget_actor(0)
+	if motor.grounded and not local_grounded:
+		var impact_speed := -(local_velocity + Vector3.DOWN * Motor.GRAVITY * Motor.DT).dot(motor.ground_normal)
+		if impact_speed > 2.5 and land_time > 0.12:
+			land_strength = clampf((impact_speed - 2.5) / 9.0, 0.0, 1.0)
+			land_time = 0.0
+	elif not motor.grounded and motor.velocity.y - local_velocity.y > Motor.JUMP_SPEED * 0.65 and (
+			local_grounded or (motor.on_pad and not local_on_pad)) and jump_time > 0.10:
+		jump_time = 0.0
+
+
+func local_camera_motion(motor: Motor, yaw: float, delta: float, weight: float, jump_scale: float, land_scale: float) -> Vector3:
+	step_camera_offset *= exp(-delta / STEP_CAMERA_SECONDS)
+	var velocity := Motor.horizontal(motor.velocity)
+	var speed := velocity.length()
+	var gait := clampf(speed / Motor.SPRINT_SPEED, 0.0, 1.0)
+	var walk_gait := Motor.WALK_SPEED / Motor.SPRINT_SPEED
+	# Give sprinting a quicker stride with only a small increase in bob amplitude.
+	var amplitude := minf(gait, walk_gait) + maxf(gait - walk_gait, 0.0) * 0.2
+	var target := amplitude * (0.65 if motor.crouched else 1.0) if motor.grounded else 0.0
+	var blend := 1.0 - exp(-delta * 18.0)
+	bob_weight = lerpf(bob_weight, target, blend)
+	if motor.grounded and speed > 0.1:
+		bob_phase = fposmod(bob_phase + lerpf(0.8, 1.85, gait) * TAU * delta, TAU)
+	var lateral := velocity.dot(Vector3.RIGHT.rotated(Vector3.UP, yaw))
+	var lean := clampf(lateral / Motor.SPRINT_SPEED, -1.0, 1.0)
+	strafe_lean = lerpf(strafe_lean, lean * (1.0 if motor.grounded else 0.25), blend)
+
+	jump_time = _advance_pulse(jump_time, delta, 0.045)
+	land_time = _advance_pulse(land_time, delta, 0.055)
+	var lift := _camera_pulse(jump_time, 0.045, 0.18) * jump_scale
+	var land := _camera_pulse(land_time, 0.055, 0.27) * land_strength * land_scale
+	var flinch := _camera_pulse(damage_time, DAMAGE_PEAK_SECONDS, 0.28) * damage_angles
+	var stride := cos(bob_phase * 2.0) * bob_weight
+	var height := stride * 0.041 + lift * 0.034 - land * 0.13
+	var pitch_degrees := stride * 0.55 + lift * 1.25 - land * 1.9 + flinch.x
+	var roll_degrees := sin(bob_phase) * bob_weight * 0.9 - strafe_lean * 0.9 + flinch.y
+	return Vector3(minf(step_camera_offset + height * weight, STEP_CAMERA_HEADROOM),
+		deg_to_rad(pitch_degrees) * weight, deg_to_rad(roll_degrees) * weight)
+
+
+func advance_damage_flash(delta: float) -> float:
+	damage_time = _advance_pulse(damage_time, delta, DAMAGE_PEAK_SECONDS)
+	return _camera_pulse(damage_time, DAMAGE_PEAK_SECONDS, 0.21) * damage_strength
+
+
+static func _camera_pulse(time: float, peak: float, end: float) -> float:
+	return smoothstep(0.0, peak, time) * (1.0 - smoothstep(peak, end, time))
+
+
+static func _advance_pulse(time: float, delta: float, peak: float) -> float:
+	# A long frame can contain both the impact and the start of its recovery.
+	return minf(delta, peak) if time == 0.0 else minf(time + delta, 1.0)
 
 
 func push(tick: int, own: int, roster: Dictionary, rows: Dictionary, shots: Dictionary, beams: Dictionary) -> void:
@@ -51,19 +177,25 @@ func push(tick: int, own: int, roster: Dictionary, rows: Dictionary, shots: Dict
 				actor.add_child(mob)
 				if mob.equip(roster[id] == Arena.Kind.RANGED_AI):
 					mobs[id] = mob
+					mob_hit_meshes[id] = mob.find_children("*", "MeshInstance3D", true, false)
 					shape.hide()
 					held.hide()
 				else:
+					mob_hit_meshes[id] = [shape, marker]
 					mob.queue_free()
 		var crouch := float(bool(int(row[0][3]) & Motor.CROUCH_STATE))
 		var speed := Motor.horizontal(row[0][1]).length()
-		poses[id] = [row[0][0], row[1], row[2], crouch, row[3] > 0, row[5], row[4], row[6], speed, row[7]]
+		var grounded := bool(int(row[0][3]) & Motor.GROUNDED_STATE)
+		poses[id] = [row[0][0], row[1], row[2], crouch, row[3] > 0, row[5], row[4], row[6], speed, row[7],
+			row[9], grounded, roster[id] != Arena.Kind.PLAYER]
 	_prune(actors, poses)
 	for id in weapons.keys():
 		if not poses.has(id):
 			weapons.erase(id)
 			mobs.erase(id)
+			mob_hit_meshes.erase(id)
 			seen_shot.erase(id)
+			audio.forget_actor(id)
 
 	for id in shots:
 		projectile_samples[id] = [tick, shots[id]]
@@ -124,6 +256,7 @@ func _process(delta: float) -> void:
 	if absf(clock - target) > 18.0:
 		clock = target
 	clock = minf(newest, clock + delta * (TICKS_PER_SECOND + clampf((target - clock) * 3.0, -15.0, 15.0)))
+	audio.play_pending(clock)
 	while frames.size() > 2 and frames[1][0] <= clock:
 		frames.pop_front()
 	var first: Array = frames[0]
@@ -141,11 +274,19 @@ func _process(delta: float) -> void:
 			b = a
 		actor.visible = not a.is_empty() and (a[4] or not a[9].is_empty())
 		if not actor.visible:
+			audio.forget_actor(id)
 			continue
 		var body_position: Vector3 = a[0].lerp(b[0], weight)
 		actor.rotation.y = lerp_angle(a[1], b[1], weight)
 		var crouch := lerpf(a[3], b[3], weight)
+		if mob_hit_meshes.has(id):
+			var hit_age: float = clock - a[10]
+			var overlay := mob_hit_material if a[10] >= 0 and hit_age >= 0.0 and hit_age < MOB_HIT_TICKS else null
+			for mesh: MeshInstance3D in mob_hit_meshes[id]:
+				if mesh.material_overlay != overlay:
+					mesh.material_overlay = overlay
 		if not a[4]:
+			audio.forget_actor(id)
 			var death: Array = a[9]
 			var elapsed := maxf(0.0, (clock - death[0]) / TICKS_PER_SECOND)
 			var progress := smoothstep(0.0, CORPSE_FALL_SECONDS, elapsed)
@@ -154,8 +295,10 @@ func _process(delta: float) -> void:
 			_present_corpse(id, actor, crouch, progress)
 			continue
 		actor.position = body_position
+		var speed := lerpf(a[8], b[8], weight)
+		audio.remote_step(id, body_position, a[5], a[11], speed, crouch > 0.5, a[12])
 		if mobs.has(id):
-			mobs[id].present(delta, lerpf(a[8], b[8], weight), crouch, a[5], a[7], clock)
+			mobs[id].present(delta, speed, crouch, a[5], a[7], clock)
 		else:
 			var held := weapons[id]
 			held.show()

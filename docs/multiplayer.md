@@ -9,7 +9,7 @@ Use Godot's `MultiplayerAPI` and `ENetMultiplayerPeer`, with ioquake3 as the arc
 | Commands | Validate and process sequenced input on a fixed server tick. Bind it to the sender's player. Deduplicate attack presses and handle missing input. |
 | Snapshots | Send server tick, last processed input sequence, and authoritative actor state. Use stable entity IDs and interpolate remote actors. |
 | Prediction | Use the same motor, tick input and tuning on both ends. Restore authoritative motor state and replay pending input on correction. Apply each external impulse once. Keep presentation outside simulation. |
-| Combat | Simulate firearm and bow projectiles and resolve melee on the server. Replicate projectiles and their impacts. Apply each hit's configured damage across player and AI actors. |
+| Combat | Simulate firearm and bow projectiles and resolve melee on the server. Replicate projectiles and their impacts. Include a short history of uniquely numbered combat sound events in snapshots so clients can play each cue once across packet loss. Apply each hit's configured damage across player and AI actors. |
 
 Use separate traffic channels for input, snapshots, and reliable session or entity lifecycle messages. Start with compact full snapshots.
 
@@ -27,6 +27,6 @@ Clients resend up to ten recent unacknowledged commands. The server waits up to 
 
 The local client restores the authoritative position, velocity, ground contact, crouch, and pad occupancy before replaying pending moves through the same CPM-style motor and 368 u/s cap as the server. Remote actors and active projectiles interpolate between recent snapshots. Use the same build on clients and servers.
 
-The local art uses actor velocity and the latest attack tick from snapshots to drive animation. Weapon and mob meshes are cosmetic. Hit detection, projectile movement, and damage follow the authoritative simulation.
+The local art uses actor velocity and the latest attack tick from snapshots to drive animation. The latest damage tick drives mob flashes on the same timeline as their interpolated poses. Weapon and mob meshes are cosmetic. Hit detection, projectile movement, and damage follow the authoritative simulation.
 
 Movement collides with the arena and living actors. The predicting client uses the latest authoritative hulls for other actors during replay. Attack checks use current server positions. Falling below the arena eliminates an actor. Eliminated actors become non-solid and respawn at their starting position after two seconds when it is clear. Snapshots include the death tick, floor height, and direction toward the killer for the collapse and death camera. Clients hold the corpse pose until the life number changes, then show the actor directly at its new position. A life number change also snaps the position if the client missed the death snapshot.

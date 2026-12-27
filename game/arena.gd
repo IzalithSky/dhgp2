@@ -7,7 +7,13 @@ const Command = preload("res://game/command.gd")
 
 enum Kind { PLAYER, MELEE_AI, RANGED_AI }
 enum Attack { NONE, REVOLVER, SHOTGUN, MELEE, BOW }
+enum Cue { REVOLVER, SHOTGUN, SWING, BOW, BODY_HIT, WORLD_HIT }
+enum MapId { TEST, CARMICK }
 
+const CARMICK_SPAWNS := [
+	Vector3(-21, 2.37, 12), Vector3(-18.5, 2.37, 12), Vector3(-21, 2.37, 8), Vector3(-18.5, 2.37, 8),
+	Vector3(-21, 2.37, 4), Vector3(-18.5, 2.37, 4), Vector3(-21, 2.37, 0), Vector3(-18.5, 2.37, 0),
+]
 const DAMAGE := [0, 28, 6, 22, 36]
 const PELLET_COUNT := 6
 const PELLET_ANGLE := deg_to_rad(2.2)
@@ -20,6 +26,12 @@ const RESPAWN_TICKS := 120
 const MAX_PROJECTILES := 256
 const SNAPSHOT_INTERVAL := 3
 const RECOVERY_COMMANDS := 3
+const ATTACK_CUES := {
+	Attack.REVOLVER: Cue.REVOLVER, Attack.SHOTGUN: Cue.SHOTGUN,
+	Attack.BOW: Cue.BOW,
+}
+const SOUND_HISTORY_TICKS := 12
+const MAX_SOUND_EVENTS := 96
 
 
 class Actor:
@@ -33,6 +45,8 @@ class Actor:
 	var pending := {}
 	var missing_ticks := 0
 	var health := MAX_HEALTH
+	var damage_from := Vector3.ZERO
+	var damage_tick := -1
 	var respawn_at := 0
 	var life := 0
 	var death: Array = []
@@ -43,6 +57,10 @@ class Actor:
 	var weapon := Attack.REVOLVER
 
 
+class PelletImpacts:
+	var targets := {}
+
+
 class Projectile:
 	var weapon: int
 	var source: int
@@ -51,6 +69,7 @@ class Projectile:
 	var velocity: Vector3
 	var birth_tick: int
 	var expiry_tick: int
+	var pellet_impacts: PelletImpacts
 
 
 var actors: Dictionary[int, Actor] = {}
@@ -58,7 +77,15 @@ var projectiles: Dictionary[int, Projectile] = {}
 var traces := {}
 var tick_number := 0
 var next_effect := 1
+var sound_events: Array[Array] = []
+var next_sound := 1
 var spawn_probe := PhysicsShapeQueryParameters3D.new()
+var map_id := MapId.TEST
+var pad := Map.PAD
+
+
+static func player_spawns(id: MapId) -> Array:
+	return CARMICK_SPAWNS if id == MapId.CARMICK else Map.PLAYER_SPAWNS
 
 
 func _ready() -> void:
@@ -66,12 +93,20 @@ func _ready() -> void:
 	spawn_box.size = Vector3(Motor.BODY_WIDTH, Motor.STANDING_HEIGHT, Motor.BODY_WIDTH)
 	spawn_probe.shape = spawn_box
 	spawn_probe.collision_mask = Motor.ACTOR_LAYER
-	add_child(preload("res://game/test_map.tscn").instantiate())
+	if map_id == MapId.CARMICK:
+		pad = AABB()
+		add_child(preload("res://game/maps/carmick.tscn").instantiate())
+	else:
+		add_child(preload("res://game/test_map.tscn").instantiate())
 
 
 func spawn_bots() -> void:
-	add_actor(-1, Kind.MELEE_AI, Map.MELEE_SPAWN)
-	add_actor(-2, Kind.RANGED_AI, Map.RANGED_SPAWN)
+	if map_id == MapId.CARMICK:
+		add_actor(-1, Kind.MELEE_AI, Vector3(-39, 2.37, -34))
+		add_actor(-2, Kind.RANGED_AI, Vector3(-5, 2.37, -35))
+	else:
+		add_actor(-1, Kind.MELEE_AI, Map.MELEE_SPAWN)
+		add_actor(-2, Kind.RANGED_AI, Map.RANGED_SPAWN)
 
 
 func add_actor(id: int, kind: int, spawn: Vector3) -> void:
@@ -101,6 +136,8 @@ func _try_spawn(actor: Actor) -> bool:
 		return false
 	actor.motor.reset(actor.spawn)
 	actor.health = MAX_HEALTH
+	actor.damage_from = Vector3.ZERO
+	actor.damage_tick = -1
 	actor.motor.set_solid(true)
 	actor.life += 1
 	actor.death = []
@@ -138,6 +175,8 @@ func submit(id: int, batch: PackedFloat32Array) -> void:
 
 func tick() -> void:
 	tick_number += 1
+	while not sound_events.is_empty() and tick_number - sound_events.front()[1] >= SOUND_HISTORY_TICKS:
+		sound_events.pop_front()
 	for id in actors:
 		var actor := actors[id]
 		if actor.health <= 0 and tick_number >= actor.respawn_at:
@@ -184,7 +223,7 @@ func _player_tick(id: int, actor: Actor) -> void:
 	var command: PackedFloat32Array = actor.pending.get(seq, PackedFloat32Array())
 	if command.is_empty():
 		if actor.health > 0:
-			actor.motor.coast(Map.PAD)
+			actor.motor.coast(pad)
 		return
 	actor.ack = seq
 	actor.last_command_tick = tick_number
@@ -194,7 +233,7 @@ func _player_tick(id: int, actor: Actor) -> void:
 	if actor.health > 0:
 		actor.yaw = command[3]
 		actor.pitch = command[4]
-		actor.motor.apply_command(command, Map.PAD)
+		actor.motor.apply_command(command, pad)
 		var selected := (int(command[5]) >> Command.WEAPON_SHIFT) & Command.WEAPON_MASK
 		if selected != Attack.NONE:
 			actor.weapon = selected as Attack
@@ -227,7 +266,7 @@ func _bot_tick(id: int, actor: Actor) -> void:
 		elif tick_number >= actor.next_attack:
 			attack(id, Attack.MELEE if actor.kind == Kind.MELEE_AI else Attack.BOW)
 			actor.next_attack = tick_number + (48 if actor.kind == Kind.MELEE_AI else 82)
-	actor.motor.tick(axis, actor.yaw, false, Map.PAD, 4.0)
+	actor.motor.tick(axis, actor.yaw, false, pad, 4.0)
 
 
 func attack(id: int, weapon: int) -> void:
@@ -259,9 +298,10 @@ func attack(id: int, weapon: int) -> void:
 		_fire_projectiles(id, weapon, muzzle, direction if not direction.is_zero_approx() else forward)
 		return
 
+	_sound(Cue.SWING, muzzle, id)
 	var hit := _ray(muzzle, end + muzzle.direction_to(end) * 0.02, id)
 	if not hit.is_empty():
-		_damage_hit(hit, weapon, id)
+		_impact(hit, weapon, id, hit.position.direction_to(muzzle))
 		end = hit.position
 	traces[next_effect] = [muzzle, end, tick_number + 8, weapon]
 	next_effect += 1
@@ -271,6 +311,8 @@ func _fire_projectiles(source: int, weapon: int, muzzle: Vector3, direction: Vec
 	var count := PELLET_COUNT if weapon == Attack.SHOTGUN else 1
 	if projectiles.size() + count > MAX_PROJECTILES:
 		return
+	_sound(ATTACK_CUES[weapon], muzzle, source)
+	var pellet_impacts := PelletImpacts.new() if count > 1 else null
 	var speed := REVOLVER_SPEED if weapon == Attack.REVOLVER else (SHOTGUN_SPEED if weapon == Attack.SHOTGUN else ARROW_SPEED)
 	var right := direction.cross(Vector3.UP if absf(direction.y) < 0.99 else Vector3.RIGHT).normalized()
 	var up := right.cross(direction)
@@ -289,6 +331,7 @@ func _fire_projectiles(source: int, weapon: int, muzzle: Vector3, direction: Vec
 		shot.velocity = flight * speed
 		shot.birth_tick = tick_number
 		shot.expiry_tick = tick_number + (180 if weapon == Attack.BOW else 90)
+		shot.pellet_impacts = pellet_impacts
 		projectiles[next_effect] = shot
 		next_effect += 1
 
@@ -307,7 +350,7 @@ func _step_projectile(id: int, shot: Projectile) -> void:
 		shot.position = end
 		shot.velocity = next_velocity
 	else:
-		_damage_hit(hit, shot.weapon, shot.source)
+		_impact(hit, shot.weapon, shot.source, end.direction_to(shot.position), shot.pellet_impacts)
 		# Keep a short trail for impacts that happen between snapshots.
 		var trace_start := shot.position
 		if trace_start.distance_squared_to(hit.position) < 0.0001:
@@ -328,18 +371,38 @@ func _ray(start: Vector3, end: Vector3, source: int) -> Dictionary:
 	return get_world_3d().direct_space_state.intersect_ray(query)
 
 
-func _damage_hit(hit: Dictionary, weapon: int, attacker := 0) -> void:
+func _sound(cue: Cue, origin: Vector3, centered_for := 0) -> void:
+	if sound_events.size() >= MAX_SOUND_EVENTS:
+		sound_events.pop_front()
+	sound_events.append([next_sound, tick_number, cue, origin, centered_for])
+	next_sound += 1
+
+
+func _impact(hit: Dictionary, weapon: int, attacker: int, damage_from: Vector3, pellets: PelletImpacts = null) -> void:
+	var target := _damage_hit(hit, weapon, attacker, damage_from)
+	# Each volley can hit several actors, but overlapping pellets need one cue per target.
+	if pellets:
+		if pellets.targets.has(target):
+			return
+		pellets.targets[target] = true
+	_sound(Cue.WORLD_HIT if target == 0 else Cue.BODY_HIT, hit.position, target)
+
+
+func _damage_hit(hit: Dictionary, weapon: int, attacker := 0, damage_from := Vector3.ZERO) -> int:
 	if not hit.collider.has_meta("actor_id"):
-		return
+		return 0
 	var id: int = hit.collider.get_meta("actor_id")
 	if not actors.has(id):
-		return
+		return 0
 	var target := actors[id]
 	if target.health <= 0:
-		return
+		return id
 	target.health = maxi(0, target.health - DAMAGE[weapon])
+	target.damage_from = damage_from
+	target.damage_tick = tick_number
 	if target.health == 0:
 		_eliminate(target, attacker)
+	return id
 
 
 func _eliminate(actor: Actor, attacker := 0) -> void:

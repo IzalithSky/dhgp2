@@ -14,6 +14,7 @@ var muzzle: Marker3D
 var selected := 0
 var visual: Node3D
 var placeholder: Node3D
+var receiver_mesh: MeshInstance3D
 var models: Dictionary[int, Node3D] = {}
 var attack_time := 0.0
 var attack_weapon := 0
@@ -28,7 +29,7 @@ func _ready() -> void:
 	visual.add_child(placeholder)
 	receiver = _material(COLORS[0], 0.52, 0.18)
 	var dark_metal := _material(Color("#43344d"), 0.4, 0.42)
-	_box(Vector3(0.24, -0.24, -0.36), Vector3(0.17, 0.14, 0.36), receiver)
+	receiver_mesh = _box(Vector3(0.24, -0.24, -0.36), Vector3(0.17, 0.14, 0.36), receiver)
 	_box(Vector3(0.24, -0.29, -0.26), Vector3(0.11, 0.14, 0.14), _material(Color("#302638"), 0.9, 0.0))
 	tip = _box(Vector3(0.24, -0.22, -0.60), Vector3(0.09, 0.09, 0.20), dark_metal)
 	_box(Vector3(0.24, -0.168, -0.39), Vector3(0.06, 0.018, 0.20), _material(Color("#c197d9"), 0.34, 0.25))
@@ -70,9 +71,8 @@ func select(weapon: int) -> void:
 			visual.add_child(model)
 			model.position = MUZZLE
 			if weapon == 2 and get_parent() is Camera3D:
-				# Keep the receiver in the view while anchoring the barrel tip.
-				model.scale *= 0.58
-				model.rotation = Vector3(-0.13, -0.11, 0.0)
+				# Lift the receiver into frame with the barrel tip at the muzzle.
+				model.rotation = Vector3(-0.21, -0.055, 0.0)
 			for mesh: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
 				mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	for index in models:
@@ -80,8 +80,12 @@ func select(weapon: int) -> void:
 			models[index].visible = index == weapon
 	placeholder.visible = models[weapon] == null
 	receiver.albedo_color = COLORS[mini(weapon, ASSETS.size()) - 1]
+	var body := receiver_mesh.mesh as BoxMesh
+	body.size.z = 0.46 if weapon == 2 else 0.36
+	receiver_mesh.position.z = -0.31 if weapon == 2 else -0.36
 	var barrel := tip.mesh as BoxMesh
-	barrel.size = Vector3(0.15, 0.15, 0.20) if weapon == 2 else Vector3(0.09, 0.09, 0.20)
+	barrel.size = Vector3(0.15, 0.15, 0.28) if weapon == 2 else Vector3(0.09, 0.09, 0.20)
+	tip.position.z = MUZZLE.z + barrel.size.z * 0.5
 	if weapon == 3:
 		barrel.size = Vector3(0.048, 0.022, 0.20)
 

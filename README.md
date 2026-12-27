@@ -21,7 +21,7 @@ Run these commands from the project root with `GODOT_BIN` set to the Godot 4.8 e
 
 The standalone game opens at 1280 × 720 and preserves its 16:9 aspect ratio when resized. For a standalone window when pressing Play in the editor, open the **Game** workspace and set the embedding mode to **Disabled**. [Godot game embedding](https://docs.godotengine.org/en/4.8/tutorials/editor/game_embedding.html)
 
-**Singleplayer** runs the authoritative arena locally. **Host** starts a session and enters it. **Join** takes a server address and UDP port. Join remembers the last address locally. The default is UDP 27020. For a dedicated server, run:
+Choose **Test Arena** or **Fort Carmick** in **Singleplayer** or **Host**. Both menus remember your last map choice across restarts. Singleplayer runs the authoritative arena locally. Host starts a multiplayer session on the selected map. **Join** takes a server address and UDP port and loads the server's map. Join remembers the last address locally. The default is UDP 27020. For a dedicated server, run:
 
 ```sh
 "$GODOT_BIN" --headless --path . -- --server --port 27020
@@ -29,9 +29,17 @@ The standalone game opens at 1280 × 720 and preserves its 16:9 aspect ratio whe
 
 In the arena, use WASD and the mouse to move and look. Hold Shift to sprint, Space to keep jumping, and Ctrl to crouch. Scroll down for a single jump. Use 1 for the revolver, 2 for the shotgun, and 3 for melee. Left click fires or swings. Hold right mouse to zoom. Settings saves the default and held horizontal FOV locally, with defaults of 90° and 22.5°. The bottom-left HUD shows FPS and horizontal speed in Quake units per second. Default walking is 150 u/s, crouch-walking is about 63 u/s, and sprinting is 320 u/s. Strafe jumps and bunnyhopping are capped at 368 u/s. The launch pad can send you faster.
 
-Escape opens or closes the game menu during play, goes back or cancels in submenus, and exits from the main menu. Key Bindings saves two slots per action and accepts mouse buttons and scroll. During binding capture, Escape cancels and Backspace clears the selected slot.
+Escape opens or closes the game menu during play, goes back or cancels in submenus, and exits from the main menu. The game menu and its submenus pause Singleplayer. Multiplayer continues while the menus are open. Settings also saves separate jump and landing camera strengths. Set either to 0% to disable its effect. Key Bindings saves two slots per action and accepts mouse buttons and scroll. During binding capture, Escape cancels and Backspace clears the selected slot.
 
 The white pad ahead of spawn launches you down the center lane. The combat area is on the right and the movement fixtures are on the left and across the far side of the arena. The low tunnel marked **Crouch** checks clearance when you stand back up. The placeholder palette uses grey for the level, blue for players, orange and red for enemies, purple for weapons, and lime for projectiles.
+
+Both arenas include ambient wind, footsteps, and positional combat audio. See the [audio credits and mix notes](art/audio/README.md) for source licenses and volume tuning.
+
+### Fort Carmick
+
+Fort Carmick is a port of the Unity prototype's fort with grid markings and glass barriers along the map edges. For a dedicated Carmick server, run `"$GODOT_BIN" --headless --path . -- --server --carmick`.
+
+Edit [Carmick in Blender](art/carmick/carmick.blend) and export it as glTF Binary to `game/maps/carmick.glb`. Export the whole scene with **+Y Up** and keep the `-col` suffix on solid meshes so Godot creates their static collision during import. The Godot scene supplies lighting, and the arena supplies spawn points. [Godot collision import suffixes](https://docs.godotengine.org/en/4.8/tutorials/assets_pipeline/importing_3d_scenes/node_type_customization.html#create-collisions-col-convcol-colonly-convcolonly)
 
 ### Optional Synty combat art
 

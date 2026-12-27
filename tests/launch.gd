@@ -3,6 +3,7 @@ extends "res://tests/checks.gd"
 const BASE_SIZE := Vector2i(1280, 720)
 const Arena = preload("res://game/arena.gd")
 const CombatArt = preload("res://game/combat_art.gd")
+const ArenaAudio = preload("res://game/arena_audio.gd")
 
 
 func _initialize() -> void:
@@ -21,6 +22,7 @@ func _run() -> void:
 	var game := current_scene
 	var singleplayer := game.find_child("Singleplayer", true, false) as Button
 	check(singleplayer != null and singleplayer.is_visible_in_tree(), "main menu shows Singleplayer")
+	check(game.find_child("Carmick", true, false) == null, "the main menu has no map-specific button")
 	check(root.content_scale_size == BASE_SIZE and root.content_scale_aspect == Window.CONTENT_SCALE_ASPECT_KEEP,
 		"window uses a 1280 × 720 reference size with a fixed aspect ratio")
 	if not singleplayer:
@@ -41,15 +43,42 @@ func _run() -> void:
 			"the rendered binding menu fits its crouch and sprint rows and navigation (%s within %s)" % [
 				panel.get_global_rect(), root.get_visible_rect()])
 		game.find_child("Back", true, false).pressed.emit()
+		game.find_child("Settings", true, false).pressed.emit()
+		await RenderingServer.frame_post_draw
+		panel = game.center.get_child(0) as Control
+		check(game.find_child("JumpEffect", true, false) != null and game.find_child("LandEffect", true, false) != null
+			and root.get_visible_rect().encloses(panel.get_global_rect()),
+			"both camera strengths and the Settings menu fit the rendered window")
+		game.find_child("Back", true, false).pressed.emit()
 
 	_send_key(KEY_ENTER, true)
 	_send_key(KEY_ENTER, false)
 	await frames(5)
-	check(game.session.own == 1 and game.camera.is_current() and game.hud.is_visible_in_tree(),
-		"activate Singleplayer with Enter and enter the playable arena")
+	var maps := game.find_child("Map", true, false) as OptionButton
+	check(game.page == "singleplayer" and maps != null and maps.selected == maps.get_item_index(Arena.MapId.TEST)
+		and maps.get_item_index(Arena.MapId.CARMICK) >= 0, "Singleplayer offers both maps and defaults to Test Arena")
+	_send_key(KEY_ESCAPE, true)
+	_send_key(KEY_ESCAPE, false)
+	await frames(2)
+	check(game.page == "main", "Escape backs out of Singleplayer setup")
+	if game.page != "main":
+		finish("game launch")
+		return
+	_send_key(KEY_ENTER, true)
+	_send_key(KEY_ENTER, false)
+	await frames(2)
+	_send_key(KEY_ENTER, true)
+	_send_key(KEY_ENTER, false)
+	await frames(5)
+	check(game.session.own == 1 and game.session.arena.map_id == Arena.MapId.TEST
+		and game.camera.is_current() and game.hud.is_visible_in_tree(), "keyboard navigation starts the Test Arena")
 	if game.session.own != 1:
 		finish("game launch")
 		return
+	var audio: ArenaAudio = game.session.view.audio
+	var ambience := audio.get_child(0) as AudioStreamPlayer
+	check(ambience.playing and ambience.stream.loop and ambience.bus == &"Ambience",
+		"entering the arena starts a looping ambience bed")
 	var status := game.hud_status as Label
 	check(status.is_visible_in_tree() and status.text.ends_with(" FPS")
 		and status.text.trim_suffix(" FPS").rsplit(" ", false, 1)[-1].is_valid_int(),
@@ -66,23 +95,44 @@ func _run() -> void:
 	check(absf(game.session.camera_position().y - standing_eye) < 0.04, "releasing Ctrl stands in open space")
 
 	var start: Vector3 = game.session.camera_position()
+	var footsteps := [0]
+	audio.child_entered_tree.connect(func(node: Node):
+		if node is AudioStreamPlayer and node.stream in ArenaAudio.STEPS:
+			footsteps[0] += 1)
 	_send_key(KEY_W, true)
-	await frames(25)
+	var high := 0.0
+	var low := 0.0
+	for i in range(25):
+		await physics_frame
+		var offset: float = game.camera.position.y - standing_eye
+		high = maxf(high, offset)
+		low = minf(low, offset)
 	_send_key(KEY_W, false)
 	check(game.session.camera_position().z < start.z - 0.7, "default forward key moves the player in the arena")
+	check(high > 0.008 and low < -0.008, "walking produces a rhythmic head bob")
+	check(footsteps[0] == 1, "ground travel plays a centered footstep at walking cadence")
 	_send_key(KEY_S, true)
 	_send_key(KEY_SHIFT, true)
 	await frames(24)
 	check(is_equal_approx(game.session.local_speed(), 9.6), "holding Shift reaches sprint speed in the running game")
+	check(is_equal_approx(game.camera.fov, 90.0), "sprint leaves the camera FOV fixed")
 	_send_key(KEY_SHIFT, false)
 	await frames(24)
 	check(is_equal_approx(game.session.local_speed(), 4.5), "releasing Shift returns to walking speed")
 	_send_key(KEY_S, false)
+	await frames(24)
 	var jump_start: float = game.session.camera_position().y
+	var steps_before_jump: int = footsteps[0]
 	_send_mouse(MOUSE_BUTTON_WHEEL_DOWN, true)
 	_send_mouse(MOUSE_BUTTON_WHEEL_DOWN, false)
-	await frames(8)
+	var jump_lift := 0.0
+	for i in range(8):
+		await physics_frame
+		jump_lift = maxf(jump_lift, game.camera.position.y - game.session.camera_position().y)
 	check(game.session.camera_position().y > jump_start + 0.3, "a single wheel-down pulse jumps")
+	check(footsteps[0] == steps_before_jump, "airborne movement does not play walking sounds")
+	check(jump_lift > 0.004 and jump_lift < 0.020 and is_equal_approx(game.camera.fov, 90.0),
+		"jump adds a subtle lift at fixed FOV (lift %s)" % jump_lift)
 	check(game.view_weapon.receiver.shading_mode == BaseMaterial3D.SHADING_MODE_PER_PIXEL
 		and game.view_weapon.tip.material_override != game.view_weapon.receiver, "weapon placeholders use shaded materials")
 	check(game.view_weapon.muzzle.global_position.y < game.camera.position.y,
@@ -94,11 +144,18 @@ func _run() -> void:
 	_send_mouse(MOUSE_BUTTON_RIGHT, false)
 	await create_timer(0.22).timeout
 	check(absf(game.camera.fov - 90.0) < 0.1, "releasing zoom restores the default FOV")
+	var landing_dip := 0.0
+	for i in range(24):
+		await physics_frame
+		landing_dip = minf(landing_dip, game.camera.position.y - game.session.camera_position().y)
+	check(landing_dip < -0.012 and landing_dip > -0.060 and is_equal_approx(game.camera.fov, 90.0),
+		"landing adds a subtle dip at fixed FOV (dip %s)" % landing_dip)
 	if rendered:
 		await RenderingServer.frame_post_draw
 		check(_has_visible_content(root.get_texture().get_image()), "arena renders visible content")
+		await _check_weapon_overlay(game)
 	await _check_combat_art(game)
-	await _check_death_view(game)
+	await _check_death_view(game, rendered)
 
 	_send_key(KEY_ESCAPE, true)
 	_send_key(KEY_ESCAPE, false)
@@ -128,6 +185,9 @@ func _run() -> void:
 		leave.pressed.emit()
 	check(game.session.own == 0 and game.find_child("Exit", true, false) != null,
 		"Leave Session returns to a main menu with an Exit button")
+	await _check_carmick(game)
+	# Let Godot's audio thread finish the stopped streams before testing immediate exit.
+	await frames(5)
 	var label := "rendered launch, resize and play" if rendered else "headless launch and play"
 	if failures > 0:
 		finish(label)
@@ -139,6 +199,123 @@ func _run() -> void:
 	await frames(12)
 	check(false, "Escape on the main menu exits the game")
 	finish(label)
+
+
+func _check_carmick(game: Node) -> void:
+	game.find_child("Singleplayer", true, false).pressed.emit()
+	var maps := game.find_child("Map", true, false) as OptionButton
+	var start_button := game.find_child("StartSingleplayer", true, false) as Button
+	if not maps or not start_button or maps.get_item_index(Arena.MapId.CARMICK) < 0:
+		check(false, "Singleplayer offers Fort Carmick")
+		return
+	maps.select(maps.get_item_index(Arena.MapId.CARMICK))
+	start_button.pressed.emit()
+	await frames(8)
+	var arena: Arena = game.session.arena
+	check(arena != null and arena.has_node("Carmick/FortGeometry"), "Carmick loads the Blender-exported map")
+	if not arena or not arena.actors.has(1):
+		game.session.stop()
+		return
+	var player := arena.actors[1].motor
+	var start: Vector3 = player.position
+	_send_key(KEY_W, true)
+	await frames(30)
+	_send_key(KEY_W, false)
+	check(player.position.z < start.z - 1.0 and player.grounded and absf(player.position.y - 2.35) < 0.05,
+		"Carmick's courtyard supports walking with the CPM hull")
+	_send_key(KEY_A, true)
+	await frames(65)
+	_send_key(KEY_A, false)
+	check(absf(player.position.x - (-23.95)) < 0.08 and player.grounded,
+		"Carmick's north building stops the moving hull at its wall")
+
+	player.reset(Vector3(8.5, 2.37, -5.0))
+	await frames(5)
+	await _check_carmick_stairs(game, player, KEY_S, Vector2(8.2, 9.22), Arena.Motor.WALK_SPEED)
+	player.reset(Vector3(8.5, 9.23, 8.3))
+	await frames(5)
+	_send_key(KEY_SHIFT, true)
+	await _check_carmick_stairs(game, player, KEY_W, Vector2(-3.5, 2.35), Arena.Motor.SPRINT_SPEED)
+	_send_key(KEY_SHIFT, false)
+	await frames(25)
+	check(absf(game.camera.position.y - player.eye_position().y) < 0.01,
+		"the stair camera settles at eye height after stopping")
+	await _check_carmick_perimeter(player)
+	game.session.stop()
+
+
+func _check_weapon_overlay(game: Node) -> void:
+	# Cover the arena with opaque geometry between the eye and the muzzle.
+	var wall := MeshInstance3D.new()
+	var quad := QuadMesh.new()
+	quad.size = Vector2(2, 2)
+	wall.mesh = quad
+	var paint := StandardMaterial3D.new()
+	paint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	paint.albedo_color = Color.CYAN
+	wall.material_override = paint
+	wall.position.z = -0.12
+	game.camera.add_child(wall)
+	for slot in [KEY_1, KEY_2]:
+		_send_key(slot, true)
+		_send_key(slot, false)
+		await frames(2)
+		await RenderingServer.frame_post_draw
+		var with_weapon := root.get_texture().get_image()
+		game.weapon_layer.modulate.a = 0.0
+		await RenderingServer.frame_post_draw
+		var world_only := root.get_texture().get_image()
+		game.weapon_layer.modulate.a = 1.0
+		var size := world_only.get_size()
+		var visible_pixels := 0
+		for y in range(int(size.y * 0.6), int(size.y * 0.95), 8):
+			for x in range(int(size.x * 0.6), int(size.x * 0.95), 8):
+				var pixel := world_only.get_pixel(x, y)
+				if pixel.is_equal_approx(Color.CYAN) and not with_weapon.get_pixel(x, y).is_equal_approx(pixel):
+					visible_pixels += 1
+		check(visible_pixels > 20, "slot %d renders in front of the near wall" % game.weapon)
+	wall.queue_free()
+
+
+func _check_carmick_stairs(game: Node, player: Arena.Motor, key: Key, end: Vector2, speed: float) -> void:
+	var direction := signf(end.x - player.position.z)
+	var grounded := true
+	var min_speed := speed
+	var camera_lag := 0.0
+	_send_key(key, true)
+	for i in range(240):
+		await physics_frame
+		grounded = grounded and player.grounded
+		if i > 10:
+			min_speed = minf(min_speed, direction * player.velocity.z)
+		camera_lag = maxf(camera_lag, -direction * game.session.view.step_camera_offset)
+		if direction * (player.position.z - end.x) >= 0.0:
+			break
+	_send_key(key, false)
+	var route := "ascent" if direction > 0.0 else "descent"
+	check(direction * (player.position.z - end.x) >= 0.0 and absf(player.position.y - end.y) < 0.03
+		and grounded and min_speed > speed * 0.95,
+		"Carmick stair %s stays grounded at pace (slowest %.2f m/s)" % [route, min_speed])
+	check(camera_lag > 0.10, "the camera smooths Carmick stair %s" % route)
+
+
+func _check_carmick_perimeter(player: Arena.Motor) -> void:
+	for edge in [
+		["north", Vector3(-65, 2.37, -37.5), KEY_W, Vector2(-65, -38.645)],
+		["south", Vector3(-65, 2.37, 59.5), KEY_S, Vector2(-65, 60.645)],
+		["west", Vector3(-69.5, 2.37, 0), KEY_A, Vector2(-70.645, 0)],
+		["east", Vector3(27.5, 2.37, 0), KEY_D, Vector2(28.645, 0)],
+	]:
+		player.reset(edge[1])
+		await frames(5)
+		_send_key(edge[2], true)
+		await frames(38)
+		_send_key(edge[2], false)
+		Input.flush_buffered_events()
+		var at := Vector2(player.position.x, player.position.z)
+		check(at.distance_to(edge[3]) < 0.08 and player.grounded,
+			"Carmick's %s glass wall keeps the player on the map (position %s, expected %s, grounded %s)" % [
+				edge[0], at, edge[3], player.grounded])
 
 
 func _send_key(code: Key, pressed: bool) -> void:
@@ -162,6 +339,9 @@ func _check_combat_art(game: Node) -> void:
 		await process_frame
 		await process_frame
 		check(not game.view_weapon.placeholder.visible, "installed weapon in slot %d displays its Synty model" % game.weapon)
+		if slot == KEY_2:
+			check(game.view_weapon.models[Arena.Attack.SHOTGUN].scale.is_equal_approx(Vector3.ONE),
+				"the first-person shotgun uses the full prepared model scale")
 	_send_mouse(MOUSE_BUTTON_LEFT, true)
 	_send_mouse(MOUSE_BUTTON_LEFT, false)
 	await frames(2)
@@ -195,14 +375,43 @@ func _send_mouse(button_index: MouseButton, pressed: bool) -> void:
 	Input.parse_input_event(event)
 
 
-func _check_death_view(game: Node) -> void:
+func _check_death_view(game: Node, rendered: bool) -> void:
 	var arena: Arena = game.session.arena
 	var actor := arena.actors[game.session.own]
+	# Isolate the scripted hits from live AI attacks through the respawn.
+	arena.projectiles.clear()
+	for id in [-1, -2]:
+		arena.actors[id].next_attack = arena.tick_number + Arena.RESPAWN_TICKS * 2
+	actor.health = Arena.MAX_HEALTH
 	actor.motor.reset(Vector3(6, 0.87, 6))
+	await _check_mob_flash(game, rendered)
 	arena.actors[-2].motor.reset(Vector3(12, 0.87, 6))
 	await frames(4)
 	var eye_before: float = game.camera.position.y
-	for i in range(4):
+	arena._damage_hit({"collider": actor.motor.solid_body}, Arena.Attack.REVOLVER, -2, Vector3.RIGHT)
+	for i in range(12):
+		await physics_frame
+		if game.camera.rotation.z > deg_to_rad(1.0):
+			break
+	check(game.camera.rotation.z > deg_to_rad(1.0) and is_equal_approx(game.yaw, 0.0)
+		and is_equal_approx(game.pitch, 0.0) and is_equal_approx(game.camera.fov, 90.0),
+		"a right-side hit rolls the camera at fixed aim and FOV (roll %s, aim %s/%s, FOV %s)" % [
+			game.camera.rotation.z, game.yaw, game.pitch, game.camera.fov])
+	var aim_point: Vector3 = actor.motor.eye_position() + Vector3.FORWARD * 90.0
+	var reticle_center: Vector2 = game.hud_crosshair.get_global_rect().get_center()
+	check(reticle_center.distance_to(game.camera.unproject_position(aim_point)) < 0.5,
+		"the reticle tracks the aim through camera flinch")
+	check(game.view_weapon.muzzle.global_position.distance_to(
+		Arena.Weapon.muzzle_at(actor.motor.eye_position(), 0.0, 0.0)) < 0.005,
+		"camera flinch preserves the weapon's muzzle alignment")
+	var flash_texture: GradientTexture2D = game.damage_flash.texture
+	check(game.damage_flash.visible and game.damage_flash.self_modulate.a > 0.1
+		and flash_texture.gradient.sample(0.0).a < 0.04 and flash_texture.gradient.sample(1.0).a < 0.3,
+		"damage flashes the edges while keeping the aiming area clear")
+	await frames(24)
+	check(absf(game.camera.rotation.z) < 0.001 and not game.damage_flash.visible,
+		"damage tint and flinch settle while health stays reduced")
+	for i in range(3):
 		arena._damage_hit({"collider": actor.motor.solid_body}, Arena.Attack.REVOLVER, -2)
 	await frames(33)
 	check(game.camera.position.y < eye_before - 1.0 and absf(game.camera.position.y - 0.24) < 0.035,
@@ -212,7 +421,42 @@ func _check_death_view(game: Node) -> void:
 	check(not game.view_weapon.visible and not game.hud_crosshair.visible, "death hides the weapon and reticle")
 	await frames(Arena.RESPAWN_TICKS)
 	check(actor.health > 0 and is_zero_approx(game.camera.rotation.z) and game.hud_crosshair.visible,
-		"respawn restores the normal view and reticle")
+		"respawn restores the normal view and reticle (health %s, roll %s, visible %s)" % [
+			actor.health, game.camera.rotation.z, game.hud_crosshair.visible])
+
+
+func _check_mob_flash(game: Node, rendered: bool) -> void:
+	var arena: Arena = game.session.arena
+	var mob := arena.actors[-2]
+	mob.motor.reset(Vector3(6, 0.87, 2))
+	await frames(15)
+	var center := Vector2i(game.camera.unproject_position(mob.motor.position + Vector3.UP * 0.2))
+	var before: Image
+	if rendered:
+		await RenderingServer.frame_post_draw
+		before = root.get_texture().get_image()
+	var mesh: MeshInstance3D = game.session.view.mob_hit_meshes[-2][0]
+	arena._damage_hit({"collider": mob.motor.solid_body}, Arena.Attack.REVOLVER, game.session.own)
+	for i in range(24):
+		if rendered:
+			await RenderingServer.frame_post_draw
+		else:
+			await physics_frame
+		if mesh.material_overlay:
+			break
+	check(mesh.material_overlay != null, "a damaged mob gets a red overlay")
+	if rendered and mesh.material_overlay:
+		var after := root.get_texture().get_image()
+		var redder_pixels := 0
+		for y in range(center.y - 70, center.y + 70, 4):
+			for x in range(center.x - 60, center.x + 60, 4):
+				var normal := before.get_pixel(x, y)
+				var hit := after.get_pixel(x, y)
+				if hit.r - hit.g > normal.r - normal.g + 0.15:
+					redder_pixels += 1
+		check(redder_pixels > 15, "the mob flash is visible in the rendered arena (%d redder samples)" % redder_pixels)
+	await frames(18)
+	check(mesh.material_overlay == null, "the injured mob returns to its ordinary material")
 
 
 func _has_visible_content(frame: Image) -> bool:

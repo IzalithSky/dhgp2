@@ -5,6 +5,7 @@ const Arena = preload("res://game/arena.gd")
 const Motor = preload("res://game/motor.gd")
 const Command = preload("res://game/command.gd")
 const Link = preload("res://tests/udp_link.gd")
+const ArenaAudio = preload("res://game/arena_audio.gd")
 
 var axis := Vector2.ZERO
 var heading := 0.0
@@ -54,6 +55,7 @@ func _run() -> void:
 	if first.own == 0 or second.own == 0:
 		finish("network")
 		return
+	check(server.view == null, "dedicated server has no audio playback nodes")
 
 	for session in [server, first, second]:
 		var map := session.arena.get_node_or_null("TestMap") as Node3D
@@ -133,6 +135,8 @@ func _run() -> void:
 	var hops := 0
 	var too_fast := false
 	var body := server.arena.actors[first_id].motor
+	var saw_takeoff := false
+	var saw_landing := false
 	jump = true
 	for i in range(140):
 		var was_grounded: bool = body.grounded
@@ -140,7 +144,11 @@ func _run() -> void:
 		await physics_frame
 		hops += int(was_grounded and not body.grounded)
 		too_fast = too_fast or maxf(Motor.horizontal(body.velocity).length(), first.local_speed()) > Motor.SPEED_CAP + 0.02
+		saw_takeoff = saw_takeoff or first.view.jump_time < 0.10
+		saw_landing = saw_landing or first.view.land_time < 0.12
 	check(hops >= 2 and not too_fast, "CPM repeats held jumps and remains capped under loss")
+	check(saw_takeoff and saw_landing and is_equal_approx(one.camera.fov, 90.0),
+		"the predicting client shows takeoff and landing at fixed FOV through packet loss")
 	axis = Vector2.ZERO
 	jump = false
 	await frames(90)
@@ -165,9 +173,37 @@ func _run() -> void:
 	heading = 0.0
 	await frames(20)
 	var effect := server.arena.next_effect
+	var shooter_audio := [0, 0]
+	var victim_audio := [0, 0]
+	first.view.audio.child_entered_tree.connect(func(node: Node):
+		if node is AudioStreamPlayer and node.stream in ArenaAudio.REVOLVER:
+			shooter_audio[0] += 1
+		elif node is AudioStreamPlayer3D and node.stream in ArenaAudio.BODY_HITS:
+			shooter_audio[1] += 1)
+	second.view.audio.child_entered_tree.connect(func(node: Node):
+		if node is AudioStreamPlayer3D and node.stream in ArenaAudio.REVOLVER:
+			victim_audio[0] += 1
+		elif node is AudioStreamPlayer and node.stream in ArenaAudio.BODY_HITS:
+			victim_audio[1] += 1)
 	fire = Arena.Attack.REVOLVER
-	await frames(26)
+	var saw_flinch := await _until(func(): return two.camera.rotation.x < -0.015, 26)
+	check(saw_flinch and absf(one.camera.rotation.x) < 0.001 and two.damage_flash.visible and not one.damage_flash.visible,
+		"confirmed projectile damage kicks and flashes only the victim's camera")
+	await frames(24)
 	_health(server, first, second, second_id, 72)
+	check(absf(two.camera.rotation.x) < 0.001 and not two.damage_flash.visible,
+		"repeated snapshots cannot replay damage feedback")
+	check(shooter_audio == [1, 1] and victim_audio == [1, 1],
+		"confirmed shot and hit sounds play once and use the listener's perspective through packet loss")
+	var mob := server.arena.actors[-1]
+	var mob_mesh: MeshInstance3D = first.view.mob_hit_meshes[-1][0]
+	var normal_material := mob_mesh.material_override
+	server.arena._damage_hit({"collider": mob.motor.solid_body}, Arena.Attack.REVOLVER, first_id)
+	var mob_flashed := await _until(func(): return mob_mesh.material_overlay != null, 26)
+	check(mob_flashed and mob_mesh.material_override == normal_material and not one.damage_flash.visible,
+		"a confirmed mob hit shows a red overlay on the lossy client without flashing its screen")
+	await frames(18)
+	check(mob_mesh.material_overlay == null, "the mob reverts to its normal appearance while still injured")
 	fire = Arena.Attack.SHOTGUN
 	var saw_projectile := [false, false]
 	for i in range(45):
@@ -219,12 +255,40 @@ func _run() -> void:
 	link.queue_free()
 
 	_press(host_ui, "Host")
+	var maps := host_ui.find_child("Map", true, false) as OptionButton
+	check(maps != null and maps.get_item_index(Arena.MapId.TEST) >= 0 and maps.get_item_index(Arena.MapId.CARMICK) >= 0,
+		"Host offers both maps")
+	if maps:
+		maps.select(maps.get_item_index(Arena.MapId.CARMICK))
 	host_ui.port_edit.value = _port()
 	var host_port: int = int(host_ui.port_edit.value)
 	_press(host_ui, "StartHost")
 	_join(two, host_port)
 	var joined_host := await _until(func(): return second.own != 0 and second.latest_rows.has(1), 150)
-	check(host_ui.page == "" and server.own == 1 and joined_host, "Host menu enters the map and accepts Join")
+	check(host_ui.page == "" and server.own == 1 and joined_host, "Host menu enters Carmick and accepts Join")
+	if joined_host:
+		check(server.arena.has_node("Carmick/FortGeometry") and second.arena.has_node("Carmick/FortGeometry"),
+			"the joining client loads the host's Carmick geometry")
+		second.local_input = _input_command
+		axis = Vector2.RIGHT
+		await frames(68)
+		axis = Vector2.ZERO
+		var host_position: Vector3 = server.arena.actors[second.own].motor.position
+		check(absf(host_position.x - (-16.35)) < 0.08 and second.predicted.grounded
+			and second.predicted.position.distance_to(host_position) < 0.08,
+			"authoritative and predicted movement both stop at Carmick's south building")
+
+		var climber := server.arena.actors[second.own].motor
+		climber.reset(Vector3(8.5, 2.37, -5.0))
+		await frames(20)
+		axis = Vector2.DOWN
+		var climbed := await _until(func(): return climber.position.z >= 8.2, 220)
+		axis = Vector2.ZERO
+		await frames(24)
+		check(climbed and climber.grounded and climber.position.y > 9.2
+			and second.predicted.grounded and second.predicted.position.distance_to(climber.position) < 0.08,
+			"the host and predicting client reach the top of Carmick's stairs (%s and %s)" % [
+				climber.position, second.predicted.position])
 	two.session.stop()
 	server.stop()
 	for viewport in viewports:

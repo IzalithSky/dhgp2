@@ -30,6 +30,7 @@ func _run() -> void:
 	_command_stream()
 	await _actor_collisions_and_spawn()
 	_spawn_presentation()
+	_camera_effects()
 	await _combat()
 	await _menus()
 	finish("movement, combat, menus and persisted bindings")
@@ -296,11 +297,14 @@ func _spawn_presentation() -> void:
 	var roster := {2: Arena.Kind.PLAYER, -1: Arena.Kind.MELEE_AI}
 	var old := Vector3(5, 0.85, 5)
 	var spawn := Vector3(-7, 0.85, -5)
-	var death := [[old, Vector3.ZERO, Vector3.UP, 0], 0.0, 0.0, 0, Arena.Attack.REVOLVER, 1, -1, [28, 0.0, 0.0]]
+	var death := [[old, Vector3.ZERO, Vector3.UP, 0], 0.0, 0.0, 0, Arena.Attack.REVOLVER, 1, -1,
+		[28, 0.0, 0.0], Vector3.ZERO, 28]
 	var before := death.duplicate()
 	before[3] = Arena.MAX_HEALTH
 	before[7] = []
-	var respawn := [[spawn, Vector3.ZERO, Vector3.UP, 0], 0.0, 0.0, Arena.MAX_HEALTH, Arena.Attack.REVOLVER, 2, -1, []]
+	before[9] = -1
+	var respawn := [[spawn, Vector3.ZERO, Vector3.UP, 0], 0.0, 0.0, Arena.MAX_HEALTH, Arena.Attack.REVOLVER, 2, -1,
+		[], Vector3.ZERO, -1]
 	# The player's death snapshot is missing while the mob's death is received.
 	view.push(60, 1, roster, {2: before, -1: death}, {}, {})
 	view.push(63, 1, roster, {2: respawn, -1: respawn}, {}, {})
@@ -316,6 +320,29 @@ func _spawn_presentation() -> void:
 		check(view.actors[id].visible and view.actors[id].position.is_equal_approx(spawn),
 			"respawned actor appears directly at the new lifetime position")
 	check(is_zero_approx(body.rotation.x), "respawn restores the upright mob pose")
+	view.free()
+
+
+func _camera_effects() -> void:
+	var view := View.new()
+	var stationary := Motor.new()
+	view.jump_time = 0.045
+	view.land_time = 0.055
+	view.land_strength = 1.0
+	var jump := view.local_camera_motion(stationary, 0.0, 0.0, 1.0, 0.4, 0.0)
+	var land := view.local_camera_motion(stationary, 0.0, 0.0, 1.0, 0.0, 0.4)
+	var disabled := view.local_camera_motion(stationary, 0.0, 0.0, 1.0, 0.0, 0.0)
+	check(jump.x > 0.0 and land.x < 0.0 and disabled.is_zero_approx(),
+		"jump and landing strength independently control height and pitch")
+	stationary.grounded = true
+	stationary.velocity = Vector3.FORWARD * Motor.WALK_SPEED
+	view.local_camera_motion(stationary, 0.0, 0.5, 1.0, 0.0, 0.0)
+	var walking_bob := view.bob_weight
+	stationary.velocity = Vector3.FORWARD * Motor.SPRINT_SPEED
+	view.local_camera_motion(stationary, 0.0, 0.5, 1.0, 0.0, 0.0)
+	check(view.bob_weight > walking_bob and view.bob_weight < walking_bob * 1.3,
+		"sprint bob stays close to walking amplitude")
+	stationary.free()
 	view.free()
 
 
@@ -420,6 +447,10 @@ func _menus() -> void:
 	var legacy := ConfigFile.new()
 	legacy.set_value("bindings", "jump", KEY_SPACE)
 	legacy.save(Bindings.PATH)
+	var legacy_view := ConfigFile.new()
+	legacy_view.set_value("view", "normal_fov", 95.0)
+	legacy_view.set_value("view", "zoom_fov", 25.0)
+	legacy_view.save(ViewSettings.PATH)
 	var ui := Main.instantiate()
 	root.add_child(ui)
 	check(ui.find_child("Exit", true, false) != null, "main menu has Exit Game")
@@ -452,15 +483,22 @@ func _menus() -> void:
 	ui._input(escape_event)
 	check(ui.page == "main", "Escape backs out of bindings")
 	_press(ui, "Settings")
+	check(ui.default_fov_input.value == 95.0 and ui.zoom_fov_input.value == 25.0
+		and ui.jump_effect_input.value == 40.0 and ui.land_effect_input.value == 40.0,
+		"older view settings keep their FOV and get the softer camera defaults")
 	ui.default_fov_input.value = 100.0
 	ui.zoom_fov_input.value = 32.5
+	ui.jump_effect_input.value = 0.0
+	ui.land_effect_input.value = 65.0
 	_press(ui, "Apply")
 	var view := ViewSettings.new()
 	view.load_saved()
 	check(view.normal_fov == 100.0 and view.zoom_fov == 32.5, "both FOV settings persist")
+	check(view.jump_effect == 0.0 and view.land_effect == 65.0, "both impact strengths persist independently")
 	ui._input(escape_event)
 	check(ui.page == "main", "Escape backs out of settings")
 	_press(ui, "Singleplayer")
+	_press(ui, "StartSingleplayer")
 	await frames(5)
 	check(ui.page == "" and ui.session.own == 1, "Singleplayer enters the authoritative map")
 	var fire := InputEventMouseButton.new()
@@ -476,16 +514,31 @@ func _menus() -> void:
 	var menu_event := InputEventKey.new()
 	menu_event.physical_keycode = KEY_ESCAPE
 	menu_event.pressed = true
+	var paused_tick: int = ui.session.arena.tick_number
 	ui._input(menu_event)
-	check(ui.page == "pause", "menu input opens game menu")
+	await frames(5)
+	check(ui.page == "pause" and paused and ui.session.arena.tick_number == paused_tick,
+		"the Singleplayer game menu pauses simulation")
 	_press(ui, "KeyBindings")
+	await frames(5)
+	check(ui.session.arena.tick_number == paused_tick, "the Singleplayer bindings submenu stays paused")
 	_press(ui, "Back")
 	check(ui.page == "pause", "in-game bindings return to the game menu")
 	_press(ui, "Resume")
-	check(ui.page == "", "Resume returns to the arena")
+	await frames(5)
+	check(ui.page == "" and not paused and ui.session.arena.tick_number > paused_tick,
+		"Resume restarts the arena simulation")
+	var audio: Node = ui.session.view.audio
 	ui._input(menu_event)
 	_press(ui, "Leave")
-	check(ui.page == "main" and ui.session.own == 0, "Leave returns to main and clears session")
+	check(ui.page == "main" and ui.session.own == 0 and not paused, "Leave returns to the unpaused main menu")
+	await create_timer(0.12).timeout
+	check(not is_instance_valid(audio), "leaving the arena frees its ambience and effects players")
+	_press(ui, "Singleplayer")
+	var maps := ui.find_child("Map", true, false) as OptionButton
+	maps.select(maps.get_item_index(Arena.MapId.CARMICK))
+	maps.item_selected.emit(maps.selected)
+	_press(ui, "Back")
 	_press(ui, "Join")
 	ui.address.text = " 192.0.2.12 "
 	_press(ui, "Back")
@@ -493,6 +546,14 @@ func _menus() -> void:
 	await frames(2)
 	var reopened := Main.instantiate()
 	root.add_child(reopened)
+	_press(reopened, "Singleplayer")
+	maps = reopened.find_child("Map", true, false) as OptionButton
+	check(maps.get_selected_id() == Arena.MapId.CARMICK, "Singleplayer restores the previous game's map choice")
+	_press(reopened, "Back")
+	_press(reopened, "Host")
+	maps = reopened.find_child("Map", true, false) as OptionButton
+	check(maps.get_selected_id() == Arena.MapId.CARMICK, "Host shares the saved map choice")
+	_press(reopened, "Back")
 	_press(reopened, "Join")
 	check(reopened.address.text == "192.0.2.12", "Join prefills the address saved by the previous game instance")
 	reopened.queue_free()
