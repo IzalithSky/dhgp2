@@ -6,9 +6,15 @@ const Weapon = preload("res://game/weapon.gd")
 const Command = preload("res://game/command.gd")
 
 enum Kind { PLAYER, MELEE_AI, RANGED_AI }
-enum Attack { NONE, HITSCAN, PROJECTILE, MELEE }
+enum Attack { NONE, REVOLVER, SHOTGUN, MELEE, BOW }
 
-const DAMAGE := [0, 28, 36, 22]
+const DAMAGE := [0, 28, 6, 22, 36]
+const PELLET_COUNT := 6
+const PELLET_ANGLE := deg_to_rad(2.2)
+const REVOLVER_SPEED := 225.0
+const SHOTGUN_SPEED := 265.0
+const ARROW_SPEED := 28.0
+const PROJECTILE_GRAVITY := Vector3(0, -9.81, 0)
 const MAX_HEALTH := 100
 const RESPAWN_TICKS := 120
 const MAX_PROJECTILES := 256
@@ -29,15 +35,26 @@ class Actor:
 	var health := MAX_HEALTH
 	var respawn_at := 0
 	var life := 0
+	var death: Array = []
 	var next_attack := 0
+	var shot_tick := -1
 	var yaw := 0.0
 	var pitch := 0.0
-	var profile := 0
-	var weapon := Attack.HITSCAN
+	var weapon := Attack.REVOLVER
+
+
+class Projectile:
+	var weapon: int
+	var source: int
+	var origin: Vector3
+	var position: Vector3
+	var velocity: Vector3
+	var birth_tick: int
+	var expiry_tick: int
 
 
 var actors: Dictionary[int, Actor] = {}
-var projectiles := {}
+var projectiles: Dictionary[int, Projectile] = {}
 var traces := {}
 var tick_number := 0
 var next_effect := 1
@@ -63,7 +80,7 @@ func add_actor(id: int, kind: int, spawn: Vector3) -> void:
 	actor.kind = kind
 	actor.last_command_tick = tick_number
 	if kind == Kind.RANGED_AI:
-		actor.weapon = Attack.PROJECTILE
+		actor.weapon = Attack.BOW
 	elif kind == Kind.MELEE_AI:
 		actor.weapon = Attack.MELEE
 	actor.motor = Motor.new()
@@ -86,6 +103,8 @@ func _try_spawn(actor: Actor) -> bool:
 	actor.health = MAX_HEALTH
 	actor.motor.set_solid(true)
 	actor.life += 1
+	actor.death = []
+	actor.shot_tick = -1
 	return true
 
 
@@ -131,19 +150,12 @@ func tick() -> void:
 			_eliminate(actor)
 
 	for id in projectiles.keys():
-		var shot: Array = projectiles[id]
-		var end: Vector3 = shot[0] + shot[1] * Motor.DT
-		var hit := _ray(shot[0], end, shot[2])
-		if not hit.is_empty():
-			_damage_hit(hit, Attack.PROJECTILE)
-			# A point-blank shot can be born and hit between two snapshots.
-			if tick_number - shot[5] <= SNAPSHOT_INTERVAL:
-				traces[id] = [shot[4], hit.position, tick_number + 8, Attack.PROJECTILE]
+		var shot := projectiles[id]
+		if tick_number >= shot.expiry_tick:
 			projectiles.erase(id)
-		elif tick_number >= shot[3]:
-			projectiles.erase(id)
-		else:
-			shot[0] = end
+			continue
+		if shot.birth_tick < tick_number:
+			_step_projectile(id, shot)
 	for id in traces.keys():
 		if tick_number >= traces[id][2]:
 			traces.erase(id)
@@ -160,7 +172,7 @@ func _player_tick(id: int, actor: Actor) -> void:
 			if key >= seq or key <= actor.newest - Command.HISTORY:
 				continue
 			var queued: PackedFloat32Array = actor.pending[key]
-			if queued[7] != Attack.NONE or int(queued[5]) & Command.JUMP_PRESSED:
+			if queued[Command.ATTACK] != Attack.NONE or int(queued[5]) & Command.JUMP_PRESSED:
 				seq = key
 		for stale in actor.pending.keys():
 			if stale < seq:
@@ -172,22 +184,21 @@ func _player_tick(id: int, actor: Actor) -> void:
 	var command: PackedFloat32Array = actor.pending.get(seq, PackedFloat32Array())
 	if command.is_empty():
 		if actor.health > 0:
-			actor.motor.coast(actor.profile, Map.PAD)
+			actor.motor.coast(Map.PAD)
 		return
 	actor.ack = seq
 	actor.last_command_tick = tick_number
 	actor.last_command_ms = Time.get_ticks_msec()
 	actor.pending.erase(seq)
 	actor.missing_ticks = 0
-	actor.yaw = command[3]
-	actor.pitch = command[4]
-	actor.profile = int(command[6])
 	if actor.health > 0:
+		actor.yaw = command[3]
+		actor.pitch = command[4]
 		actor.motor.apply_command(command, Map.PAD)
-		var selected := int(command[5]) >> Command.WEAPON_SHIFT
+		var selected := (int(command[5]) >> Command.WEAPON_SHIFT) & Command.WEAPON_MASK
 		if selected != Attack.NONE:
 			actor.weapon = selected as Attack
-		attack(id, int(command[7]))
+		attack(id, int(command[Command.ATTACK]))
 
 
 func _bot_tick(id: int, actor: Actor) -> void:
@@ -214,9 +225,9 @@ func _bot_tick(id: int, actor: Actor) -> void:
 		if nearest > attack_range or blocked:
 			axis = Vector2(0, -1)
 		elif tick_number >= actor.next_attack:
-			attack(id, Attack.MELEE if actor.kind == Kind.MELEE_AI else Attack.PROJECTILE)
+			attack(id, Attack.MELEE if actor.kind == Kind.MELEE_AI else Attack.BOW)
 			actor.next_attack = tick_number + (48 if actor.kind == Kind.MELEE_AI else 82)
-	actor.motor.tick(axis, actor.yaw, false, 0, Map.PAD, 4.0)
+	actor.motor.tick(axis, actor.yaw, false, Map.PAD, 4.0)
 
 
 func attack(id: int, weapon: int) -> void:
@@ -224,6 +235,7 @@ func attack(id: int, weapon: int) -> void:
 		return
 	var actor := actors[id]
 	actor.weapon = weapon as Attack
+	actor.shot_tick = tick_number
 	var eye := actor.motor.eye_position()
 	var forward := aim(actor.yaw, actor.pitch)
 	var muzzle := Weapon.muzzle_at(eye, actor.yaw, actor.pitch)
@@ -232,32 +244,76 @@ func attack(id: int, weapon: int) -> void:
 	if not sight.is_empty():
 		end = sight.position
 
-	# Retract the origin for a contact closer than the barrel. Otherwise
-	# hitscan fires backwards and a projectile starts beyond its target.
+	# Retract the origin when the target or cover is closer than the barrel.
 	var grip := eye + Basis.from_euler(Vector3(actor.pitch, actor.yaw, 0)) * Vector3(0, Weapon.MUZZLE.y, 0)
 	if (end - muzzle).dot(forward) <= 0.0:
 		muzzle = grip
 	else:
 		var obstruction := _ray(grip, muzzle, id)
 		if not obstruction.is_empty():
-			_damage_hit(obstruction, weapon)
-			traces[next_effect] = [grip, obstruction.position, tick_number + 8, weapon]
-			next_effect += 1
-			return
+			muzzle = grip
+			end = obstruction.position
 
-	if weapon == Attack.PROJECTILE:
-		if projectiles.size() < MAX_PROJECTILES:
-			var direction := muzzle.direction_to(end)
-			projectiles[next_effect] = [muzzle, direction * 28.0, id, tick_number + 180, muzzle, tick_number - 1]
-			next_effect += 1
+	if weapon != Attack.MELEE:
+		var direction := muzzle.direction_to(end)
+		_fire_projectiles(id, weapon, muzzle, direction if not direction.is_zero_approx() else forward)
 		return
 
 	var hit := _ray(muzzle, end + muzzle.direction_to(end) * 0.02, id)
 	if not hit.is_empty():
-		_damage_hit(hit, weapon)
+		_damage_hit(hit, weapon, id)
 		end = hit.position
 	traces[next_effect] = [muzzle, end, tick_number + 8, weapon]
 	next_effect += 1
+
+
+func _fire_projectiles(source: int, weapon: int, muzzle: Vector3, direction: Vector3) -> void:
+	var count := PELLET_COUNT if weapon == Attack.SHOTGUN else 1
+	if projectiles.size() + count > MAX_PROJECTILES:
+		return
+	var speed := REVOLVER_SPEED if weapon == Attack.REVOLVER else (SHOTGUN_SPEED if weapon == Attack.SHOTGUN else ARROW_SPEED)
+	var right := direction.cross(Vector3.UP if absf(direction.y) < 0.99 else Vector3.RIGHT).normalized()
+	var up := right.cross(direction)
+	# A centered pellet and a ring give the game a repeatable spread.
+	for index in range(count):
+		var flight := direction
+		if index > 0:
+			var angle := TAU * float(index - 1) / float(count - 1)
+			var outward := right * cos(angle) + up * sin(angle)
+			flight = direction * cos(PELLET_ANGLE) + outward * sin(PELLET_ANGLE)
+		var shot := Projectile.new()
+		shot.weapon = weapon
+		shot.source = source
+		shot.origin = muzzle
+		shot.position = muzzle
+		shot.velocity = flight * speed
+		shot.birth_tick = tick_number
+		shot.expiry_tick = tick_number + (180 if weapon == Attack.BOW else 90)
+		projectiles[next_effect] = shot
+		next_effect += 1
+
+
+func _step_projectile(id: int, shot: Projectile) -> void:
+	var next_velocity := shot.velocity
+	if shot.weapon != Attack.BOW:
+		# Quadratic drag and a mean-velocity sweep. Pellets shed speed
+		# faster than the revolver bullet in this game model.
+		var drag := 0.0015 if shot.weapon == Attack.REVOLVER else 0.009
+		next_velocity /= 1.0 + drag * shot.velocity.length() * Motor.DT
+		next_velocity += PROJECTILE_GRAVITY * Motor.DT
+	var end := shot.position + (shot.velocity + next_velocity) * (0.5 * Motor.DT)
+	var hit := _ray(shot.position, end, shot.source)
+	if hit.is_empty():
+		shot.position = end
+		shot.velocity = next_velocity
+	else:
+		_damage_hit(hit, shot.weapon, shot.source)
+		# Keep a short trail for impacts that happen between snapshots.
+		var trace_start := shot.position
+		if trace_start.distance_squared_to(hit.position) < 0.0001:
+			trace_start -= shot.velocity.normalized() * 0.08
+		traces[id] = [trace_start, hit.position, tick_number + 8, shot.weapon]
+		projectiles.erase(id)
 
 
 static func aim(yaw: float, pitch: float) -> Vector3:
@@ -272,7 +328,7 @@ func _ray(start: Vector3, end: Vector3, source: int) -> Dictionary:
 	return get_world_3d().direct_space_state.intersect_ray(query)
 
 
-func _damage_hit(hit: Dictionary, weapon: int) -> void:
+func _damage_hit(hit: Dictionary, weapon: int, attacker := 0) -> void:
 	if not hit.collider.has_meta("actor_id"):
 		return
 	var id: int = hit.collider.get_meta("actor_id")
@@ -283,10 +339,24 @@ func _damage_hit(hit: Dictionary, weapon: int) -> void:
 		return
 	target.health = maxi(0, target.health - DAMAGE[weapon])
 	if target.health == 0:
-		_eliminate(target)
+		_eliminate(target, attacker)
 
 
-func _eliminate(actor: Actor) -> void:
+func _eliminate(actor: Actor, attacker := 0) -> void:
 	actor.health = 0
 	actor.respawn_at = tick_number + RESPAWN_TICKS
+	var origin := actor.motor.global_position
+	var floor_point := origin - Vector3.UP * Motor.STANDING_HEIGHT * 0.5
+	var ground := PhysicsRayQueryParameters3D.create(origin, origin + Vector3.DOWN * 24.0, Motor.WORLD_LAYER)
+	var hit := get_world_3d().direct_space_state.intersect_ray(ground)
+	if not hit.is_empty():
+		floor_point = hit.position
+	var death_yaw := actor.yaw
+	if actors.has(attacker) and actors[attacker] != actor:
+		var direction := Motor.horizontal(actors[attacker].motor.global_position - origin)
+		if not direction.is_zero_approx():
+			death_yaw = atan2(-direction.x, -direction.z)
+	# Absolute tick and floor height let a client start partway into the fall
+	# if the first snapshot after death was lost.
+	actor.death = [tick_number, floor_point.y, death_yaw]
 	actor.motor.set_solid(false)

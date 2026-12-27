@@ -3,14 +3,19 @@ extends Node3D
 const Weapon = preload("res://game/weapon.gd")
 const Motor = preload("res://game/motor.gd")
 const Arena = preload("res://game/arena.gd")
+const CombatArt = preload("res://game/combat_art.gd")
+const MobArt = preload("res://game/mob_art.gd")
 
 const TICKS_PER_SECOND := 60.0
 const INTERPOLATION_TICKS := 6.0
+const CORPSE_FALL_SECONDS := 0.52
 
 var frames: Array[Array] = []
 var clock := -1.0
 var actors := {}
 var weapons: Dictionary[int, Weapon] = {}
+var mobs: Dictionary[int, MobArt] = {}
+var seen_shot := {}
 var projectiles := {}
 var projectile_samples := {}
 var projectile_ends := {}
@@ -41,20 +46,46 @@ func push(tick: int, own: int, roster: Dictionary, rows: Dictionary, shots: Dict
 			held.position = Motor.EYE
 			actor.add_child(held)
 			weapons[id] = held
+			if roster[id] != Arena.Kind.PLAYER:
+				var mob := MobArt.new()
+				actor.add_child(mob)
+				if mob.equip(roster[id] == Arena.Kind.RANGED_AI):
+					mobs[id] = mob
+					shape.hide()
+					held.hide()
+				else:
+					mob.queue_free()
 		var crouch := float(bool(int(row[0][3]) & Motor.CROUCH_STATE))
-		poses[id] = [row[0][0], row[1], row[2], crouch, row[3] > 0, row[6], row[5]]
+		var speed := Motor.horizontal(row[0][1]).length()
+		poses[id] = [row[0][0], row[1], row[2], crouch, row[3] > 0, row[5], row[4], row[6], speed, row[7]]
 	_prune(actors, poses)
 	for id in weapons.keys():
 		if not poses.has(id):
 			weapons.erase(id)
+			mobs.erase(id)
+			seen_shot.erase(id)
 
 	for id in shots:
 		projectile_samples[id] = [tick, shots[id]]
 		if not projectiles.has(id):
-			var sphere := SphereMesh.new()
-			sphere.radius = 0.12
-			sphere.height = 0.24
-			projectiles[id] = _mesh(sphere, Weapon.PROJECTILE_COLOR, null, true)
+			var shot: Array = shots[id]
+			var model := CombatArt.instantiate("arrow") if shot[4] else null
+			if model:
+				add_child(model)
+				model.hide()
+				var direction: Vector3 = shot[3]
+				if not direction.is_zero_approx():
+					model.basis = Basis.looking_at(direction, Vector3.FORWARD if absf(direction.y) > 0.99 else Vector3.UP)
+				projectiles[id] = model
+			elif shot[4]:
+				var sphere := SphereMesh.new()
+				sphere.radius = 0.12
+				sphere.height = 0.24
+				projectiles[id] = _mesh(sphere, Weapon.PROJECTILE_COLOR, null, true)
+			else:
+				var streak := BoxMesh.new()
+				streak.size = Vector3(0.015, 0.015, 0.24)
+				projectiles[id] = _mesh(streak, Weapon.TRACER_COLOR, null, true)
 	for id in projectiles:
 		if not shots.has(id) and not projectile_ends.has(id):
 			projectile_ends[id] = tick
@@ -69,7 +100,10 @@ func push(tick: int, own: int, roster: Dictionary, rows: Dictionary, shots: Dict
 			continue
 		var line := BoxMesh.new()
 		line.size = Vector3(0.025, 0.025, start.distance_to(end))
-		var shape := _mesh(line, Weapon.PROJECTILE_COLOR if beam[3] == Arena.Attack.PROJECTILE else Color("#e6b5ff"), null, true)
+		var tint := Color("#e6b5ff") if beam[3] == Arena.Attack.MELEE else Weapon.TRACER_COLOR
+		if beam[3] == Arena.Attack.BOW:
+			tint = Weapon.PROJECTILE_COLOR
+		var shape := _mesh(line, tint, null, true)
 		shape.position = (start + end) / 2.0
 		shape.look_at(end, Vector3.FORWARD if absf((end - start).normalized().y) > 0.99 else Vector3.UP)
 		traces[id] = shape
@@ -99,26 +133,45 @@ func _process(delta: float) -> void:
 		var actor: Node3D = actors[id]
 		var a: Array = first[1].get(id, [])
 		var b: Array = second[1].get(id, a)
-		# Lifetimes and visibility switch at the snapshot boundary. Never blend
-		# through a death or across two lives, even if every death packet was lost.
+		# Lifetimes switch at the snapshot boundary, including when all death
+		# snapshots were lost. Preserve the old corpse until the new life begins.
 		if weight >= 1.0:
 			a = b
 		elif a.is_empty() or not a[4] or not b[4] or a[5] != b[5]:
 			b = a
-		actor.visible = not a.is_empty() and a[4]
+		actor.visible = not a.is_empty() and (a[4] or not a[9].is_empty())
 		if not actor.visible:
 			continue
-		actor.position = a[0].lerp(b[0], weight)
+		var body_position: Vector3 = a[0].lerp(b[0], weight)
 		actor.rotation.y = lerp_angle(a[1], b[1], weight)
-		weapons[id].select(a[6])
-		weapons[id].rotation.x = lerpf(a[2], b[2], weight)
 		var crouch := lerpf(a[3], b[3], weight)
-		var hull := actor.get_node("Hull") as MeshInstance3D
-		hull.scale.y = 1.0 - crouch * Motor.HEIGHT_CHANGE / Motor.STANDING_HEIGHT
-		hull.position.y = -crouch * Motor.HEIGHT_CHANGE * 0.5
-		weapons[id].position.y = Motor.EYE.y - crouch * Motor.EYE_DROP
+		if not a[4]:
+			var death: Array = a[9]
+			var elapsed := maxf(0.0, (clock - death[0]) / TICKS_PER_SECOND)
+			var progress := smoothstep(0.0, CORPSE_FALL_SECONDS, elapsed)
+			actor.position = body_position
+			actor.position.y = lerpf(body_position.y, death[1] + Motor.STANDING_HEIGHT * 0.5, progress)
+			_present_corpse(id, actor, crouch, progress)
+			continue
+		actor.position = body_position
+		if mobs.has(id):
+			mobs[id].present(delta, lerpf(a[8], b[8], weight), crouch, a[5], a[7], clock)
+		else:
+			var held := weapons[id]
+			held.show()
+			held.select(a[6])
+			held.rotation.x = lerpf(a[2], b[2], weight)
+			held.position.y = Motor.EYE.y - crouch * Motor.EYE_DROP
+			if a[7] >= 0 and a[7] != seen_shot.get(id, -1) and a[7] <= clock:
+				seen_shot[id] = a[7]
+				if clock - a[7] < 12.0:
+					held.play_attack(a[6])
+			var hull := actor.get_node("Hull") as MeshInstance3D
+			hull.rotation = Vector3.ZERO
+			hull.scale.y = 1.0 - crouch * Motor.HEIGHT_CHANGE / Motor.STANDING_HEIGHT
+			hull.position.y = -crouch * Motor.HEIGHT_CHANGE * 0.5
 	for id in projectiles.keys():
-		var projectile: MeshInstance3D = projectiles[id]
+		var projectile: Node3D = projectiles[id]
 		if projectile_ends.has(id) and projectile_ends[id] <= clock:
 			projectile.queue_free()
 			projectiles.erase(id)
@@ -127,6 +180,9 @@ func _process(delta: float) -> void:
 			continue
 		var latest: Array = projectile_samples[id][1]
 		var born: int = latest[2]
+		var direction: Vector3 = latest[3]
+		if not direction.is_zero_approx():
+			projectile.basis = Basis.looking_at(direction, Vector3.FORWARD if absf(direction.y) > 0.99 else Vector3.UP)
 		projectile.visible = clock >= born
 		if not projectile.visible:
 			projectile.position = latest[1]
@@ -140,6 +196,22 @@ func _process(delta: float) -> void:
 			var sample_tick: int = second[0] if second[2].has(id) else projectile_samples[id][0]
 			var flight := clampf((clock - born) / maxf(sample_tick - born, 1.0), 0.0, 1.0)
 			projectile.position = sample[1].lerp(sample[0], flight)
+
+
+func _present_corpse(id: int, actor: Node3D, crouch: float, progress: float) -> void:
+	if mobs.has(id):
+		mobs[id].present_death(crouch, progress)
+		return
+	weapons[id].hide()
+	var hull := actor.get_node("Hull") as MeshInstance3D
+	var angle := PI * 0.5 * progress
+	var height := Motor.STANDING_HEIGHT - crouch * Motor.HEIGHT_CHANGE
+	hull.scale.y = height / Motor.STANDING_HEIGHT
+	hull.rotation.x = angle
+	# The box tips from its feet and rests on its back above the floor.
+	hull.position = Vector3(0.0,
+		-Motor.STANDING_HEIGHT * 0.5 + height * 0.5 * cos(angle) + Motor.BODY_WIDTH * 0.5 * sin(angle),
+		height * 0.5 * sin(angle))
 
 
 func _prune(nodes: Dictionary, present: Dictionary) -> void:

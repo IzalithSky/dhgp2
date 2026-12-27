@@ -20,3 +20,6 @@ __pycache__/
 
 # Local source references (excluded from Godot by .gdignore)
 /references/
+
+# Locally prepared commercial art
+/local_assets/

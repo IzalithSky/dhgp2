@@ -4,17 +4,36 @@
 
 Use goose-moves’ `scenes/primitive_test_level.tscn` as the layout for the multiplayer map. Keep useful movement fixtures and add spawn points, a test launch impulse, and room to exercise combat. Use neutral geometry and placeholder actors. For the proposed MIT release, recreate the fixtures and behavioral tests unless compatible reuse rights are established. [goose-moves test scene](https://github.com/IzalithSky/goose-moves/blob/main/scenes/primitive_test_level.tscn) · [Source decisions](source-decisions.md#mit-release-plan)
 
-- Cover Q3 (`VQ3`) and CPM-style (`WARSOW_CLASSIC`) movement. The flight, mixed-flight, and N64-style platformer controllers are outside the slice.
+- Use CPM-style movement throughout the arena, based on goose-moves’ `WARSOW_CLASSIC` profile.
 - Use the goose-moves Q3 math, controller behavior, and engine assumptions suites as regression references. Carry forward the relevant CPM cases for features enabled in the test map. [goose-moves test suites](https://github.com/IzalithSky/goose-moves/tree/main/tests)
-- Cap horizontal speed gained from air strafing and bunnyhopping, including across landing and takeoff. At or above the cap, input can steer or brake. External impulses can raise speed above the cap, with normal friction and collisions still applying. Apply the same cap and impulse order during server simulation and client replay.
-- Held crouch lowers the camera and the collision hull while keeping the feet at the same height. Grounded crouch movement uses a quarter of normal wish speed. Standing requires clearance above the player.
-- VQ3 requires a release between jumps. A fresh press held before landing can jump on the first grounded tick. CPM allows continuous held jumps. Both profiles run along walkable slopes at surface speed and slide down steep faces under gravity.
+- Use Half-Life 2's walk value of 150 u/s, grounded crouch value of 190/3 u/s, and sprint value of 320 u/s, at the arena's scale of 0.03 m per game unit. Hold Shift to sprint on the ground. Crouch takes priority. CPM movement carries sprint momentum into jumps. [Valve's movement speed settings](https://github.com/ValveSoftware/source-sdk-2013/blob/master/src/game/server/hl2/hl2_player.cpp#L79) · [Valve's crouch speed scaling](https://github.com/ValveSoftware/source-sdk-2013/blob/master/src/game/shared/gamemovement.cpp#L4082)
+- Cap horizontal speed gained from player input at 368 u/s (11.04 m/s), 15% above Half-Life 2's sprint value of 320 u/s. The cap applies during air strafing, landing, and takeoff. At or above the cap, input can steer or brake. External impulses can raise speed above the cap, with normal friction and collisions still applying. Apply the same cap and impulse order during server simulation and client replay.
+- Held crouch lowers the camera and the collision hull while keeping the feet at the same height. Standing requires clearance above the player.
+- Holding jump takes off on each landing. Players run along walkable slopes at surface speed and slide down steep faces under gravity. Ground friction uses the Warsow coefficient of 8. Vanilla Quake III uses 6 with a higher minimum control speed.
+
+### Scale comparison
+
+Godot uses one 3D unit per meter. DHGP2 uses 0.03 m per Quake-style unit for its HUD and movement settings. Valve's Source physics uses one inch (0.0254 m) per unit. The Quake III comparison below uses DHGP2's chosen conversion. [Godot scale](https://docs.godotengine.org/en/4.8/tutorials/3d/introduction_to_3d.html) · [Valve physics units](https://github.com/ValveSoftware/source-sdk-2013/blob/master/src/public/vphysics_interface.h#L19)
+
+| Measurement | DHGP2 player and humanoid mobs | Quake III at the arena's scale | Half-Life 2 at the Source scale |
+| --- | ---: | ---: | ---: |
+| Hull width and depth | 0.70 m | 30 u / 0.90 m | 32 u / 0.81 m |
+| Standing hull | 1.70 m | 56 u / 1.68 m | 72 u / 1.83 m |
+| Crouched hull | 1.21 m | 40 u / 1.20 m | 36 u / 0.91 m |
+| Standing eye above floor | 1.46 m | 50 u / 1.50 m | 64 u / 1.63 m |
+| Crouched eye above floor | 1.04 m | 36 u / 1.08 m | 28 u / 0.71 m |
+
+Quake III uses a 320 u/s run speed, equivalent to 9.6 m/s at our scale. Half-Life 2's walk, ordinary movement, and sprint are 150, 190, and 320 Source u/s (3.81, 4.83, and 8.13 m/s). DHGP2 applies the walk and sprint values on its own HUD scale, giving 4.50 and 9.60 m/s. [Quake III hull](https://github.com/id-Software/Quake-III-Arena/blob/master/code/game/bg_pmove.c#L1269) · [Quake III eye and hull offsets](https://github.com/id-Software/Quake-III-Arena/blob/master/code/game/bg_public.h#L49) · [Quake III run speed](https://github.com/id-Software/Quake-III-Arena/blob/master/code/game/g_main.c#L142) · [Valve hull and eye dimensions](https://github.com/ValveSoftware/source-sdk-2013/blob/master/src/game/shared/gamerules.cpp#L42)
+
+The Synty mobs are normalized to a 1.70 m mesh height in their rest pose. The arena floor is 58 × 55 m, with 3 m perimeter walls. Crossing 55 m at steady speed takes about 12 seconds walking and 5.7 seconds sprinting. The prepared revolver is 0.35 m long. The shotgun is 0.68 m in world view and 0.39 m in first person after framing it for the camera. The first-person shrink is cosmetic.
 
 ## Combat fixtures
 
-- Provide semi-auto hitscan, semi-auto projectile, and melee attacks. Fire one shot per press for each semi-auto attack. Aim through the crosshair and resolve the attack from the weapon muzzle below the eye line. The first-person weapon and projectile presentation share that muzzle offset. When the crosshair hits something closer than the barrel tip, resolve the attack from the grip so the shot can reach it. Cover in the firing path blocks the attack.
+- The revolver fires one bullet at 225 m/s. The shotgun fires six pellets at 265 m/s with spread. Each press fires once. Bullets and pellets travel under gravity with approximate quadratic drag and swept collision. The game uses period velocities for the muzzle speeds and its own values for damage, spread, and drag. [Revolver velocity reference](https://sierrabullets.com/content/load-data/handgun/451/45-colt-%28S.A.A.and-Replicas%29.pdf#page=1) · [Greener's period shotgun measurements](https://www.am-firearms.com/modernshotguns00greeuoft.pdf#page=87)
+- Aim through the crosshair and fire from the weapon muzzle below the eye line. The first-person weapon and projectile presentation share that muzzle offset. A close target or cover retracts the start to the grip so a shot can reach the target or hit the intervening cover. Melee uses a short trace.
 - Run one melee AI that approaches and attacks in reach, and one ranged AI that attacks from a distance. Both run on the server.
 - Every valid hit deals its full configured damage, regardless of whether the attacker or target is a player or AI. Keep the fixture free of teams and mode rules.
+- Skeletons visibly collapse on death and remain on the floor until respawn. A player's view drops toward the floor, rolls, and turns toward the killer with the weapon and crosshair hidden. The first-person fall uses Quake III's dead view angles. [Quake III camera code](https://github.com/id-Software/Quake-III-Arena/blob/master/code/cgame/cg_view.c#L327)
 
 Magazine and reload systems are deferred. The later ammo design tracks each detachable magazine by ID, compatibility type, capacity, and rounds remaining. A partially used magazine retains its rounds when swapped. The [Unity roster](prototype-roster.md) records weapon and enemy archetypes for later work.
 

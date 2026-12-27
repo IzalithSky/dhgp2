@@ -1,6 +1,8 @@
 extends "res://tests/checks.gd"
 
 const BASE_SIZE := Vector2i(1280, 720)
+const Arena = preload("res://game/arena.gd")
+const CombatArt = preload("res://game/combat_art.gd")
 
 
 func _initialize() -> void:
@@ -34,9 +36,9 @@ func _run() -> void:
 		bindings_button.pressed.emit()
 		await RenderingServer.frame_post_draw
 		var panel := game.center.get_child(0) as Control
-		check(game.find_child("crouch1", true, false) != null
+		check(game.find_child("crouch1", true, false) != null and game.find_child("sprint2", true, false) != null
 			and root.get_visible_rect().encloses(panel.get_global_rect()),
-			"the rendered binding menu fits both crouch slots and navigation (%s within %s)" % [
+			"the rendered binding menu fits its crouch and sprint rows and navigation (%s within %s)" % [
 				panel.get_global_rect(), root.get_visible_rect()])
 		game.find_child("Back", true, false).pressed.emit()
 
@@ -68,6 +70,14 @@ func _run() -> void:
 	await frames(25)
 	_send_key(KEY_W, false)
 	check(game.session.camera_position().z < start.z - 0.7, "default forward key moves the player in the arena")
+	_send_key(KEY_S, true)
+	_send_key(KEY_SHIFT, true)
+	await frames(24)
+	check(is_equal_approx(game.session.local_speed(), 9.6), "holding Shift reaches sprint speed in the running game")
+	_send_key(KEY_SHIFT, false)
+	await frames(24)
+	check(is_equal_approx(game.session.local_speed(), 4.5), "releasing Shift returns to walking speed")
+	_send_key(KEY_S, false)
 	var jump_start: float = game.session.camera_position().y
 	_send_mouse(MOUSE_BUTTON_WHEEL_DOWN, true)
 	_send_mouse(MOUSE_BUTTON_WHEEL_DOWN, false)
@@ -87,6 +97,8 @@ func _run() -> void:
 	if rendered:
 		await RenderingServer.frame_post_draw
 		check(_has_visible_content(root.get_texture().get_image()), "arena renders visible content")
+	await _check_combat_art(game)
+	await _check_death_view(game)
 
 	_send_key(KEY_ESCAPE, true)
 	_send_key(KEY_ESCAPE, false)
@@ -137,11 +149,70 @@ func _send_key(code: Key, pressed: bool) -> void:
 	Input.parse_input_event(event)
 
 
+func _check_combat_art(game: Node) -> void:
+	var installed := ResourceLoader.exists(CombatArt.DIRECTORY + "western_revolver.scn") and not OS.has_environment("DHGP2_PLACEHOLDERS")
+	if not installed:
+		check(game.view_weapon.placeholder.visible, "gameplay falls back to the placeholder weapon")
+		check(game.session.view.mobs.is_empty(), "gameplay falls back to the placeholder mobs")
+		return
+
+	for slot in [KEY_1, KEY_2, KEY_3]:
+		_send_key(slot, true)
+		_send_key(slot, false)
+		await process_frame
+		await process_frame
+		check(not game.view_weapon.placeholder.visible, "installed weapon in slot %d displays its Synty model" % game.weapon)
+	_send_mouse(MOUSE_BUTTON_LEFT, true)
+	_send_mouse(MOUSE_BUTTON_LEFT, false)
+	await frames(2)
+	check(game.view_weapon.is_processing(), "the active first-person weapon animates on attack")
+	var view: Node = game.session.view
+	check(view.mobs.has(-1) and view.mobs.has(-2), "running arena loads both Synty mobs")
+	if not view.mobs.has(-1) or not view.mobs.has(-2):
+		return
+	for id in [-1, -2]:
+		var skeleton := view.mobs[id].find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
+		var head := skeleton.get_bone_global_pose(skeleton.find_bone("Head")).origin
+		var pelvis := skeleton.get_bone_global_pose(skeleton.find_bone("Hips")).origin
+		check(head.y - pelvis.y > 0.35, "retargeted skeleton %d stands upright in its idle pose" % id)
+
+	var arena: Arena = game.session.arena
+	arena.attack(-1, Arena.Attack.MELEE)
+	arena.attack(-2, Arena.Attack.BOW)
+	await frames(16)
+	check(view.mobs[-1].player.current_animation == &"slash", "replicated melee attack plays the Synty slash")
+	check(view.mobs[-2].player.current_animation == &"release", "replicated ranged attack plays the Synty bow release")
+	var arrow_seen := false
+	for shot in view.projectiles.values():
+		arrow_seen = arrow_seen or str(shot.name).begins_with("Arrow")
+	check(arrow_seen, "the ranged mob projectile displays the Synty arrow")
+
+
 func _send_mouse(button_index: MouseButton, pressed: bool) -> void:
 	var event := InputEventMouseButton.new()
 	event.button_index = button_index
 	event.pressed = pressed
 	Input.parse_input_event(event)
+
+
+func _check_death_view(game: Node) -> void:
+	var arena: Arena = game.session.arena
+	var actor := arena.actors[game.session.own]
+	actor.motor.reset(Vector3(6, 0.87, 6))
+	arena.actors[-2].motor.reset(Vector3(12, 0.87, 6))
+	await frames(4)
+	var eye_before: float = game.camera.position.y
+	for i in range(4):
+		arena._damage_hit({"collider": actor.motor.solid_body}, Arena.Attack.REVOLVER, -2)
+	await frames(33)
+	check(game.camera.position.y < eye_before - 1.0 and absf(game.camera.position.y - 0.24) < 0.035,
+		"the dead camera settles just above the floor")
+	check(absf(game.camera.rotation.z - deg_to_rad(40)) < 0.05 and absf(game.camera.rotation.y + PI * 0.5) < 0.07,
+		"the dead camera rolls and turns toward the attacker")
+	check(not game.view_weapon.visible and not game.hud_crosshair.visible, "death hides the weapon and reticle")
+	await frames(Arena.RESPAWN_TICKS)
+	check(actor.health > 0 and is_zero_approx(game.camera.rotation.z) and game.hud_crosshair.visible,
+		"respawn restores the normal view and reticle")
 
 
 func _has_visible_content(frame: Image) -> bool:

@@ -69,38 +69,37 @@ func _sample(metric: String, value: float) -> void:
 func _movement_and_weapons() -> void:
 	var arena := session.arena
 	var motor := arena.actors[session.own].motor
-	for profile in [Motor.Profile.VQ3, Motor.Profile.WARSOW_CLASSIC]:
-		var commands: Array[PackedFloat32Array] = []
-		for i in range(MOVE_BATCH):
-			commands.append(Command.make(i + 1, Vector2.UP, sin(i * 0.12) * 0.65, 0.0,
-				i % 44 == 7, profile, 0, false, i > 56))
-		for repeat in range(-WARMUP, SAMPLES):
-			motor.reset(Vector3(-4, 0.87, 11))
-			var start := Time.get_ticks_usec()
-			for command in commands:
-				motor.apply_command(command, Map.PAD)
-			var elapsed := Time.get_ticks_usec() - start
-			if repeat >= 0:
-				_sample("vq3_tick_us" if profile == Motor.Profile.VQ3 else "cpm_tick_us", float(elapsed) / MOVE_BATCH)
+	var commands: Array[PackedFloat32Array] = []
+	for i in range(MOVE_BATCH):
+		commands.append(Command.make(i + 1, Vector2.UP, sin(i * 0.12) * 0.65, 0.0,
+			i % 44 == 7, 0, false, i > 56))
+	for repeat in range(-WARMUP, SAMPLES):
+		motor.reset(Vector3(-4, 0.87, 11))
+		var start := Time.get_ticks_usec()
+		for command in commands:
+			motor.apply_command(command, Map.PAD)
+		var elapsed := Time.get_ticks_usec() - start
+		if repeat >= 0:
+			_sample("cpm_tick_us", float(elapsed) / MOVE_BATCH)
 
 	motor.reset(Map.PLAYER_SPAWNS[0])
 	for repeat in range(-WARMUP, SAMPLES):
 		var start := Time.get_ticks_usec()
 		for i in range(SHOT_BATCH):
-			arena.attack(session.own, Arena.Attack.HITSCAN)
+			arena.attack(session.own, Arena.Attack.REVOLVER)
 		var elapsed := Time.get_ticks_usec() - start
-		arena.traces.clear()
+		arena.projectiles.clear()
 		if repeat >= 0:
-			_sample("hitscan_us", float(elapsed) / SHOT_BATCH)
+			_sample("revolver_fire_us", float(elapsed) / SHOT_BATCH)
 
 
 func _drive(seq: int, player := 1) -> PackedFloat32Array:
 	var phase := seq + player * 13
 	var attack := Arena.Attack.NONE
 	if phase % 15 == 0:
-		attack = Arena.Attack.PROJECTILE if phase % 30 == 0 else Arena.Attack.HITSCAN
+		attack = Arena.Attack.SHOTGUN if phase % 30 == 0 else Arena.Attack.REVOLVER
 	return Command.make(seq, Vector2.UP, wrapf(phase * 0.045, -PI, PI), 0.0,
-		phase % 51 == 0, player % 2, attack, false, phase % 90 > 78)
+		phase % 51 == 0, attack, false, phase % 90 > 78)
 
 
 func _arena_ticks() -> void:

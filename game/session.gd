@@ -199,7 +199,7 @@ func _physics_process(delta: float) -> void:
 		_reconcile()
 	if own != 0:
 		sequence += 1
-		var command := Command.make(sequence, Vector2.ZERO, 0.0, 0.0, false, 0, 0)
+		var command := Command.make(sequence, Vector2.ZERO, 0.0, 0.0, false, 0)
 		if local_input.is_valid():
 			command = local_input.call(sequence)
 		if mode == Mode.CLIENT:
@@ -266,11 +266,12 @@ func _publish() -> void:
 	var rows := {}
 	for id in arena.actors:
 		var actor := arena.actors[id]
-		rows[id] = [actor.motor.save_state(), actor.yaw, actor.pitch, actor.health, actor.profile, actor.weapon, actor.life]
+		rows[id] = [actor.motor.save_state(), actor.yaw, actor.pitch, actor.health, actor.weapon, actor.life,
+			actor.shot_tick, actor.death]
 	var shots := {}
 	for id in arena.projectiles:
-		var shot: Array = arena.projectiles[id]
-		shots[id] = [shot[0], shot[4], shot[5]]
+		var shot := arena.projectiles[id]
+		shots[id] = [shot.position, shot.origin, shot.birth_tick, shot.velocity.normalized(), shot.weapon == Arena.Attack.BOW]
 	if mode == Mode.HOST or mode == Mode.DEDICATED:
 		for id in spawn_slots:
 			if id != 1:
@@ -284,6 +285,18 @@ func camera_position() -> Vector3:
 	if mode == Mode.CLIENT:
 		return predicted.eye_position()
 	return arena.actors[own].motor.eye_position()
+
+
+func local_health() -> int:
+	if mode == Mode.CLIENT:
+		return latest_rows[own][3] if latest_rows.has(own) else Arena.MAX_HEALTH
+	return arena.actors[own].health
+
+
+func local_death() -> Array:
+	if mode == Mode.CLIENT:
+		return latest_rows[own][7] if latest_rows.has(own) else []
+	return arena.actors[own].death
 
 
 func local_speed() -> float:

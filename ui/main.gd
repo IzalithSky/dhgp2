@@ -11,7 +11,9 @@ const JOIN_CONFIG := "user://join.cfg"
 const INK := Color("#e5eef6")
 const MUTED := Color("#a9bfce")
 const ACCENT := Color("#ffbd7e")
-const WEAPONS := ["", "Hitscan", "Projectile", "Melee"]
+const WEAPONS := ["", "Revolver", "Shotgun", "Melee"]
+const DEATH_CAMERA_SECONDS := 0.45
+const DEAD_EYE_HEIGHT := 8.0 * Motor.QUAKE_UNIT
 
 var session: Session
 var camera: Camera3D
@@ -23,6 +25,7 @@ var menu: VBoxContainer
 var hud: Control
 var hud_status: Label
 var hud_help: Label
+var hud_crosshair: Label
 var theme: Theme
 var address: LineEdit
 var port_edit: SpinBox
@@ -43,10 +46,12 @@ var launch_port := Session.DEFAULT_PORT
 var message := ""
 var yaw := 0.0
 var pitch := 0.0
-var profile := Motor.Profile.VQ3
 var weapon := 1
 var attacks: Array[int] = []
 var jump_edge := false
+var death_camera_time := -1.0
+var death_camera_from := Vector3.ZERO
+var death_angles_from := Vector3.ZERO
 
 
 func _ready() -> void:
@@ -138,6 +143,7 @@ func _build_canvas() -> void:
 	cross.add_theme_color_override("font_outline_color", Color("#162330"))
 	cross.add_theme_constant_override("outline_size", 4)
 	hud.add_child(cross)
+	hud_crosshair = cross
 	cross.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	cross.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud_status = _hud_panel(Control.PRESET_BOTTOM_LEFT, Vector2(24, -88))
@@ -417,9 +423,9 @@ func _entered() -> void:
 	message = ""
 	yaw = 0.0
 	pitch = 0.0
-	profile = Motor.Profile.VQ3
 	weapon = 1
 	zoom_weight = 0.0
+	death_camera_time = -1.0
 	_show("")
 
 
@@ -430,9 +436,9 @@ func _ended(reason: String) -> void:
 
 
 func _refresh_help() -> void:
-	hud_help.text = "%s / %s / %s   attacks    %s   zoom    %s   crouch    %s   profile    Esc   menu" % [
+	hud_help.text = "%s / %s / %s   attacks    %s   zoom    %s   crouch    %s   sprint    Esc   menu" % [
 		bindings.description("hitscan"), bindings.description("projectile"), bindings.description("melee"),
-		bindings.description("zoom"), bindings.description("crouch"), bindings.description("profile")]
+		bindings.description("zoom"), bindings.description("crouch"), bindings.description("sprint")]
 
 
 func _input(event: InputEvent) -> void:
@@ -467,7 +473,7 @@ func _finish_capture(code: int, cancel: bool) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not session or session.own == 0 or page != "":
+	if not session or session.own == 0 or page != "" or session.local_health() <= 0:
 		return
 	if event is InputEventMouseMotion:
 		var look_scale := _zoom_sensitivity()
@@ -479,8 +485,6 @@ func _unhandled_input(event: InputEvent) -> void:
 		weapon = 2
 	elif event.is_action_pressed("melee"):
 		weapon = 3
-	elif event.is_action_pressed("profile"):
-		profile = Motor.Profile.WARSOW_CLASSIC if profile == Motor.Profile.VQ3 else Motor.Profile.VQ3
 	elif event.is_action_pressed("jump"):
 		jump_edge = true
 	elif event.is_action_pressed("attack") and attacks.size() < 10:
@@ -491,13 +495,17 @@ func _command(seq: int) -> PackedFloat32Array:
 	var axis := Vector2.ZERO
 	var jump := false
 	var attack := 0
-	if page == "":
+	var playing := page == "" and session.local_health() > 0
+	if playing:
 		axis = Input.get_vector("left", "right", "forward", "back")
 		jump = bindings.is_held("jump")
 		if not attacks.is_empty():
 			attack = attacks.pop_front()
-	var crouch := page == "" and Input.is_action_pressed("crouch")
-	var command := Command.make(seq, axis, yaw, pitch, jump, profile, attack, jump_edge, crouch, weapon)
+			if view_weapon.visible:
+				view_weapon.play_attack(attack)
+	var crouch := playing and Input.is_action_pressed("crouch")
+	var sprint := playing and Input.is_action_pressed("sprint")
+	var command := Command.make(seq, axis, yaw, pitch, jump, attack, jump_edge, crouch, weapon, sprint)
 	jump_edge = false
 	return command
 
@@ -517,15 +525,35 @@ func _zoom_sensitivity() -> float:
 func _process(delta: float) -> void:
 	if not camera or session.own == 0:
 		return
-	camera.position = session.camera_position()
-	camera.rotation = Vector3(pitch, yaw, 0)
-	zoom_weight = move_toward(zoom_weight, 1.0 if _zoom_held() else 0.0, delta / ViewSettings.ZOOM_SECONDS)
+	var health := session.local_health()
+	var death := session.local_death()
+	if death.is_empty():
+		camera.position = session.camera_position()
+		camera.rotation = Vector3(pitch, yaw, 0)
+		death_camera_time = -1.0
+	else:
+		_fall_camera(death, delta)
+	zoom_weight = move_toward(zoom_weight, 1.0 if health > 0 and _zoom_held() else 0.0, delta / ViewSettings.ZOOM_SECONDS)
 	camera.fov = lerpf(view_settings.normal_fov, view_settings.zoom_fov, zoom_weight)
-	var health := 100
-	if session.latest_rows.has(session.own):
-		health = session.latest_rows[session.own][3]
 	view_weapon.select(weapon)
 	view_weapon.visible = health > 0 and zoom_weight < 0.5
-	hud_status.text = "%s   |   %s   |   %s   |   %.1f m/s   |   %d FPS" % [
+	hud_crosshair.visible = health > 0
+	hud_status.text = "%s   |   %s   |   %.0f u/s   |   %d FPS" % [
 		"%d HP" % health if health > 0 else "Respawning…", WEAPONS[weapon],
-		"VQ3" if profile == Motor.Profile.VQ3 else "CPM", session.local_speed(), Engine.get_frames_per_second()]
+		session.local_speed() / Motor.QUAKE_UNIT, Engine.get_frames_per_second()]
+
+
+func _fall_camera(death: Array, delta: float) -> void:
+	if death_camera_time < 0.0:
+		death_camera_time = 0.0
+		death_camera_from = camera.position
+		death_angles_from = camera.rotation
+		attacks.clear()
+		jump_edge = false
+	death_camera_time += delta
+	var blend := smoothstep(0.0, DEATH_CAMERA_SECONDS, death_camera_time)
+	var target := session.camera_position()
+	target.y = death[1] + DEAD_EYE_HEIGHT
+	camera.position = death_camera_from.lerp(target, blend)
+	camera.rotation = Vector3(lerpf(death_angles_from.x, deg_to_rad(15), blend),
+		lerp_angle(death_angles_from.y, death[2], blend), lerpf(death_angles_from.z, deg_to_rad(40), blend))

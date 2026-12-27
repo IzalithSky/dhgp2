@@ -1,6 +1,6 @@
 # Demon Hunter FPS
 
-DHGP2 starts with a Godot 4.8 technical test scene for Quake III– and CPM-style movement, basic combat, and server-authoritative multiplayer. Build networking into the first playable scene.
+DHGP2 starts with a Godot 4.8 technical test scene for CPM-style movement, basic combat, and server-authoritative multiplayer. Build networking into the first playable scene.
 
 | Document | What it covers |
 | --- | --- |
@@ -27,11 +27,17 @@ The standalone game opens at 1280 × 720 and preserves its 16:9 aspect ratio whe
 "$GODOT_BIN" --headless --path . -- --server --port 27020
 ```
 
-In the arena, use WASD and the mouse to move and look. Space and wheel down jump, hold Ctrl to crouch, Tab switches movement profiles, 1–3 select an attack, and left click fires. Hold right mouse to zoom. Settings saves the default and held horizontal FOV locally, with defaults of 90° and 22.5°. The bottom-left HUD shows current FPS alongside movement speed.
+In the arena, use WASD and the mouse to move and look. Hold Shift to sprint, Space to keep jumping, and Ctrl to crouch. Scroll down for a single jump. Use 1 for the revolver, 2 for the shotgun, and 3 for melee. Left click fires or swings. Hold right mouse to zoom. Settings saves the default and held horizontal FOV locally, with defaults of 90° and 22.5°. The bottom-left HUD shows FPS and horizontal speed in Quake units per second. Default walking is 150 u/s, crouch-walking is about 63 u/s, and sprinting is 320 u/s. Strafe jumps and bunnyhopping are capped at 368 u/s. The launch pad can send you faster.
 
 Escape opens or closes the game menu during play, goes back or cancels in submenus, and exits from the main menu. Key Bindings saves two slots per action and accepts mouse buttons and scroll. During binding capture, Escape cancels and Backspace clears the selected slot.
 
-The white pad ahead of spawn launches you down the center lane. The combat area is on the right and the movement fixtures are on the left and across the far side of the arena. The low tunnel marked **Crouch** checks clearance when you stand back up. Grey marks the level, blue marks players, orange and red mark enemies, purple marks weapons, and lime marks projectiles.
+The white pad ahead of spawn launches you down the center lane. The combat area is on the right and the movement fixtures are on the left and across the far side of the arena. The low tunnel marked **Crouch** checks clearance when you stand back up. The placeholder palette uses grey for the level, blue for players, orange and red for enemies, purple for weapons, and lime for projectiles.
+
+### Optional Synty combat art
+
+With a licensed copy of the selected asset files in `references/synty-combat/`, run `tools/prepare_synty.sh` using Godot 4.8. You can pass a different source directory as its first argument. The script prepares the Western revolver and shotgun, sword, skeletal enemies and bow projectile under `local_assets/synty/`. See the [asset inputs](tools/prepare_synty.gd) for the expected filenames and folder layout.
+
+The game loads those scenes automatically when present, and uses the built-in placeholders for missing scenes. Use `DHGP2_PLACEHOLDERS=1 tests/run.sh launch` to test a checkout without the art. The raw files and prepared scenes are kept outside Git. [Synty licensing](https://syntystore.com/pages/licences-overview)
 
 ## Verify
 
@@ -44,7 +50,7 @@ tests/run.sh
 
 The runner uses Bash, `timeout`, `rg`, and isolated Godot user data. It runs Godot in debug mode and fails on engine or script diagnostics.
 
-- `tests/run.sh launch` starts the project through its ordinary entry point, then loads the configured main scene, enters Singleplayer, moves, crouches, jumps with the wheel, holds and releases zoom, and checks Escape navigation and exit.
+- `tests/run.sh launch` starts the project through its ordinary entry point, then loads the configured main scene, enters Singleplayer, moves, crouches, jumps with the wheel, holds and releases zoom, and checks Escape navigation and exit. With the local art installed it checks weapon selection, skeleton animation and the ranged mob's arrow.
 - `tests/run.sh core` checks movement, crouch clearance, combat, menus, and local settings without sockets.
 - `tests/run.sh network` starts the dedicated entry point and tests two ENet clients over loopback. The detailed suite instantiates the configured main scene for all three endpoints in isolated worlds in one process, with each endpoint running the actual arena scene. The relay delays one client's datagrams by 3–5 physics ticks in each direction and drops every ninth datagram. The scenarios check prediction, convergence, the launch impulse, combat replication, and session lifecycle. Set `DHGP2_SMOKE_PORT` if UDP port 27936 is in use.
 - `tests/run.sh render` runs the launch and play checks with rendering under Xvfb. It checks the default window size, rendered menu and arena, and letterboxing after resize. The full suite includes this check when `xvfb-run` and `xauth` are installed. The runner allows Xvfb's specific graphics-driver warning about V-Sync.
@@ -71,8 +77,8 @@ Reports compare only matching groups, workloads and Godot builds. Render deltas 
 
 | Metric | Work measured after warm-up |
 | --- | --- |
-| `vq3_tick_us`, `cpm_tick_us` | Microseconds per movement tick over repeated 72-tick paths |
-| `hitscan_us` | Microseconds per shot in batches of 32, including sight and barrel collision queries |
+| `cpm_tick_us` | Microseconds per movement tick over repeated 72-tick paths |
+| `revolver_fire_us` | Microseconds per trigger press in batches of 32, including sight and barrel queries and projectile creation |
 | `arena_tick_us` | Eight scripted players, two active bots, input processing and combat in the real test arena |
 | `snapshot_view_us` | Local snapshot assembly and presentation updates, excluding network transport |
 | `reconcile_12_us` | Restore a server snapshot, update remote collision bodies and replay 12 commands |

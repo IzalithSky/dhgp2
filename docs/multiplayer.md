@@ -9,7 +9,7 @@ Use Godot's `MultiplayerAPI` and `ENetMultiplayerPeer`, with ioquake3 as the arc
 | Commands | Validate and process sequenced input on a fixed server tick. Bind it to the sender's player. Deduplicate attack presses and handle missing input. |
 | Snapshots | Send server tick, last processed input sequence, and authoritative actor state. Use stable entity IDs and interpolate remote actors. |
 | Prediction | Use the same motor, tick input and tuning on both ends. Restore authoritative motor state and replay pending input on correction. Apply each external impulse once. Keep presentation outside simulation. |
-| Combat | Resolve hitscan, melee, projectiles, and AI attacks on the server. Replicate the outcomes. Apply full damage on each valid hit across player and AI actors. |
+| Combat | Simulate firearm and bow projectiles and resolve melee on the server. Replicate projectiles and their impacts. Apply each hit's configured damage across player and AI actors. |
 
 Use separate traffic channels for input, snapshots, and reliable session or entity lifecycle messages. Start with compact full snapshots.
 
@@ -23,8 +23,10 @@ Use separate traffic channels for input, snapshots, and reliable session or enti
 
 The server simulates at 60 Hz and publishes full snapshots at 20 Hz. Each snapshot includes the recipient's acknowledged input sequence. Reliable messages carry membership, and input and snapshots travel on separate ordered-unreliable channels. Each command reports the selected weapon independently of any fire press.
 
-Clients resend up to ten recent unacknowledged commands. The server waits up to two ticks for a gap, coasting with neutral input while preserving crouch and the jump latch. If the backlog exceeds ten ticks, the server keeps the newest three commands and any earlier moves back to the first jump or attack press within the resend window. Older presses expire. Recovery still runs at most one movement step per player per tick.
+Clients resend up to ten recent unacknowledged commands. The server waits up to two ticks for a gap, coasting with neutral input while preserving crouch. If the backlog exceeds ten ticks, the server keeps the newest three commands and any earlier moves back to the first jump or attack press within the resend window. Older presses expire. Recovery still runs at most one movement step per player per tick.
 
-The local client restores the authoritative position, velocity, ground contact, crouch, jump latch, and pad occupancy before replaying pending moves through the same motor as the server. Remote actors and active projectiles interpolate between recent snapshots.
+The local client restores the authoritative position, velocity, ground contact, crouch, and pad occupancy before replaying pending moves through the same CPM-style motor and 368 u/s cap as the server. Remote actors and active projectiles interpolate between recent snapshots. Use the same build on clients and servers.
 
-Movement collides with the arena and living actors. The predicting client uses the latest authoritative hulls for other actors during replay. Attack checks use current server positions. Falling below the arena eliminates an actor. Eliminated actors respawn at their starting position after two seconds when it is clear. Snapshots carry a life number so clients snap to the new position even if they missed the death snapshot.
+The local art uses actor velocity and the latest attack tick from snapshots to drive animation. Weapon and mob meshes are cosmetic. Hit detection, projectile movement, and damage follow the authoritative simulation.
+
+Movement collides with the arena and living actors. The predicting client uses the latest authoritative hulls for other actors during replay. Attack checks use current server positions. Falling below the arena eliminates an actor. Eliminated actors become non-solid and respawn at their starting position after two seconds when it is clear. Snapshots include the death tick, floor height, and direction toward the killer for the collapse and death camera. Clients hold the corpse pose until the life number changes, then show the actor directly at its new position. A life number change also snaps the position if the client missed the death snapshot.

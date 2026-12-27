@@ -47,74 +47,90 @@ func _movement() -> void:
 	check(motor.grounded and absf(motor.position.y - 0.85) < 0.02 and motor.velocity.is_zero_approx(),
 		"land and idle without creating speed")
 
-	for profile in range(2):
-		motor.reset(Vector3(-2, 4, 8))
-		motor.velocity = Vector3(12, 0, -8)
-		_move(Vector2.UP, false, profile)
-		if profile == 0:
-			check(is_equal_approx(motor.velocity.x, 12.0), "VQ3 preserves lateral drift")
-		else:
-			check(motor.velocity.x < 12.0, "CPM forward air control steers toward aim")
-		motor.reset(Vector3(-4, 0.85, 1))
-		motor.grounded = true
-		var landings := 0
-		var overspeed := false
-		for i in range(240):
-			var was_grounded := motor.grounded
-			var direction := Vector2.RIGHT
-			motor.tick(direction, i * 0.075, profile == 1 or (was_grounded and not motor.jump_held),
-				profile, Map.PAD)
-			overspeed = overspeed or Motor.horizontal(motor.velocity).length() > Motor.SPEED_CAP + 0.01
-			if not was_grounded and motor.grounded:
-				landings += 1
-		check(landings >= 3, "profile %d repeats hops and receives real landings" % profile)
-		check(not overspeed, "profile %d caps input gain across repeated landing and takeoff" % profile)
+	check(is_equal_approx(Motor.SPEED_CAP / Motor.QUAKE_UNIT, 368.0), "movement cap matches HL2 sprint plus 15 percent")
+	motor.reset(Vector3(-4, 0.85, 1))
+	for i in range(30):
+		_move(Vector2.UP)
+	check(is_equal_approx(Motor.horizontal(motor.velocity).length() / Motor.QUAKE_UNIT, 150.0),
+		"default walking reaches HL2 walk speed")
 
-		motor.reset(Vector3(0, 0.85, -5.5))
-		motor.grounded = true
-		var before := motor.save_state()
-		_move(Vector2.ZERO, false, profile)
-		var after := motor.save_state()
-		check(Motor.horizontal(motor.velocity).length() > Motor.SPEED_CAP and motor.velocity.y > 0,
-			"profile %d launch exceeds the cap" % profile)
-		_move(Vector2.RIGHT, false, profile)
-		check(motor.velocity.length() < 25.0, "pad occupancy does not reapply impulse")
-		motor.restore(before)
-		_move(Vector2.ZERO, false, profile)
-		check(after == motor.save_state(), "restore and replay applies the same impulse once")
-		motor.restore(after)
-		_move(Vector2.DOWN, false, profile)
-		check(motor.velocity.z > -23.0 and motor.velocity.z < -Motor.SPEED_CAP,
-			"above-cap launch can brake without being snapped to the cap")
+	motor.reset(Vector3(4, 0.85, 10))
+	for seq in range(1, 31):
+		var sprint_command := Command.make(seq, Vector2.UP, 0.0, 0.0, false, 0, false, false, 2, true)
+		check(Command.valid(sprint_command), "sprint and weapon selection form a valid command")
+		motor.apply_command(sprint_command, Map.PAD)
+	check(absf(Motor.horizontal(motor.velocity).length() / Motor.QUAKE_UNIT - 320.0) < 0.01,
+		"holding sprint reaches HL2's sprint value at the arena scale")
+	for seq in range(31, 61):
+		motor.apply_command(Command.make(seq, Vector2.UP, 0.0, 0.0, false, 0, false, true, 2, true), Map.PAD)
+	check(motor.crouched and absf(Motor.horizontal(motor.velocity).length() - Motor.CROUCH_SPEED) < 0.01,
+		"crouch speed takes priority when sprint is held")
+
+	motor.reset(Vector3(-2, 4, 8))
+	motor.velocity = Vector3(8, 0, -6)
+	_move(Vector2.UP)
+	check(motor.velocity.x < 8.0, "CPM forward air control steers toward aim")
+
+	# Forward input still wants to accelerate because its projection is below run speed.
+	motor.reset(Vector3(-2, 4, 8))
+	motor.velocity = Vector3(sqrt(Motor.SPEED_CAP ** 2 - 9.0), 0.0, -3.0)
+	_move(Vector2.UP)
+	check(absf(Motor.horizontal(motor.velocity).length() - Motor.SPEED_CAP) < 0.001 and motor.velocity.z < -3.0,
+		"air input steers at the 368 u/s limit")
 
 	motor.reset(Vector3(-4, 0.85, 1))
 	motor.grounded = true
-	var launches := 0
-	for i in range(120):
+	motor.velocity = Vector3.FORWARD * 9.0
+	_move()
+	check(absf(motor.velocity.length() - 7.8) < 0.001, "CPM ground friction drops 9 m/s to 7.8 m/s in one tick")
+
+	motor.reset(Vector3(-4, 0.85, 1))
+	motor.grounded = true
+	var landings := 0
+	var overspeed := false
+	for i in range(240):
 		var was_grounded := motor.grounded
-		_move(Vector2.ZERO, true)
-		launches += int(was_grounded and not motor.grounded)
-	check(launches == 1, "VQ3 requires release for the next jump")
-	_move(Vector2.ZERO, false)
+		motor.tick(Vector2.RIGHT, i * 0.075, true, Map.PAD)
+		overspeed = overspeed or Motor.horizontal(motor.velocity).length() > Motor.SPEED_CAP + 0.01
+		if not was_grounded and motor.grounded:
+			landings += 1
+	check(landings >= 3, "holding jump repeats hops when landing")
+	check(not overspeed, "CPM caps input gain across repeated landing and takeoff")
+
+	motor.reset(Vector3(0, 0.85, -5.5))
+	motor.grounded = true
+	var before := motor.save_state()
+	_move()
+	var after := motor.save_state()
+	check(Motor.horizontal(motor.velocity).length() > Motor.SPEED_CAP and motor.velocity.y > 0,
+		"launch pad exceeds the input speed cap")
+	_move(Vector2.RIGHT)
+	check(motor.velocity.length() < 25.0, "pad occupancy does not reapply impulse")
+	motor.restore(before)
+	_move()
+	check(after == motor.save_state(), "restore and replay applies the same impulse once")
+	motor.restore(after)
+	_move(Vector2.DOWN)
+	check(motor.velocity.z > -23.0 and motor.velocity.z < -Motor.SPEED_CAP,
+		"above-cap launch can brake without being snapped to the cap")
+
+	motor.reset(Vector3(-4, 0.85, 1))
+	motor.grounded = true
 	var floor_y := motor.position.y
 	var apex := floor_y
-	for i in range(45):
-		_move(Vector2.ZERO, i == 0 or i >= 36)
+	for i in range(44):
+		_move(Vector2.ZERO, i == 0)
 		apex = maxf(apex, motor.position.y)
 	var jump_height := Motor.JUMP_SPEED * Motor.JUMP_SPEED / (2.0 * Motor.GRAVITY)
 	check(absf(apex - floor_y - jump_height) < 0.01, "jump follows the ballistic arc at fixed tick rate")
-	check(motor.velocity.y > 6.0, "a fresh VQ3 press held before landing jumps on touchdown")
 
-	var climb := []
-	for profile in range(2):
-		motor.reset(Vector3(-2, 1.8, -19.65))
-		motor.velocity = Vector3(0, 0, -9.6)
-		var upward := 0.0
-		for i in range(22):
-			_move(Vector2.UP, false, profile)
-			upward = maxf(upward, motor.velocity.y)
-		climb.append(upward)
-	check(climb[0] < 0.05 and climb[1] > 1.0, "CPM carries upward velocity off a steep ramp: %s" % [climb])
+	motor.reset(Vector3(-2, 1.8, -19.65))
+	motor.velocity = Vector3(0, 0, -9.6)
+	var upward := 0.0
+	for i in range(22):
+		_move(Vector2.UP)
+		upward = maxf(upward, motor.velocity.y)
+	check(upward > 1.0, "CPM carries upward velocity off a steep ramp")
 
 	motor.reset(Vector3(27, 0.85, 2))
 	motor.velocity = Vector3(8, 0, 8)
@@ -124,39 +140,43 @@ func _movement() -> void:
 		"wall removes inward speed and preserves tangent")
 
 	motor.reset(Vector3(9, 0.85, -10))
-	for i in range(75):
+	for i in range(120):
 		_move(Vector2.UP)
-	check(motor.position.z < -17.5, "grounded step solver climbs the stair fixture")
+	check(motor.position.z < -17.5, "grounded step solver climbs the stair fixture, reaches %s" % motor.position)
 
 	motor.reset(Vector3(-21, 0.85, 10))
 	var highest := 0.0
-	for i in range(69):
+	for i in range(110):
 		_move(Vector2.UP)
 		highest = maxf(highest, motor.position.y)
 	check(highest > 1.8, "motor climbs the walkable ramp")
 	motor.reset(Vector3(-16, 0.87, -17))
 	var slope_speed := 0.0
-	for i in range(65):
+	var left_crest := false
+	for i in range(170):
+		var on_slope := motor.grounded and motor.ground_normal.y < 0.8
 		_move(Vector2.UP)
 		if motor.grounded and motor.ground_normal.y < 0.8:
 			slope_speed = maxf(slope_speed, motor.velocity.length())
-	check(absf(slope_speed - Motor.RUN_SPEED) < 0.02, "ramp speed follows the surface without a free boost")
-	check(not motor.grounded and motor.velocity.y > 0.0, "upward movement leaves the ramp at its crest")
+		if on_slope and not motor.grounded and motor.velocity.y > 0.0:
+			left_crest = true
+	check(absf(slope_speed - Motor.WALK_SPEED) < 0.02, "ramp speed follows the surface without a free boost")
+	check(left_crest, "upward movement leaves the ramp at its crest")
 	motor.reset(Vector3(-21, 6, 6))
 	var max_landing_speed := 0.0
 	for i in range(45):
 		_move()
 		max_landing_speed = maxf(max_landing_speed, Motor.horizontal(motor.velocity).length())
 	check(max_landing_speed < 0.01, "slope landing does not convert fall velocity into speed")
-	motor.reset(Map.PLAYER_SPAWNS[0])
+	motor.reset(Vector3(-2, 4, -22))
 	for i in range(140):
-		_move(Vector2.UP if i < 75 else Vector2.ZERO)
-	check(motor.grounded and motor.velocity.is_zero_approx() and motor.position.z < -18.0,
-		"gravity slides the player down the steep face at the end of the pad lane")
+		_move()
+	check(motor.grounded and motor.velocity.is_zero_approx() and motor.position.z > -20.0,
+		"gravity slides the player down a steep ramp")
 
 
-func _move(axis := Vector2.ZERO, jump := false, profile := 0) -> void:
-	motor.tick(axis, 0.0, jump, profile, Map.PAD)
+func _move(axis := Vector2.ZERO, jump := false) -> void:
+	motor.tick(axis, 0.0, jump, Map.PAD)
 
 
 func _crouch() -> void:
@@ -167,13 +187,13 @@ func _crouch() -> void:
 	check(motor.position.z > roof.z + 1.8, "standing hull cannot enter the crouch tunnel")
 	var body_height := motor.position.y
 	var standing_eye := motor.eye_position().y
-	for i in range(50):
-		motor.tick(Vector2.UP, 0.0, false, 0, Map.PAD, Motor.RUN_SPEED, false, true)
+	for i in range(80):
+		motor.tick(Vector2.UP, 0.0, false, Map.PAD, Motor.WALK_SPEED, false, true)
 	check(motor.crouched and absf(motor.position.z - roof.z) < 1.0, "crouched hull fits under the tunnel")
 	check(absf(motor.position.y - body_height) < 0.01 and motor.eye_position().y < standing_eye - 0.4,
 		"crouching lowers the eyes and keeps the feet planted")
-	check(Motor.horizontal(motor.velocity).length() <= Motor.RUN_SPEED * Motor.CROUCH_SPEED_SCALE + 0.01,
-		"crouch limits grounded input speed")
+	check(absf(Motor.horizontal(motor.velocity).length() / Motor.QUAKE_UNIT - 190.0 / 3.0) < 0.01,
+		"grounded crouch reaches HL2 crouch speed")
 	_move()
 	check(motor.crouched, "releasing crouch under the roof cannot stand up")
 	var state := motor.save_state()
@@ -189,32 +209,36 @@ func _command_stream() -> void:
 	world.add_actor(3, Arena.Kind.PLAYER, Vector3(6, 0.87, 14))
 	var actor := world.actors[3]
 	world.tick()
-	for seq in range(1, 61):
-		if seq != 20:
-			world.submit(3, Command.make(seq, Vector2.ZERO, 0, 0, true, 0, 0))
+	world.tick()
+	check(actor.motor.grounded, "a missing command does not trigger a jump")
+	world.submit(3, Command.make(60, Vector2.ZERO, 0, 0, true, 0))
+	for i in range(3):
 		world.tick()
-	check(actor.motor.grounded and actor.motor.jump_held, "lost input does not release a held VQ3 jump")
+	check(actor.motor.velocity.y > 0.0, "a held jump takes off when commands resume")
+	actor.motor.reset(actor.spawn)
+	world.tick()
+
 	var before := actor.pending.size()
-	world.submit(3, Command.make(61, Vector2.ZERO, 0, 0, false, 0, 4))
-	world.submit(3, Command.make(61, Vector2.ZERO, NAN, 0, false, 0, 0))
-	world.submit(3, Command.make(61, Vector2.ZERO, 0, 0, false, 0, 0, false, false, 4))
-	world.submit(3, Command.make(1000000, Vector2.ZERO, 0, 0, false, 0, 1))
+	world.submit(3, Command.make(61, Vector2.ZERO, 0, 0, false, 4))
+	world.submit(3, Command.make(61, Vector2.ZERO, NAN, 0, false, 0))
+	world.submit(3, Command.make(61, Vector2.ZERO, 0, 0, false, 0, false, false, 4))
+	world.submit(3, Command.make(1000000, Vector2.ZERO, 0, 0, false, 1))
 	check(actor.pending.size() == before, "invalid fire, angles, selection and future sequence are rejected")
 
 	for seq in range(61, 91):
-		world.submit(3, Command.make(seq, Vector2.UP, 0, 0, false, 0, 1 if seq == 61 else 0))
+		world.submit(3, Command.make(seq, Vector2.UP, 0, 0, false, 1 if seq == 61 else 0))
 	var effects := world.next_effect
 	world.tick()
 	check(actor.ack == 91 - Arena.RECOVERY_COMMANDS and world.next_effect == effects,
 		"an old shot in an oversized backlog expires and the server catches up")
-	check(Motor.horizontal(actor.motor.velocity).length() <= 1.61, "a backlog cannot accelerate through several ticks at once")
+	check(Motor.horizontal(actor.motor.velocity).length() <= Motor.WALK_SPEED * Motor.GROUND_ACCEL * Motor.DT + 0.01, "a backlog cannot accelerate through several ticks at once")
 	for seq in range(91, 111):
-		world.submit(3, Command.make(seq, Vector2.ZERO, 0, 0, false, 0, 0, seq == 105))
+		world.submit(3, Command.make(seq, Vector2.ZERO, 0, 0, false, 0, seq == 105))
 	world.tick()
 	check(actor.ack == 105 and actor.motor.velocity.y > 0.0, "a recent wheel jump survives recovery from a backlog")
 	for i in range(410):
 		world.tick()
-	world.submit(3, Command.make(500, Vector2.ZERO, 0, 0, false, 0, 0))
+	world.submit(3, Command.make(500, Vector2.ZERO, 0, 0, false, 0))
 	for i in range(4):
 		world.tick()
 	check(actor.ack == 500, "long input gap resumes after a bounded wait")
@@ -238,8 +262,8 @@ func _actor_collisions_and_spawn() -> void:
 		var second := world.actors[11].motor
 		await frames(2)
 		for i in range(45):
-			first.tick(Vector2.UP, 0, false, 0, Map.PAD)
-			second.tick(Vector2.DOWN, 0, false, 0, Map.PAD)
+			first.tick(Vector2.UP, 0, false, Map.PAD)
+			second.tick(Vector2.DOWN, 0, false, Map.PAD)
 		check(first.position.z - second.position.z >= Motor.BODY_WIDTH - 0.02
 			and first.position.z - second.position.z < Motor.BODY_WIDTH + 0.10,
 			"actor types %s block each other on contact (%s against %s)" % [kinds, first.position, second.position])
@@ -253,7 +277,7 @@ func _actor_collisions_and_spawn() -> void:
 	victim.motor.reset(Vector3(6, 0.87, 19))
 	world.actors[11].motor.reset(spawn)
 	for i in range(4):
-		world._damage_hit({"collider": victim.motor.solid_body}, Arena.Attack.HITSCAN)
+		world._damage_hit({"collider": victim.motor.solid_body}, Arena.Attack.REVOLVER)
 	for i in range(Arena.RESPAWN_TICKS + 2):
 		world.tick()
 	check(victim.health == 0 and victim.motor.solid_body.collision_layer == 0, "occupied spawn delays respawn (%s versus %s)" % [victim.motor.position, world.actors[11].motor.position])
@@ -272,22 +296,26 @@ func _spawn_presentation() -> void:
 	var roster := {2: Arena.Kind.PLAYER, -1: Arena.Kind.MELEE_AI}
 	var old := Vector3(5, 0.85, 5)
 	var spawn := Vector3(-7, 0.85, -5)
-	var death := [[old, Vector3.ZERO, Vector3.UP, 0], 0.0, 0.0, 0, 0, Arena.Attack.HITSCAN, 1]
+	var death := [[old, Vector3.ZERO, Vector3.UP, 0], 0.0, 0.0, 0, Arena.Attack.REVOLVER, 1, -1, [28, 0.0, 0.0]]
 	var before := death.duplicate()
 	before[3] = Arena.MAX_HEALTH
-	var respawn := [[spawn, Vector3.ZERO, Vector3.UP, 0], 0.0, 0.0, Arena.MAX_HEALTH, 0, Arena.Attack.HITSCAN, 2]
+	before[7] = []
+	var respawn := [[spawn, Vector3.ZERO, Vector3.UP, 0], 0.0, 0.0, Arena.MAX_HEALTH, Arena.Attack.REVOLVER, 2, -1, []]
 	# The player's death snapshot is missing while the mob's death is received.
 	view.push(60, 1, roster, {2: before, -1: death}, {}, {})
 	view.push(63, 1, roster, {2: respawn, -1: respawn}, {}, {})
 	view.clock = 61.5
 	view._process(0.0)
-	check(view.actors[2].visible and view.actors[2].position.is_equal_approx(old) and not view.actors[-1].visible,
-		"actor visibility and location stay in the old lifetime between snapshots")
+	check(view.actors[2].visible and view.actors[2].position.is_equal_approx(old) and view.actors[-1].visible,
+		"both the old pose and the corpse stay visible until respawn")
+	var body: Node3D = view.mobs.get(-1, view.actors[-1].get_node("Hull"))
+	check(body.rotation.x > 1.4 and not view.weapons[-1].visible, "a dead mob settles into a fallen pose")
 	view.clock = 63.0
 	view._process(0.0)
 	for id in roster:
 		check(view.actors[id].visible and view.actors[id].position.is_equal_approx(spawn),
 			"respawned actor appears directly at the new lifetime position")
+	check(is_zero_approx(body.rotation.x), "respawn restores the upright mob pose")
 	view.free()
 
 
@@ -297,43 +325,66 @@ func _combat() -> void:
 	var shooter := world.actors[1]
 	var target := world.actors[2]
 	await frames(2)
-	var press := Command.make(1, Vector2.ZERO, 0, 0, false, 0, Arena.Attack.HITSCAN)
+	var press := Command.make(1, Vector2.ZERO, 0, 0, false, Arena.Attack.REVOLVER)
 	world.submit(1, press)
 	world.submit(1, press)
 	world.tick()
+	var bullet := world.projectiles.get(world.next_effect - 1) as Arena.Projectile
+	var eye := shooter.motor.eye_position()
+	check(target.health == 100 and world.projectiles.size() == 1 and bullet != null,
+		"one revolver press spawns one bullet with time of flight")
+	check(bullet != null and is_equal_approx(bullet.velocity.length(), 225.0)
+		and bullet.origin.is_equal_approx(Weapon.muzzle_at(eye, 0.0, 0.0)) and bullet.origin.y < eye.y,
+		"the revolver bullet starts below the eye at its period muzzle speed")
+	if bullet:
+		var initial := bullet.velocity
+		world.tick()
+		check(bullet.velocity.length() < initial.length() and bullet.velocity.y < initial.y
+			and bullet.position.y < bullet.origin.y + initial.y * Motor.DT,
+			"revolver flight loses speed and bends downward")
 	world.submit(1, press)
 	for i in range(5):
 		world.tick()
-	check(target.health == 72 and world.next_effect == 2, "repeated hitscan command deals one full player hit")
-	world.submit(1, Command.make(2, Vector2.ZERO, 0, 0, false, 0, Arena.Attack.PROJECTILE))
+	check(target.health == 72 and world.next_effect == 2, "redundant revolver input deals damage once")
+
+	var shotgun := Command.make(2, Vector2.ZERO, 0, 0, false, Arena.Attack.SHOTGUN)
+	world.submit(1, shotgun)
+	world.submit(1, shotgun)
 	world.tick()
-	var shot: Array = world.projectiles.get(world.next_effect - 1, [])
-	var eye := shooter.motor.position + Motor.EYE
-	check(not shot.is_empty() and shot[4].is_equal_approx(Weapon.muzzle_at(eye, 0.0, 0.0))
-		and shot[4].y < eye.y, "server projectile starts at the weapon muzzle below the eye")
-	for i in range(23):
+	check(world.projectiles.size() == Arena.PELLET_COUNT and target.health == 72,
+		"one shotgun press spawns a full volley before damage")
+	var directions := {}
+	for pellet in world.projectiles.values():
+		check(is_equal_approx(pellet.velocity.length(), 265.0), "shotgun pellet uses its period muzzle speed")
+		directions[pellet.velocity.normalized()] = true
+	check(directions.size() == Arena.PELLET_COUNT, "pellets disperse in different directions")
+	for i in range(6):
 		world.tick()
-	check(target.health == 36 and world.projectiles.is_empty(), "one projectile sweeps to target and deals full damage")
+	check(target.health == 36 and world.projectiles.is_empty() and world.next_effect == 2 + Arena.PELLET_COUNT,
+		"the close shotgun volley deals its total damage once")
 
 	# The crosshair just grazes the left-hand target, closer than the offset barrel.
 	target.motor.reset(Vector3(13.67, 0.87, 5.28))
 	target.health = Arena.MAX_HEALTH
-	for weapon in [Arena.Attack.HITSCAN, Arena.Attack.PROJECTILE, Arena.Attack.MELEE]:
+	for weapon in [Arena.Attack.REVOLVER, Arena.Attack.SHOTGUN, Arena.Attack.MELEE]:
 		var previous_health := target.health
 		var effect := world.next_effect
 		world.attack(1, weapon)
-		world.tick()
-		check(target.health == previous_health - Arena.DAMAGE[weapon], "point-blank weapon %d hits the aimed target" % weapon)
+		for i in range(3):
+			world.tick()
+		check(target.health < previous_health, "point-blank weapon %d hits the aimed target" % weapon)
 		check(world.traces.has(effect) and world.traces[effect][0].z > world.traces[effect][1].z,
-			"weapon %d leaves a forward effect even on a same-tick impact" % weapon)
+			"weapon %d leaves a trace on a close impact" % weapon)
+		world.projectiles.clear()
 
 	# The eye clears the low combat barrier but the barrel does not.
 	shooter.motor.reset(Vector3(19, 0.87, -15.95))
 	target.motor.reset(Vector3(19, 0.87, -18.0))
 	var protected_health := target.health
-	for weapon in [Arena.Attack.HITSCAN, Arena.Attack.PROJECTILE, Arena.Attack.MELEE]:
+	for weapon in [Arena.Attack.REVOLVER, Arena.Attack.SHOTGUN, Arena.Attack.MELEE]:
 		world.attack(1, weapon)
-		world.tick()
+		for i in range(5):
+			world.tick()
 	check(target.health == protected_health and world.projectiles.is_empty(), "cover between grip and muzzle blocks attacks")
 	shooter.motor.reset(Vector3(14, 0.87, 6))
 	world.remove_actor(2)
@@ -417,11 +468,11 @@ func _menus() -> void:
 	fire.pressed = true
 	ui._unhandled_input(fire)
 	await frames(24)
-	check(ui.session.arena.next_effect == 2, "held hitscan produces one shot")
-	ui.weapon = Arena.Attack.PROJECTILE
+	check(ui.session.arena.next_effect == 2, "held revolver input produces one shot")
+	ui.weapon = Arena.Attack.SHOTGUN
 	ui._unhandled_input(fire)
 	await frames(24)
-	check(ui.session.arena.next_effect == 3, "held projectile input produces one shot")
+	check(ui.session.arena.next_effect == 2 + Arena.PELLET_COUNT, "held shotgun input produces one volley")
 	var menu_event := InputEventKey.new()
 	menu_event.physical_keycode = KEY_ESCAPE
 	menu_event.pressed = true

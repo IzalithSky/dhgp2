@@ -10,7 +10,7 @@ var axis := Vector2.ZERO
 var heading := 0.0
 var jump := false
 var crouch := false
-var profile := 0
+var sprint := false
 var fire := 0
 var viewports: Array[SubViewport] = []
 var main_scene: PackedScene
@@ -67,9 +67,9 @@ func _run() -> void:
 	one._unhandled_input(selection)
 	var sees_selection := func():
 		return (second.view.weapons.has(first_id)
-			and second.view.weapons[first_id].selected == Arena.Attack.PROJECTILE)
+			and second.view.weapons[first_id].selected == Arena.Attack.SHOTGUN)
 	var switched := await _until(sees_selection, 60)
-	check(switched and server.arena.actors[first_id].weapon == Arena.Attack.PROJECTILE
+	check(switched and server.arena.actors[first_id].weapon == Arena.Attack.SHOTGUN
 		and server.arena.next_effect == before_switch, "a weapon switch replicates through loss before firing")
 
 	# Let ENet continue to receive both command streams during a simulation hitch.
@@ -94,40 +94,57 @@ func _run() -> void:
 		is_equal_approx(second.view.weapons[first_id].position.y, Motor.EYE.y),
 		"standing reaches both clients after crouch release")
 
+	# Sprint away from the pad so its impulse cannot affect the speed check.
+	axis = Vector2.DOWN
+	sprint = true
+	await frames(36)
+	check(absf(Motor.horizontal(player.velocity).length() - Motor.SPRINT_SPEED) < 0.1
+		and absf(first.local_speed() - Motor.SPRINT_SPEED) < 0.1,
+		"sprint reaches the same speed on the server and predicting client under loss")
+	sprint = false
+	await frames(36)
+	check(absf(Motor.horizontal(player.velocity).length() - Motor.WALK_SPEED) < 0.1
+		and absf(first.local_speed() - Motor.WALK_SPEED) < 0.1,
+		"releasing sprint returns both peers to walking speed")
+	axis = Vector2.ZERO
+	player.reset(Vector3(0, 0.87, 1))
+	await frames(22)
+
 	axis = Vector2.UP
 	var peak := 0.0
 	var client_peak := 0.0
-	for i in range(75):
+	for i in range(110):
 		await physics_frame
 		peak = maxf(peak, Motor.horizontal(server.arena.actors[first_id].motor.velocity).length())
 		client_peak = maxf(client_peak, first.local_speed())
 	axis = Vector2.ZERO
-	await frames(105)
 	check(peak > Motor.SPEED_CAP and client_peak > Motor.SPEED_CAP, "predicted and authoritative pad launch exceed the cap")
 	check(peak < 34.0 and client_peak < 34.0, "loss and replay never stack the launch impulse")
+	# CPM can carry the launch over the end ramp and out of the arena.
+	var settled := await _until(func(): return player.grounded and player.velocity.is_zero_approx(), 260)
+	check(settled, "pad launch settles or respawns")
+	await frames(20)
 	_converged(server, first, second, first_id)
 
-	for active_profile in range(2):
-		profile = active_profile
-		server.arena.actors[first_id].motor.reset(Vector3(-3, 0.85, 11))
-		heading = 0.0
-		await frames(20)
-		axis = Vector2(1, -1).normalized()
-		var hops := 0
-		var too_fast := false
-		var body := server.arena.actors[first_id].motor
-		for i in range(140):
-			var was_grounded: bool = body.grounded
-			heading = wrapf(heading + 0.055, -PI, PI)
-			jump = active_profile == 1 or i % 44 < 6
-			await physics_frame
-			hops += int(was_grounded and not body.grounded)
-			too_fast = too_fast or Motor.horizontal(body.velocity).length() > Motor.SPEED_CAP + 0.02
-		check(hops >= 2 and not too_fast, "profile %d hops and remains capped under loss" % active_profile)
-		axis = Vector2.ZERO
-		jump = false
-		await frames(90)
-		_converged(server, first, second, first_id)
+	server.arena.actors[first_id].motor.reset(Vector3(-3, 0.85, 11))
+	heading = 0.0
+	await frames(20)
+	axis = Vector2(1, -1).normalized()
+	var hops := 0
+	var too_fast := false
+	var body := server.arena.actors[first_id].motor
+	jump = true
+	for i in range(140):
+		var was_grounded: bool = body.grounded
+		heading = wrapf(heading + 0.055, -PI, PI)
+		await physics_frame
+		hops += int(was_grounded and not body.grounded)
+		too_fast = too_fast or maxf(Motor.horizontal(body.velocity).length(), first.local_speed()) > Motor.SPEED_CAP + 0.02
+	check(hops >= 2 and not too_fast, "CPM repeats held jumps and remains capped under loss")
+	axis = Vector2.ZERO
+	jump = false
+	await frames(90)
+	_converged(server, first, second, first_id)
 
 	# Place both players in a clear range slot.
 	player.reset(Vector3(14, 0.87, 4))
@@ -136,7 +153,7 @@ func _run() -> void:
 	heading = 0.0
 	await frames(20)
 	axis = Vector2.UP
-	await frames(45)
+	await frames(58)
 	check(player.position.z >= opponent.position.z + Motor.BODY_WIDTH - 0.02
 		and first.predicted.position.z >= opponent.position.z + Motor.BODY_WIDTH - 0.08
 		and player.position.z < opponent.position.z + Motor.BODY_WIDTH + 0.12,
@@ -144,33 +161,36 @@ func _run() -> void:
 	axis = Vector2.ZERO
 	await frames(20)
 	server.arena.actors[first_id].motor.reset(Vector3(14, 0.87, 4))
-	server.arena.actors[second_id].motor.reset(Vector3(14, 0.87, -3))
+	server.arena.actors[second_id].motor.reset(Vector3(14, 0.87, -1))
 	heading = 0.0
 	await frames(20)
 	var effect := server.arena.next_effect
-	fire = Arena.Attack.HITSCAN
+	fire = Arena.Attack.REVOLVER
 	await frames(26)
 	_health(server, first, second, second_id, 72)
-	fire = Arena.Attack.PROJECTILE
+	fire = Arena.Attack.SHOTGUN
 	var saw_projectile := [false, false]
 	for i in range(45):
 		await physics_frame
-		saw_projectile[0] = saw_projectile[0] or not first.view.projectiles.is_empty()
-		saw_projectile[1] = saw_projectile[1] or not second.view.projectiles.is_empty()
+		saw_projectile[0] = saw_projectile[0] or not first.view.projectiles.is_empty() or not first.view.traces.is_empty()
+		saw_projectile[1] = saw_projectile[1] or not second.view.projectiles.is_empty() or not second.view.traces.is_empty()
 	_health(server, first, second, second_id, 36)
-	check(saw_projectile.all(func(seen: bool): return seen), "both clients display the authoritative projectile in flight")
+	check(saw_projectile.all(func(seen: bool): return seen), "both clients display a shotgun projectile or its impact trace")
 	server.arena.actors[second_id].motor.reset(Vector3(14, 0.87, 2.6))
 	await frames(15)
 	fire = Arena.Attack.MELEE
 	await frames(26)
 	_health(server, first, second, second_id, 14)
-	check(server.arena.next_effect == effect + 3, "redundant command sends create each attack only once")
+	check(server.arena.next_effect == effect + 2 + Arena.PELLET_COUNT, "redundant command sends create each attack only once")
 
-	fire = Arena.Attack.HITSCAN
-	var saw_death := await _until(func(): return not first.view.actors[second_id].visible, 40)
-	check(saw_death, "the remote player disappears when killed")
+	fire = Arena.Attack.REVOLVER
+	var corpse := first.view.actors[second_id].get_node("Hull") as Node3D
+	var saw_death := await _until(func(): return corpse.rotation.x > 0.2, 60)
+	check(saw_death and corpse.is_visible_in_tree(), "a killed remote player falls and remains visible under loss")
+	check(two.camera.rotation.z > 0.1 and not two.view_weapon.visible,
+		"the victim's client lowers and rolls its camera on death")
 	if saw_death:
-		var saw_respawn := await _until(func(): return first.view.actors[second_id].visible, 155)
+		var saw_respawn := await _until(func(): return is_zero_approx(corpse.rotation.x), 155)
 		var spawn: Vector3 = server.arena.actors[second_id].spawn
 		check(saw_respawn and first.view.actors[second_id].position.distance_to(spawn) < 0.10,
 			"the first visible multiplayer respawn frame is at the spawn point")
@@ -259,7 +279,7 @@ func _until(predicate: Callable, ticks: int) -> bool:
 
 
 func _input_command(seq: int) -> PackedFloat32Array:
-	var result := Command.make(seq, axis, heading, 0.0, jump, profile, fire, false, crouch)
+	var result := Command.make(seq, axis, heading, 0.0, jump, fire, false, crouch, 0, sprint)
 	fire = 0
 	return result
 
