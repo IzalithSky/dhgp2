@@ -4,11 +4,12 @@ const Motor = preload("res://game/motor.gd")
 const Map = preload("res://game/test_map.gd")
 const Weapon = preload("res://game/weapon.gd")
 const Command = preload("res://game/command.gd")
+const AlderLanding = preload("res://game/maps/alder_landing.gd")
 
 enum Kind { PLAYER, MELEE_AI, RANGED_AI }
 enum Attack { NONE, REVOLVER, SHOTGUN, MELEE, BOW }
 enum Cue { REVOLVER, SHOTGUN, SWING, BOW, BODY_HIT, WORLD_HIT }
-enum MapId { TEST, CARMICK }
+enum MapId { TEST, CARMICK, ALDER_LANDING }
 
 const CARMICK_SPAWNS := [
 	Vector3(-21, 2.37, 12), Vector3(-18.5, 2.37, 12), Vector3(-21, 2.37, 8), Vector3(-18.5, 2.37, 8),
@@ -85,7 +86,21 @@ var pad := Map.PAD
 
 
 static func player_spawns(id: MapId) -> Array:
-	return CARMICK_SPAWNS if id == MapId.CARMICK else Map.PLAYER_SPAWNS
+	match id:
+		MapId.CARMICK:
+			return CARMICK_SPAWNS
+		MapId.ALDER_LANDING:
+			return AlderLanding.PLAYER_SPAWNS
+	return Map.PLAYER_SPAWNS
+
+
+static func map_available(id: MapId) -> bool:
+	match id:
+		MapId.TEST, MapId.CARMICK:
+			return true
+		MapId.ALDER_LANDING:
+			return AlderLanding.available()
+	return false
 
 
 func _ready() -> void:
@@ -93,17 +108,24 @@ func _ready() -> void:
 	spawn_box.size = Vector3(Motor.BODY_WIDTH, Motor.STANDING_HEIGHT, Motor.BODY_WIDTH)
 	spawn_probe.shape = spawn_box
 	spawn_probe.collision_mask = Motor.ACTOR_LAYER
-	if map_id == MapId.CARMICK:
+	match map_id:
+		MapId.CARMICK:
+			add_child(preload("res://game/maps/carmick.tscn").instantiate())
+		MapId.ALDER_LANDING:
+			add_child(preload("res://game/maps/alder_landing.tscn").instantiate())
+		_:
+			add_child(preload("res://game/test_map.tscn").instantiate())
+	if map_id != MapId.TEST:
 		pad = AABB()
-		add_child(preload("res://game/maps/carmick.tscn").instantiate())
-	else:
-		add_child(preload("res://game/test_map.tscn").instantiate())
 
 
 func spawn_bots() -> void:
 	if map_id == MapId.CARMICK:
 		add_actor(-1, Kind.MELEE_AI, Vector3(-39, 2.37, -34))
 		add_actor(-2, Kind.RANGED_AI, Vector3(-5, 2.37, -35))
+	elif map_id == MapId.ALDER_LANDING:
+		add_actor(-1, Kind.MELEE_AI, Vector3(31.1, 1.18, -7.5))
+		add_actor(-2, Kind.RANGED_AI, Vector3(-36.6, 2.89, 51.8))
 	else:
 		add_actor(-1, Kind.MELEE_AI, Map.MELEE_SPAWN)
 		add_actor(-2, Kind.RANGED_AI, Map.RANGED_SPAWN)

@@ -56,7 +56,8 @@ func _run() -> void:
 	await frames(5)
 	var maps := game.find_child("Map", true, false) as OptionButton
 	check(game.page == "singleplayer" and maps != null and maps.selected == maps.get_item_index(Arena.MapId.TEST)
-		and maps.get_item_index(Arena.MapId.CARMICK) >= 0, "Singleplayer offers both maps and defaults to Test Arena")
+		and maps.get_item_index(Arena.MapId.CARMICK) >= 0 and maps.get_item_index(Arena.MapId.ALDER_LANDING) >= 0,
+		"Singleplayer offers all three maps and defaults to Test Arena")
 	_send_key(KEY_ESCAPE, true)
 	_send_key(KEY_ESCAPE, false)
 	await frames(2)

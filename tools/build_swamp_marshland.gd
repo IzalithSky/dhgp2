@@ -6,7 +6,7 @@ const TERRAIN_SHADER := preload("res://locations/synty_demos/swamp_terrain.gdsha
 const CANOPY_SHADER := preload("res://locations/synty_demos/swamp_canopy.gdshader")
 const WATER_SHADER := preload("res://locations/synty_demos/swamp_water.gdshader")
 const MeshBatch = preload("res://tools/synty_mesh_batch.gd")
-const CELL_SIZE := 32.0
+const Geometry = preload("res://locations/synty_demos/swamp_geometry.gd")
 
 var level := Node3D.new()
 var manifest: Dictionary
@@ -194,8 +194,8 @@ func _build_models() -> bool:
 			var placement := Transform3D.IDENTITY
 			for transform: Array in chain:
 				placement *= _transform(transform)
-			var cell := Vector2i(floori(placement.origin.x / CELL_SIZE),
-				floori(placement.origin.z / CELL_SIZE)) if entry.transforms.size() > 6 else Vector2i.ZERO
+			var cell := Vector2i(floori(placement.origin.x / Geometry.STRUCTURE_CELL_SIZE),
+				floori(placement.origin.z / Geometry.STRUCTURE_CELL_SIZE)) if entry.transforms.size() > 6 else Vector2i.ZERO
 			if not instances.has(cell):
 				instances[cell] = []
 			instances[cell].append(placement)
@@ -312,7 +312,7 @@ func _add_scenery(parent: Node3D, name: String, model: String, instance: Geometr
 
 
 func _add_model_collision(model: String, mesh: ArrayMesh, placement: Transform3D, cell: Vector2i) -> void:
-	if _is_canopy(model) or model.begins_with("SM_Env_Tree_Dead"):
+	if Geometry.is_tree(model):
 		var body := StaticBody3D.new()
 		body.name = "TreeTrunk"
 		body.collision_mask = 0
@@ -325,20 +325,10 @@ func _add_model_collision(model: String, mesh: ArrayMesh, placement: Transform3D
 		shape.shape = trunk
 		_add(body, shape)
 		return
-	if not (model.begins_with("SM_Bld_") or "Jetty" in model or "Rock_Swamp" in model
-		or "Fence" in model or "Swamp_Log" in model or "Sewerpipe" in model):
+	if not Geometry.has_structure_collision(model):
 		return
 	var faces: PackedVector3Array = obstacle_faces.get(cell, PackedVector3Array())
-	for point in mesh.get_faces():
-		faces.append(placement * point)
-	if model == "SM_Prop_Jetty_Stairs_01":
-		# Bridge the open risers so the motor can climb the original treads.
-		var bottom_left := Vector3(-0.63, -0.24, -4.2)
-		var bottom_right := Vector3(0.63, -0.24, -4.2)
-		var top_left := Vector3(-0.63, 1.88, 0.04)
-		var top_right := Vector3(0.63, 1.88, 0.04)
-		for point: Vector3 in [bottom_left, bottom_right, top_left, bottom_right, top_right, top_left]:
-			faces.append(placement * point)
+	Geometry.add_structure_faces(model, mesh, placement, faces)
 	obstacle_faces[cell] = faces
 
 

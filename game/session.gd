@@ -42,6 +42,8 @@ func _ready() -> void:
 func start_server(kind: Mode, port := DEFAULT_PORT, map_id := Arena.MapId.TEST) -> Error:
 	if mode != Mode.CLOSED:
 		return ERR_ALREADY_IN_USE
+	if not Arena.map_available(map_id):
+		return ERR_FILE_NOT_FOUND
 	if kind != Mode.SINGLEPLAYER:
 		var peer := ENetMultiplayerPeer.new()
 		var result := peer.create_server(port, Arena.player_spawns(map_id).size() - int(kind == Mode.HOST), 3)
@@ -154,8 +156,9 @@ func _remove_player(id: int) -> void:
 func welcome(id: int, spawn: Vector3, members: Dictionary, map_id: Arena.MapId) -> void:
 	if mode != Mode.CLIENT or own != 0:
 		return
-	if map_id != Arena.MapId.TEST and map_id != Arena.MapId.CARMICK:
-		stop("The server is running an unknown map.")
+	if not Arena.map_available(map_id):
+		stop(Arena.AlderLanding.INSTALL_MESSAGE if map_id == Arena.MapId.ALDER_LANDING
+			else "The server is running an unknown map.")
 		return
 	_create_arena(map_id)
 	own = id

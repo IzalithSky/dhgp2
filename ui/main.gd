@@ -17,6 +17,7 @@ const WEAPONS := ["", "Revolver", "Shotgun", "Melee"]
 const MAP_TITLES := {
 	Arena.MapId.TEST: "Test Arena",
 	Arena.MapId.CARMICK: "Fort Carmick",
+	Arena.MapId.ALDER_LANDING: "Alder Landing",
 }
 const DEATH_CAMERA_SECONDS := 0.45
 const DEAD_EYE_HEIGHT := 8.0 * Motor.QUAKE_UNIT
@@ -73,8 +74,12 @@ func _ready() -> void:
 	session.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(session)
 	var args := OS.get_cmdline_user_args()
+	var command_line_map := Arena.MapId.TEST
+	if "--alder" in args:
+		command_line_map = Arena.MapId.ALDER_LANDING
+	elif "--carmick" in args:
+		command_line_map = Arena.MapId.CARMICK
 	if "--server" in args:
-		var map_id := Arena.MapId.CARMICK if "--carmick" in args else Arena.MapId.TEST
 		var port_arg := args.find("--port")
 		var port := Session.DEFAULT_PORT
 		if port_arg >= 0:
@@ -83,11 +88,14 @@ func _ready() -> void:
 			printerr("Use a UDP port from 1 to 65535.")
 			get_tree().quit(1)
 			return
-		var result := session.start_server(Session.Mode.DEDICATED, port, map_id)
+		var result := session.start_server(Session.Mode.DEDICATED, port, command_line_map)
 		if result == OK:
 			print("DHGP2 server ready on UDP ", port)
 		else:
-			printerr("Server failed: ", error_string(result))
+			if result == ERR_FILE_NOT_FOUND and command_line_map == Arena.MapId.ALDER_LANDING:
+				printerr(Arena.AlderLanding.INSTALL_MESSAGE)
+			else:
+				printerr("Server failed: ", error_string(result))
 			get_tree().quit(1)
 		return
 	bindings.load_saved()
@@ -99,8 +107,8 @@ func _ready() -> void:
 		var saved_map: Variant = config.get_value("game", "map", Arena.MapId.TEST)
 		if saved_map is int and MAP_TITLES.has(saved_map):
 			selected_map = saved_map as Arena.MapId
-	if "--carmick" in args:
-		selected_map = Arena.MapId.CARMICK
+	if command_line_map != Arena.MapId.TEST:
+		selected_map = command_line_map
 	session.local_input = _command
 	session.entered.connect(_entered)
 	session.ended.connect(_ended)
@@ -410,7 +418,10 @@ func _map_picker() -> OptionButton:
 	selector.name = "Map"
 	selector.custom_minimum_size.y = 38
 	for map_id: Arena.MapId in MAP_TITLES:
-		selector.add_item(MAP_TITLES[map_id], map_id)
+		var title: String = MAP_TITLES[map_id]
+		if not Arena.map_available(map_id):
+			title += " (assets required)"
+		selector.add_item(title, map_id)
 	selector.select(selector.get_item_index(selected_map))
 	selector.item_selected.connect(func(index: int) -> void:
 		_remember_map(selector.get_item_id(index) as Arena.MapId))
@@ -491,7 +502,9 @@ func _start(mode: Session.Mode, map_select: OptionButton) -> void:
 	var map_id := map_select.get_selected_id() as Arena.MapId
 	_remember_map(map_id)
 	var result := session.start_server(mode, launch_port, map_id)
-	if result != OK:
+	if result == ERR_FILE_NOT_FOUND and map_id == Arena.MapId.ALDER_LANDING:
+		_error(Arena.AlderLanding.INSTALL_MESSAGE)
+	elif result != OK:
 		_error("Could not start the session. " + error_string(result))
 
 

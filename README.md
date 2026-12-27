@@ -21,7 +21,7 @@ Run these commands from the project root with `GODOT_BIN` set to the Godot 4.8 e
 
 The standalone game opens at 1280 × 720 and preserves its 16:9 aspect ratio when resized. For a standalone window when pressing Play in the editor, open the **Game** workspace and set the embedding mode to **Disabled**. [Godot game embedding](https://docs.godotengine.org/en/4.8/tutorials/editor/game_embedding.html)
 
-Choose **Test Arena** or **Fort Carmick** in **Singleplayer** or **Host**. Both menus remember your last map choice across restarts. Singleplayer runs the authoritative arena locally. Host starts a multiplayer session on the selected map. **Join** takes a server address and UDP port and loads the server's map. Join remembers the last address locally. The default is UDP 27020. For a dedicated server, run:
+Choose **Test Arena**, **Fort Carmick**, or **Alder Landing** in **Singleplayer** or **Host**. Both menus remember your last map choice across restarts. Singleplayer runs the authoritative arena locally. Host starts a multiplayer session on the selected map. **Join** takes a server address and UDP port and loads the server's map. Join remembers the last address locally. The default is UDP 27020. For a dedicated server, run:
 
 ```sh
 "$GODOT_BIN" --headless --path . -- --server --port 27020
@@ -33,13 +33,49 @@ Escape opens or closes the game menu during play, goes back or cancels in submen
 
 The white pad ahead of spawn launches you down the center lane. The combat area is on the right and the movement fixtures are on the left and across the far side of the arena. The low tunnel marked **Crouch** checks clearance when you stand back up. The placeholder palette uses grey for the level, blue for players, orange and red for enemies, purple for weapons, and lime for projectiles.
 
-Both arenas include ambient wind, footsteps, and positional combat audio. See the [audio credits and mix notes](art/audio/README.md) for source licenses and volume tuning.
+The arenas include ambient wind, footsteps, and positional combat audio. See the [audio credits and mix notes](art/audio/README.md) for source licenses and volume tuning.
 
 ### Fort Carmick
 
 Fort Carmick is a port of the Unity prototype's fort with grid markings and glass barriers along the map edges. For a dedicated Carmick server, run `"$GODOT_BIN" --headless --path . -- --server --carmick`.
 
 Edit [Carmick in Blender](art/carmick/carmick.blend) and export it as glTF Binary to `game/maps/carmick.glb`. Export the whole scene with **+Y Up** and keep the `-col` suffix on solid meshes so Godot creates their static collision during import. The Godot scene supplies lighting, and the arena supplies spawn points. [Godot collision import suffixes](https://docs.godotengine.org/en/4.8/tutorials/assets_pipeline/importing_3d_scenes/node_type_customization.html#create-collisions-col-convcol-colonly-convcolonly)
+
+### Alder Landing
+
+A late-19th-century swamp settlement with a ferry landing and trading post, a sawmill with an upper platform, and a chapel beside the cemetery. The three reusable building compounds sit directly on the original swamp terrain. Each has a walkable interior. The map clears original scenery and its collision where it intersects a compound footprint.
+
+#### Set up on another machine
+
+1. Check out this revision and install Godot 4.8 and Python 3.9 or later. Use the same game revision and asset packs on every client and dedicated server.
+2. Extract the following licensed Synty downloads. Pass the folders listed here to the installers. [Synty licensing](https://syntystore.com/pages/licences-overview)
+
+   | Download | Extracted folder to use |
+   | --- | --- |
+   | POLYGON Nature Biomes Swamp Marshland, Unreal 5.3 v1.8.3 | Project root containing `Content/Biomes/PNB_Swamp/Maps/Demo.umap` |
+   | POLYGON Nature Biomes Swamp Marshland, Source v4 | Root containing `FBX/` and `Textures/` |
+   | POLYGON Western, Source | Root containing `FBX/` and `Textures/` |
+   | POLYGON Western Frontier, Source | Root containing `FBX/` and `Textures/` |
+
+3. From the DHGP2 repository root, point `GODOT_BIN` to the Godot executable and run both installers. They read the extracted files and use Godot for conversion. Both scripts also accept `--godot` with the executable path. On Windows, set `GODOT_BIN` in your shell and use `py -3` if you use the Python launcher.
+
+   ```sh
+   export GODOT_BIN="/path/to/godot"
+   python3 tools/install_swamp_marshland.py "/path/to/Swamp Marshland Unreal" "/path/to/Swamp Marshland Source"
+   python3 tools/install_alder_landing.py "/path/to/Western Source" "/path/to/Western Frontier Source"
+   ```
+
+   Each installer prints an **Installed** message when it finishes. Godot may show FBX warnings while importing the source meshes. The installers create `Assets/Synty/PolygonSwampMarshland/Demo.scn` and `Assets/Synty/PolygonAlderLanding/Compounds.scn` alongside their textures. Keep both generated folders local and Git-ignored. If the scene and textures are already present, skip that installer. To rebuild, move its generated folder out of the checkout and rerun the command.
+
+4. Open the project and press **F5**, or run `"$GODOT_BIN" --path .`. Choose **Singleplayer → Alder Landing → Start Game**, or select **Alder Landing** in **Host**. If the map picker says **assets required**, check that both generated scene files are in this checkout. Test Arena and Fort Carmick can run without these packs.
+
+For a dedicated server, run the following command. In the client, choose **Join** and enter the server address and UDP port. Use `127.0.0.1` for the address when the client and server are on the same machine.
+
+```sh
+"$GODOT_BIN" --headless --path . -- --server --alder --port 27020
+```
+
+To verify an installation, run `"$GODOT_BIN" --headless --path . --script res://tests/alder_landing.gd`. With both packs installed, the test checks the compound interiors and multiplayer over loopback.
 
 ### Optional Synty combat art
 
@@ -71,7 +107,7 @@ The industrial hall at the start uses Synty's furnished layout from `Demo_Buildi
 
 ## Synty Swamp Marshland walkthrough
 
-Choose **Swamp Marshland** from the main menu. The nighttime walkthrough starts on the shore near the raised shack. Use WASD and mouse look, Shift to sprint, Ctrl to crouch, Space to jump, R to reset, and Escape to return to the main menu. You can also open `locations/synty_demos/swamp_marshland_walkthrough.tscn` and press **F6** in Godot.
+Open `locations/synty_demos/swamp_marshland_walkthrough.tscn` and press **F6** in Godot. The nighttime walkthrough starts on the shore near the raised shack. Use WASD and mouse look, Shift to sprint, Ctrl to crouch, Space to jump, R to reset, and Escape to return to the main menu.
 
 The [annotated aerial map](locations/synty_demos/reference/swamp-marshland-aerial-map.png) marks the shore spawn and seven other points of interest. It uses a brighter top-down render to show the shorelines and channels. The rendered artwork retains its Synty licensing. [Synty licensing](https://syntystore.com/pages/licences-overview)
 
@@ -110,6 +146,7 @@ The runner uses Bash, `timeout`, `rg`, and isolated Godot user data. It runs God
 - `tests/run.sh core` checks movement, crouch clearance, combat, menus, and local settings without sockets.
 - `tests/run.sh location` checks the Apocalypse interiors and navigation, the Horror Carnival entrance and scenery placements, and the Swamp Marshland walkthrough. It checks the missing-pack messages in an asset-free checkout.
 - `tests/run.sh network` starts the dedicated entry point and tests two ENet clients over loopback. The detailed suite instantiates the configured main scene for all three endpoints in isolated worlds in one process, with each endpoint running the actual arena scene. The relay delays one client's datagrams by 3–5 physics ticks in each direction and drops every ninth datagram. The scenarios check prediction, convergence, the launch impulse, combat replication, and session lifecycle. Set `DHGP2_SMOKE_PORT` if UDP port 27936 is in use.
+- `tests/run.sh alder` walks through the three Alder Landing compounds and checks a dedicated server with two clients. It checks the installation message when the licensed packs are absent.
 - `tests/run.sh render` runs the launch and play checks with rendering under Xvfb. It checks the default window size, rendered menu and arena, and letterboxing after resize. The full suite includes this check when `xvfb-run` and `xauth` are installed. The runner allows Xvfb's specific graphics-driver warning about V-Sync.
 
 ## Performance history

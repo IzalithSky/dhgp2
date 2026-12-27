@@ -256,8 +256,9 @@ func _run() -> void:
 
 	_press(host_ui, "Host")
 	var maps := host_ui.find_child("Map", true, false) as OptionButton
-	check(maps != null and maps.get_item_index(Arena.MapId.TEST) >= 0 and maps.get_item_index(Arena.MapId.CARMICK) >= 0,
-		"Host offers both maps")
+	check(maps != null and maps.get_item_index(Arena.MapId.TEST) >= 0
+		and maps.get_item_index(Arena.MapId.CARMICK) >= 0 and maps.get_item_index(Arena.MapId.ALDER_LANDING) >= 0,
+		"Host offers all three maps")
 	if maps:
 		maps.select(maps.get_item_index(Arena.MapId.CARMICK))
 	host_ui.port_edit.value = _port()
