@@ -114,6 +114,7 @@ func _run() -> void:
 	if rendered:
 		await RenderingServer.frame_post_draw
 		check(_has_visible_content(root.get_texture().get_image()), "arena renders visible content")
+		await _check_weapon_overlay(game)
 	await _check_combat_art(game)
 	await _check_death_view(game)
 
@@ -202,6 +203,39 @@ func _check_carmick(game: Node) -> void:
 	game.session.stop()
 
 
+func _check_weapon_overlay(game: Node) -> void:
+	# Cover the arena with opaque geometry between the eye and the muzzle.
+	var wall := MeshInstance3D.new()
+	var quad := QuadMesh.new()
+	quad.size = Vector2(2, 2)
+	wall.mesh = quad
+	var paint := StandardMaterial3D.new()
+	paint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	paint.albedo_color = Color.CYAN
+	wall.material_override = paint
+	wall.position.z = -0.12
+	game.camera.add_child(wall)
+	for slot in [KEY_1, KEY_2]:
+		_send_key(slot, true)
+		_send_key(slot, false)
+		await frames(2)
+		await RenderingServer.frame_post_draw
+		var with_weapon := root.get_texture().get_image()
+		game.weapon_layer.modulate.a = 0.0
+		await RenderingServer.frame_post_draw
+		var world_only := root.get_texture().get_image()
+		game.weapon_layer.modulate.a = 1.0
+		var size := world_only.get_size()
+		var visible_pixels := 0
+		for y in range(int(size.y * 0.6), int(size.y * 0.95), 8):
+			for x in range(int(size.x * 0.6), int(size.x * 0.95), 8):
+				var pixel := world_only.get_pixel(x, y)
+				if pixel.is_equal_approx(Color.CYAN) and not with_weapon.get_pixel(x, y).is_equal_approx(pixel):
+					visible_pixels += 1
+		check(visible_pixels > 20, "slot %d renders in front of the near wall" % game.weapon)
+	wall.queue_free()
+
+
 func _check_carmick_stairs(game: Node, player: Arena.Motor, key: Key, end: Vector2, speed: float) -> void:
 	var direction := signf(end.x - player.position.z)
 	var grounded := true
@@ -262,6 +296,9 @@ func _check_combat_art(game: Node) -> void:
 		await process_frame
 		await process_frame
 		check(not game.view_weapon.placeholder.visible, "installed weapon in slot %d displays its Synty model" % game.weapon)
+		if slot == KEY_2:
+			check(game.view_weapon.models[Arena.Attack.SHOTGUN].scale.is_equal_approx(Vector3.ONE),
+				"the first-person shotgun uses the full prepared model scale")
 	_send_mouse(MOUSE_BUTTON_LEFT, true)
 	_send_mouse(MOUSE_BUTTON_LEFT, false)
 	await frames(2)

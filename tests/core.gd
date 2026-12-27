@@ -477,16 +477,28 @@ func _menus() -> void:
 	var menu_event := InputEventKey.new()
 	menu_event.physical_keycode = KEY_ESCAPE
 	menu_event.pressed = true
+	var paused_tick: int = ui.session.arena.tick_number
 	ui._input(menu_event)
-	check(ui.page == "pause", "menu input opens game menu")
+	await frames(5)
+	check(ui.page == "pause" and paused and ui.session.arena.tick_number == paused_tick,
+		"the Singleplayer game menu pauses simulation")
 	_press(ui, "KeyBindings")
+	await frames(5)
+	check(ui.session.arena.tick_number == paused_tick, "the Singleplayer bindings submenu stays paused")
 	_press(ui, "Back")
 	check(ui.page == "pause", "in-game bindings return to the game menu")
 	_press(ui, "Resume")
-	check(ui.page == "", "Resume returns to the arena")
+	await frames(5)
+	check(ui.page == "" and not paused and ui.session.arena.tick_number > paused_tick,
+		"Resume restarts the arena simulation")
 	ui._input(menu_event)
 	_press(ui, "Leave")
-	check(ui.page == "main" and ui.session.own == 0, "Leave returns to main and clears session")
+	check(ui.page == "main" and ui.session.own == 0 and not paused, "Leave returns to the unpaused main menu")
+	_press(ui, "Singleplayer")
+	var maps := ui.find_child("Map", true, false) as OptionButton
+	maps.select(maps.get_item_index(Arena.MapId.CARMICK))
+	maps.item_selected.emit(maps.selected)
+	_press(ui, "Back")
 	_press(ui, "Join")
 	ui.address.text = " 192.0.2.12 "
 	_press(ui, "Back")
@@ -494,6 +506,14 @@ func _menus() -> void:
 	await frames(2)
 	var reopened := Main.instantiate()
 	root.add_child(reopened)
+	_press(reopened, "Singleplayer")
+	maps = reopened.find_child("Map", true, false) as OptionButton
+	check(maps.get_selected_id() == Arena.MapId.CARMICK, "Singleplayer restores the previous game's map choice")
+	_press(reopened, "Back")
+	_press(reopened, "Host")
+	maps = reopened.find_child("Map", true, false) as OptionButton
+	check(maps.get_selected_id() == Arena.MapId.CARMICK, "Host shares the saved map choice")
+	_press(reopened, "Back")
 	_press(reopened, "Join")
 	check(reopened.address.text == "192.0.2.12", "Join prefills the address saved by the previous game instance")
 	reopened.queue_free()

@@ -25,7 +25,7 @@ Godot uses one 3D unit per meter. DHGP2 uses 0.03 m per Quake-style unit for its
 
 Quake III uses a 320 u/s run speed, equivalent to 9.6 m/s at our scale. Half-Life 2's walk, ordinary movement, and sprint are 150, 190, and 320 Source u/s (3.81, 4.83, and 8.13 m/s). DHGP2 applies the walk and sprint values on its own HUD scale, giving 4.50 and 9.60 m/s. [Quake III hull](https://github.com/id-Software/Quake-III-Arena/blob/master/code/game/bg_pmove.c#L1269) · [Quake III eye and hull offsets](https://github.com/id-Software/Quake-III-Arena/blob/master/code/game/bg_public.h#L49) · [Quake III run speed](https://github.com/id-Software/Quake-III-Arena/blob/master/code/game/g_main.c#L142) · [Valve hull and eye dimensions](https://github.com/ValveSoftware/source-sdk-2013/blob/master/src/game/shared/gamerules.cpp#L42)
 
-The Synty mobs are normalized to a 1.70 m mesh height in their rest pose. The arena floor is 58 × 55 m, with 3 m perimeter walls. Crossing 55 m at steady speed takes about 12 seconds walking and 5.7 seconds sprinting. The prepared revolver is 0.35 m long. The shotgun is 0.68 m in world view and 0.39 m in first person after framing it for the camera. The first-person shrink is cosmetic.
+The Synty mobs are normalized to a 1.70 m mesh height in their rest pose. The arena floor is 58 × 55 m, with 3 m perimeter walls. Crossing 55 m at steady speed takes about 12 seconds walking and 5.7 seconds sprinting. The prepared revolver is 0.35 m long and the shotgun is 0.68 m long in both views. First-person weapons render over the arena and actors.
 
 ## Combat fixtures
 
@@ -43,8 +43,8 @@ Magazine and reload systems are deferred. The later ammo design tracks each deta
 | --- | --- |
 | Main menu | Singleplayer, Host, Join, Key Bindings, Settings, and Exit Game |
 | Host and Join | Host starts an authoritative session on the selected map. Join connects by address, remembers the last address locally, and loads the server's map. |
-| Singleplayer | Choose Test Arena or Fort Carmick and run the authoritative simulation locally. |
-| Game menu | Resume, Key Bindings, Settings, Leave Session, and Exit Game. Opening a menu during multiplayer leaves the server simulation running. |
+| Singleplayer | Choose Test Arena or Fort Carmick and run the authoritative simulation locally. Singleplayer and Host share the map choice saved across restarts. |
+| Game menu | Resume, Key Bindings, Settings, Leave Session, and Exit Game. The menu and its submenus pause Singleplayer. Multiplayer simulation continues. |
 | Key Bindings | Save two inputs per action locally. Both slots accept keys, mouse buttons, and mouse scroll. Space and wheel down jump by default. |
 | Settings | Save the default and held zoom horizontal FOV locally. Right mouse zooms while held by default. |
 | Escape | Open or close the game menu, back out of a submenu, cancel a connection, or exit from the main menu. |

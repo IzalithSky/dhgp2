@@ -9,6 +9,7 @@ const Command = preload("res://game/command.gd")
 const Motor = preload("res://game/motor.gd")
 
 const JOIN_CONFIG := "user://join.cfg"
+const MAP_CONFIG := "user://map.cfg"
 const INK := Color("#e5eef6")
 const MUTED := Color("#a9bfce")
 const ACCENT := Color("#ffbd7e")
@@ -22,6 +23,8 @@ const DEAD_EYE_HEIGHT := 8.0 * Motor.QUAKE_UNIT
 
 var session: Session
 var camera: Camera3D
+var weapon_layer: SubViewportContainer
+var weapon_camera: Camera3D
 var view_weapon: Weapon
 var layer: CanvasLayer
 var backdrop: ColorRect
@@ -48,7 +51,7 @@ var waiting_slot := -1
 var binding_buttons := {}
 var launch_address := ""
 var launch_port := Session.DEFAULT_PORT
-var host_map := Arena.MapId.TEST
+var selected_map := Arena.MapId.TEST
 var message := ""
 var yaw := 0.0
 var pitch := 0.0
@@ -61,13 +64,14 @@ var death_angles_from := Vector3.ZERO
 
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	session = Session.new()
 	session.name = "Session"
+	session.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(session)
 	var args := OS.get_cmdline_user_args()
-	if "--carmick" in args:
-		host_map = Arena.MapId.CARMICK
 	if "--server" in args:
+		var map_id := Arena.MapId.CARMICK if "--carmick" in args else Arena.MapId.TEST
 		var port_arg := args.find("--port")
 		var port := Session.DEFAULT_PORT
 		if port_arg >= 0:
@@ -76,7 +80,7 @@ func _ready() -> void:
 			printerr("Use a UDP port from 1 to 65535.")
 			get_tree().quit(1)
 			return
-		var result := session.start_server(Session.Mode.DEDICATED, port, host_map)
+		var result := session.start_server(Session.Mode.DEDICATED, port, map_id)
 		if result == OK:
 			print("DHGP2 server ready on UDP ", port)
 		else:
@@ -88,6 +92,12 @@ func _ready() -> void:
 	var config := ConfigFile.new()
 	if config.load(JOIN_CONFIG) == OK:
 		launch_address = str(config.get_value("join", "address", ""))
+	if config.load(MAP_CONFIG) == OK:
+		var saved_map: Variant = config.get_value("game", "map", Arena.MapId.TEST)
+		if saved_map is int and MAP_TITLES.has(saved_map):
+			selected_map = saved_map as Arena.MapId
+	if "--carmick" in args:
+		selected_map = Arena.MapId.CARMICK
 	session.local_input = _command
 	session.entered.connect(_entered)
 	session.ended.connect(_ended)
@@ -95,11 +105,44 @@ func _ready() -> void:
 	camera.keep_aspect = Camera3D.KEEP_WIDTH
 	camera.fov = view_settings.normal_fov
 	add_child(camera)
-	view_weapon = Weapon.new()
-	camera.add_child(view_weapon)
-	view_weapon.hide()
 	_build_canvas()
 	_show("main")
+
+
+func _build_weapon_layer() -> void:
+	# Give the weapon its own depth buffer and composite it before drawing the HUD.
+	weapon_layer = SubViewportContainer.new()
+	weapon_layer.stretch = true
+	weapon_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	weapon_layer.focus_mode = Control.FOCUS_NONE
+	layer.add_child(weapon_layer)
+	weapon_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	weapon_layer.hide()
+
+	var viewport := SubViewport.new()
+	viewport.own_world_3d = true
+	viewport.transparent_bg = true
+	viewport.gui_disable_input = true
+	weapon_layer.add_child(viewport)
+
+	weapon_camera = Camera3D.new()
+	weapon_camera.keep_aspect = camera.keep_aspect
+	weapon_camera.near = 0.02
+	var lighting := Environment.new()
+	lighting.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	lighting.ambient_light_color = Color("#d4dfeb")
+	lighting.ambient_light_energy = 0.65
+	weapon_camera.environment = lighting
+	viewport.add_child(weapon_camera)
+	var key_light := DirectionalLight3D.new()
+	key_light.rotation = Vector3(-0.85, -0.4, 0.0)
+	key_light.light_energy = 0.85
+	weapon_camera.add_child(key_light)
+
+	view_weapon = Weapon.new()
+	view_weapon.process_mode = Node.PROCESS_MODE_PAUSABLE
+	weapon_camera.add_child(view_weapon)
+	view_weapon.hide()
 
 
 func _style(fill: Color, border: Color, width := 1) -> StyleBoxFlat:
@@ -138,6 +181,7 @@ func _build_canvas() -> void:
 
 	layer = CanvasLayer.new()
 	add_child(layer)
+	_build_weapon_layer()
 	hud = Control.new()
 	layer.add_child(hud)
 	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -182,6 +226,7 @@ func _show(next: String) -> void:
 	if page == "join":
 		_remember_join_address()
 	page = next
+	get_tree().paused = session.mode == Session.Mode.SINGLEPLAYER and next != ""
 	waiting_for = ""
 	waiting_slot = -1
 	binding_buttons.clear()
@@ -222,14 +267,14 @@ func _show(next: String) -> void:
 			_button("Exit", "Exit Game", _exit_game)
 		"singleplayer":
 			_title("Singleplayer")
-			var map_select := _map_picker(Arena.MapId.TEST)
+			var map_select := _map_picker()
 			_button("StartSingleplayer", "Start Game", _start.bind(Session.Mode.SINGLEPLAYER, map_select))
 			_button("Back", "Back", _show.bind("main"))
 		"host", "join":
 			var map_select: OptionButton
 			if next == "host":
 				_title("Host Session")
-				map_select = _map_picker(host_map)
+				map_select = _map_picker()
 			else:
 				_title("Join Session", "Enter the server address and port")
 			if next == "join":
@@ -331,14 +376,16 @@ func _button(id: String, caption: String, callback: Callable) -> void:
 		button.grab_focus()
 
 
-func _map_picker(default_map: Arena.MapId) -> OptionButton:
+func _map_picker() -> OptionButton:
 	_label("Map", MUTED)
 	var selector := OptionButton.new()
 	selector.name = "Map"
 	selector.custom_minimum_size.y = 38
 	for map_id: Arena.MapId in MAP_TITLES:
 		selector.add_item(MAP_TITLES[map_id], map_id)
-	selector.select(selector.get_item_index(default_map))
+	selector.select(selector.get_item_index(selected_map))
+	selector.item_selected.connect(func(index: int) -> void:
+		_remember_map(selector.get_item_id(index) as Arena.MapId))
 	menu.add_child(selector)
 	return selector
 
@@ -408,9 +455,22 @@ func _escape() -> void:
 func _start(mode: Session.Mode, map_select: OptionButton) -> void:
 	if mode == Session.Mode.HOST:
 		launch_port = int(port_edit.value)
-	var result := session.start_server(mode, launch_port, map_select.get_selected_id() as Arena.MapId)
+	var map_id := map_select.get_selected_id() as Arena.MapId
+	_remember_map(map_id)
+	var result := session.start_server(mode, launch_port, map_id)
 	if result != OK:
 		_error("Could not start the session. " + error_string(result))
+
+
+func _remember_map(map_id: Arena.MapId) -> void:
+	if map_id == selected_map:
+		return
+	selected_map = map_id
+	var config := ConfigFile.new()
+	config.set_value("game", "map", map_id)
+	var result := config.save(MAP_CONFIG)
+	if result != OK:
+		push_warning("Could not save the selected map. " + error_string(result))
 
 
 func _notification(what: int) -> void:
@@ -462,6 +522,7 @@ func _entered() -> void:
 
 func _ended(reason: String) -> void:
 	message = reason
+	weapon_layer.hide()
 	view_weapon.hide()
 	_show("main")
 
@@ -554,7 +615,7 @@ func _zoom_sensitivity() -> float:
 
 
 func _process(delta: float) -> void:
-	if not camera or session.own == 0:
+	if not camera or session.own == 0 or get_tree().paused:
 		return
 	var health := session.local_health()
 	var death := session.local_death()
@@ -567,8 +628,11 @@ func _process(delta: float) -> void:
 		_fall_camera(death, delta)
 	zoom_weight = move_toward(zoom_weight, 1.0 if health > 0 and _zoom_held() else 0.0, delta / ViewSettings.ZOOM_SECONDS)
 	camera.fov = lerpf(view_settings.normal_fov, view_settings.zoom_fov, zoom_weight)
+	weapon_camera.global_transform = camera.global_transform
+	weapon_camera.fov = camera.fov
 	view_weapon.select(weapon)
 	view_weapon.visible = health > 0 and zoom_weight < 0.5
+	weapon_layer.visible = view_weapon.visible
 	hud_crosshair.visible = health > 0
 	hud_status.text = "%s   |   %s   |   %.0f u/s   |   %d FPS" % [
 		"%d HP" % health if health > 0 else "Respawning…", WEAPONS[weapon],
