@@ -52,16 +52,16 @@ SHARED_MODELS = {
 class Demo:
     """Read the tables and tagged properties used by this uncooked UE 5.3 map."""
 
-    def __init__(self, path):
+    def __init__(self, path, expected_package="/Game/Biomes/PNB_Swamp/Maps/Demo"):
         self.data = path.read_bytes()
         signature, legacy, _, ue4, ue5 = struct.unpack_from("<Iiiii", self.data)
         if (signature, legacy, ue4, ue5) != (0x9E2A83C1, -8, 522, 1009):
-            raise ValueError("Expected the uncooked Unreal 5.3 Swamp Marshland Demo.umap.")
+            raise ValueError("Expected an uncooked Unreal 5.3 map.")
 
         summary = 28 + self.integer(24) * 20
         header_size = self.integer(summary)
         package, offset = self.string(summary + 4)
-        if package != "/Game/Biomes/PNB_Swamp/Maps/Demo":
+        if package != expected_package:
             raise ValueError(f"Unexpected Unreal map package {package}.")
         name_count, name_offset = struct.unpack_from("<ii", self.data, offset + 4)
         _, offset = self.string(offset + 20)  # Localization ID.
@@ -220,37 +220,38 @@ def material_slots(source):
     return meshes
 
 
-def copy_model(mesh, target):
+def copy_model(mesh, target, godot_path=GODOT_PATH):
     data = bytearray(mesh.read_bytes())
-    if not data.startswith(b"Kaydara FBX Binary  \0"):
-        raise ValueError(f"Expected a binary source FBX for {mesh.name}.")
-    version = struct.unpack_from("<I", data, 23)[0]
-    node = struct.Struct("<QQQB" if version >= 7500 else "<IIIB")
-
-    def records(start):
-        while True:
-            end, _, _, length = node.unpack_from(data, start)
-            if end == 0:
-                return
-            name = start + node.size
-            yield name, bytes(data[name:name + length])
-            start = end
-
     # Hide the original exporter image nodes from Godot's FBX reader. Use
     # equal-length names to preserve the binary offsets and leave geometry and
     # material slots intact. Godot uses the pack's shipped material list instead.
-    for offset, name in records(27):
-        if name == b"Objects":
-            for child, kind in records(offset + len(name)):
-                if kind == b"Texture":
-                    data[child:child + len(kind)] = b"UnusedT"
-                elif kind == b"Video":
-                    data[child:child + len(kind)] = b"SkipV"
-            break
+    if data.startswith(b"Kaydara FBX Binary  \0"):
+        version = struct.unpack_from("<I", data, 23)[0]
+        node = struct.Struct("<QQQB" if version >= 7500 else "<IIIB")
+
+        def records(start):
+            while True:
+                end, _, _, length = node.unpack_from(data, start)
+                if end == 0:
+                    return
+                name = start + node.size
+                yield name, bytes(data[name:name + length])
+                start = end
+
+        for offset, name in records(27):
+            if name == b"Objects":
+                for child, kind in records(offset + len(name)):
+                    if kind == b"Texture":
+                        data[child:child + len(kind)] = b"UnusedT"
+                    elif kind == b"Video":
+                        data[child:child + len(kind)] = b"SkipV"
+                break
+    elif not data.startswith(b"; FBX "):
+        raise ValueError(f"Expected a source FBX for {mesh.name}.")
     (target / mesh.name).write_bytes(data)
     # Use the shipped material list and source textures. The FBXs refer to
     # older authoring textures that are unrelated to the shipped atlas names.
-    resource = f"{GODOT_PATH}/Models/{mesh.name}"
+    resource = f"{godot_path}/Models/{mesh.name}"
     (target / f"{mesh.name}.import").write_text(
         f'[remap]\nimporter="scene"\ntype="PackedScene"\n\n[deps]\nsource_file="{resource}"\n'
         '[params]\nfbx/importer=0\nfbx/embedded_image_handling=0\nanimation/import=false\nmeshes/light_baking=0\n',

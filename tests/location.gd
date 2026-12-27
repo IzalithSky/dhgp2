@@ -1,6 +1,7 @@
 extends "res://tests/checks.gd"
 
 const Apocalypse = preload("res://locations/synty_demos/apocalypse_walkthrough.tscn")
+const Carnival = preload("res://locations/synty_demos/horror_carnival_walkthrough.tscn")
 const Motor = preload("res://game/motor.gd")
 const NO_LAUNCH_PAD := AABB(Vector3(0, -1000, 0), Vector3.ZERO)
 
@@ -36,8 +37,42 @@ func _run() -> void:
 			"the walkthrough reports the missing optional demo")
 	preview.free()
 	await frames(2)
+	await _check_horror_carnival()
 	await _check_swamp_marshland()
-	finish("Synty demo walkthroughs, Apocalypse interiors and Swamp Marshland traversal")
+	finish("Synty demo walkthroughs, Apocalypse interiors, Horror Carnival layout and Swamp Marshland traversal")
+
+
+func _check_horror_carnival() -> void:
+	var preview := Carnival.instantiate()
+	root.add_child(preview)
+	await frames(6)
+	if ResourceLoader.exists(preview.demo_path, "PackedScene"):
+		check(preview.motor != null and preview.motor.grounded, "Horror Carnival starts on the imported terrain")
+		var populated := 0
+		var start_tile := false
+		var valid_transforms := true
+		for group: MultiMeshInstance3D in preview.demo.find_children("*", "MultiMeshInstance3D", true, false):
+			var batch := group.multimesh
+			var buffer := batch.buffer
+			if buffer.size() != batch.instance_count * 12:
+				valid_transforms = false
+				continue
+			for index in range(0, buffer.size(), 12):
+				var x := Vector3(buffer[index], buffer[index + 1], buffer[index + 2])
+				var y := Vector3(buffer[index + 4], buffer[index + 5], buffer[index + 6])
+				var z := Vector3(buffer[index + 8], buffer[index + 9], buffer[index + 10])
+				valid_transforms = valid_transforms and absf(x.dot(y.cross(z))) > 0.000001
+				var origin := group.transform * Vector3(buffer[index + 3], buffer[index + 7], buffer[index + 11])
+				if batch.mesh.resource_name == "SM_Env_Ground_Grass_01":
+					start_tile = start_tile or origin.distance_to(Vector3(-5.04, -0.02509, 40.99)) < 0.01
+				populated += 1
+		check(valid_transforms and populated > 1900, "the saved Carnival batches retain their instance transforms")
+		check(start_tile, "the repeated entrance grass tile keeps its original position")
+	else:
+		check(preview.motor == null and "install_horror_carnival.py" in preview.hint.text,
+			"the Carnival walkthrough explains how to install the optional map")
+	preview.free()
+	await frames(2)
 
 
 func _check_swamp_marshland() -> void:

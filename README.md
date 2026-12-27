@@ -83,6 +83,18 @@ python3 tools/install_swamp_marshland.py "/path/to/Swamp Marshland Unreal" "/pat
 
 The importer uses `Content/Biomes/PNB_Swamp/Maps/Demo.umap` for the terrain heights, dominant ground layers, and static mesh placements. Godot supplies the lighting, water shader, and collision for walking. The generated scene and licensed textures stay in the Git-ignored `Assets/Synty/PolygonSwampMarshland/` directory. [Synty licensing](https://syntystore.com/pages/licences-overview)
 
+## Synty Horror Carnival walkthrough
+
+Open [Horror Carnival Walkthrough](locations/synty_demos/horror_carnival_walkthrough.tscn) in Godot and press **F6**. The walkthrough starts on the road facing the carnival entrance. Use WASD and mouse look, Shift to sprint, Ctrl to crouch, Space to jump, R to reset, and Escape to return to the main menu.
+
+To install on another machine, use the licensed **Horror Carnival** Unreal 5.3 v1.2.0 project, **Horror Carnival** Source v4 pack, and Synty **Generic** source folder. Set `GODOT_BIN` to Godot 4.8 and run:
+
+```sh
+python3 tools/install_horror_carnival.py "/path/to/Carnival Unreal" "/path/to/Carnival Source" "/path/to/Generic"
+```
+
+The importer reads placements from `Content/PolygonHorrorCarnival/Maps/Demo.umap`. The Godot walkthrough uses static rides, recreated lighting, and walking collision. Ground surfaces use textured dirt and grass, and loose props are fitted to nearby floors or counters. The individual balloon props in the Unreal demo require meshes that are absent from the FBX download. The generated scene and licensed textures stay in the Git-ignored `Assets/Synty/PolygonHorrorCarnival/` directory. [Synty licensing](https://syntystore.com/pages/licences-overview)
+
 ## Verify
 
 ```sh
@@ -96,7 +108,7 @@ The runner uses Bash, `timeout`, `rg`, and isolated Godot user data. It runs God
 
 - `tests/run.sh launch` starts the project through its ordinary entry point, then loads the configured main scene, enters Singleplayer, moves, crouches, jumps with the wheel, holds and releases zoom, and checks Escape navigation and exit. With the local art installed it checks weapon selection, skeleton animation and the ranged mob's arrow.
 - `tests/run.sh core` checks movement, crouch clearance, combat, menus, and local settings without sockets.
-- `tests/run.sh location` checks the Apocalypse interiors and navigation, and opens Swamp Marshland through the main menu to check night lighting, shore spawn, jetty traversal, reset, and return. It checks the missing-pack messages in an asset-free checkout.
+- `tests/run.sh location` checks the Apocalypse interiors and navigation, the Horror Carnival entrance and scenery placements, and the Swamp Marshland walkthrough. It checks the missing-pack messages in an asset-free checkout.
 - `tests/run.sh network` starts the dedicated entry point and tests two ENet clients over loopback. The detailed suite instantiates the configured main scene for all three endpoints in isolated worlds in one process, with each endpoint running the actual arena scene. The relay delays one client's datagrams by 3–5 physics ticks in each direction and drops every ninth datagram. The scenarios check prediction, convergence, the launch impulse, combat replication, and session lifecycle. Set `DHGP2_SMOKE_PORT` if UDP port 27936 is in use.
 - `tests/run.sh render` runs the launch and play checks with rendering under Xvfb. It checks the default window size, rendered menu and arena, and letterboxing after resize. The full suite includes this check when `xvfb-run` and `xauth` are installed. The runner allows Xvfb's specific graphics-driver warning about V-Sync.
 
