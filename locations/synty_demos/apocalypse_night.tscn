@@ -1,0 +1,68 @@
+[gd_scene format=3]
+
+[sub_resource type="Environment" id="NightEnvironment"]
+background_mode = 1
+background_color = Color(0.067, 0.088, 0.122, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.36, 0.49, 0.66, 1)
+ambient_light_sky_contribution = 0.0
+ambient_light_energy = 0.55
+reflected_light_source = 1
+fog_enabled = true
+fog_light_color = Color(0.083, 0.109, 0.141, 1)
+fog_density = 0.014
+tonemap_mode = 2
+
+[node name="Night" type="Node3D"]
+
+[node name="Environment" type="WorldEnvironment" parent="."]
+environment = SubResource("NightEnvironment")
+
+[node name="Moon" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-38, -34, 0)
+light_color = Color(0.56, 0.70, 0.93, 1)
+light_energy = 0.42
+shadow_enabled = true
+shadow_bias = 0.12
+shadow_normal_bias = 1.1
+directional_shadow_max_distance = 94.0
+
+[node name="IndustrialDoor" type="SpotLight3D" parent="."]
+position = Vector3(-107.35, 3.4, -191.5)
+rotation_degrees = Vector3(-50, 187, 0)
+light_color = Color(1, 0.69, 0.39, 1)
+light_energy = 1.88
+shadow_enabled = true
+spot_range = 10.0
+spot_angle = 48.0
+
+[node name="IndustrialInterior" type="OmniLight3D" parent="."]
+position = Vector3(-107.2, 2.8, -187.2)
+light_color = Color(0.77, 0.87, 0.91, 1)
+light_energy = 0.72
+shadow_enabled = true
+omni_range = 8.0
+
+[node name="IndustrialOffice" type="OmniLight3D" parent="."]
+position = Vector3(-99.46, 3.26, -197.05)
+light_color = Color(1, 0.77, 0.58, 1)
+light_energy = 0.76
+omni_range = 7.0
+
+[node name="CanalSideWalkway" type="SpotLight3D" parent="."]
+position = Vector3(-90.5, 5.7, -177.5)
+rotation_degrees = Vector3(-54, 205, 0)
+light_color = Color(1, 0.69, 0.4, 1)
+light_energy = 1.75
+shadow_enabled = true
+spot_range = 19.0
+spot_angle = 50.0
+
+[node name="BridgeApproach" type="SpotLight3D" parent="."]
+position = Vector3(-75, 6.8, -173.0)
+rotation_degrees = Vector3(-57, 125, 0)
+light_color = Color(1, 0.75, 0.48, 1)
+light_energy = 1.62
+shadow_enabled = true
+spot_range = 18.0
+spot_angle = 43.0

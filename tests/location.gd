@@ -1,0 +1,134 @@
+extends "res://tests/checks.gd"
+
+const Apocalypse = preload("res://locations/synty_demos/apocalypse_walkthrough.tscn")
+const Motor = preload("res://game/motor.gd")
+const NO_LAUNCH_PAD := AABB(Vector3(0, -1000, 0), Vector3.ZERO)
+
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+
+func _run() -> void:
+	var preview := Apocalypse.instantiate()
+	root.add_child(preview)
+	await frames(6)
+	if ResourceLoader.exists(preview.demo_path, "PackedScene"):
+		var motor: Motor = preview.motor
+		check(motor != null, "the walkthrough starts on the original demo collision")
+		_check_night_lighting(preview)
+		if motor:
+			var start := motor.position
+			for tick in range(43):
+				motor.tick(Vector2.UP, preview.yaw, false, NO_LAUNCH_PAD)
+			check(motor.grounded and Motor.horizontal(motor.position - start).length() > 0.75,
+				"the city supports normal player movement on the starting route")
+			for tick in range(66):
+				motor.tick(Vector2.UP, preview.yaw, false, NO_LAUNCH_PAD)
+			check(motor.grounded and motor.position.z > -186.9 and motor.position.y > 1.02,
+				"the original industrial hall can be entered through its existing doorway")
+			_check_hall_furnishings(preview.demo)
+			await _check_navigation(preview.demo, AABB(Vector3(-123, -2, -202), Vector3(34, 9, 34)),
+				preview.spawn_floor, Vector3(-107.29, 0.233, -185.1), "the furnished industrial hall")
+			await _check_bunker(preview, motor)
+	else:
+		check(preview.motor == null and "install" in preview.get_node("Overlay/Controls").text.to_lower(),
+			"the walkthrough reports the missing optional demo")
+	preview.free()
+	await frames(2)
+	finish("Synty demo night lighting, interiors, bunker access and navigation")
+
+
+func _check_night_lighting(preview: Node3D) -> void:
+	var environment := preview.get_world_3d().environment as Environment
+	check(preview.has_node("Night/Moon") and environment != null
+		and environment.background_mode == Environment.BG_COLOR and environment.fog_enabled,
+		"the walkthrough uses the night environment")
+	for daylight: DirectionalLight3D in preview.demo.find_children("*", "DirectionalLight3D", true, false):
+		check(not daylight.is_visible_in_tree(), "the vendor daylight is disabled in the walkthrough")
+	var dome := preview.demo.find_child("SM_Generic_SkyDome_Apoco", true, false) as Node3D
+	check(dome != null and not dome.is_visible_in_tree(), "the bright source sky dome is hidden")
+
+
+func _check_hall_furnishings(city: Node3D) -> void:
+	var hall := city.get_node("Buildings/SM_Bld_Industrial_Large_01") as Node3D
+	var furnishings := hall.get_node("Interior_Dressing_SM_Bld_Industrial_Large_01") as Node3D
+	var desk := furnishings.get_node("SM_Prop_Desk_02 (87)") as Node3D
+	check(furnishings.transform == Transform3D.IDENTITY and furnishings.get_child_count() > 100
+		and not furnishings.has_node("SM_Bld_Industrial_Large_01")
+		and desk.position.is_equal_approx(Vector3(8.220963, 6.222, -4.35701)),
+		"the existing hall uses the original showroom furnishing layout and only one shell")
+
+
+func _check_bunker(preview: Node3D, motor: Motor) -> void:
+	var interiors := preview.get_node("Interiors")
+	check(interiors.connected, "both sides of the bunker connection have a floor")
+	if not interiors.connected:
+		return
+	var city_environment := preview.get_world_3d().environment
+	preview._use_entrance()
+	check(not preview.in_bunker, "the bunker is inaccessible from across town")
+	var city_landing: Vector3 = interiors.city_landing.global_position
+	preview._place_at(Vector3(56.35, 0.37, -120.79), deg_to_rad(-75.0))
+	var start := motor.position
+	for tick in range(30):
+		motor.tick(Vector2.UP, preview.yaw, false, NO_LAUNCH_PAD)
+	check(motor.grounded and motor.position.distance_to(start) > 1.0,
+		"the player can walk up to the original bunker entrance")
+	await _check_navigation(preview.demo, AABB(Vector3(51, -2, -132), Vector3(17, 6, 18)),
+		Vector3(56.35, 0.37, -120.79), city_landing, "the city-side bunker entrance")
+	preview._use_entrance()
+	check(preview.in_bunker and preview.get_world_3d().environment == interiors.bunker_environment,
+		"the city entrance opens Synty's bunker with its own lighting")
+	if not preview.in_bunker:
+		return
+	var bunker_landing: Vector3 = interiors.bunker_landing.global_position
+	start = motor.position
+	for tick in range(45):
+		motor.tick(Vector2.UP, preview.yaw, false, NO_LAUNCH_PAD)
+	check(motor.grounded and motor.position.x < start.x - 2.0,
+		"the player can walk from the bunker landing through the furnished room")
+	await _check_navigation(interiors.bunker, AABB(Vector3(-9, -4, -9), Vector3(26, 4, 14)),
+		bunker_landing, Vector3(3.2, bunker_landing.y, -2.85), "the bunker room")
+	preview._place_at(bunker_landing, preview.yaw)
+	preview._use_entrance()
+	check(not preview.in_bunker and preview.get_world_3d().environment == city_environment
+		and motor.position.distance_to(city_landing + Vector3.UP * 0.87) < 0.05,
+		"the bunker returns the player to the original city door and restores the night lighting")
+
+
+func _check_navigation(demo: Node3D, bounds: AABB, start: Vector3, destination: Vector3, place: String) -> void:
+	var mesh := NavigationMesh.new()
+	mesh.geometry_parsed_geometry_type = NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS
+	mesh.cell_size = 0.125
+	mesh.cell_height = 0.0625
+	mesh.agent_height = 1.8125
+	mesh.agent_radius = 0.375
+	mesh.agent_max_climb = 0.25
+	mesh.filter_baking_aabb = bounds
+	var source := NavigationMeshSourceGeometryData3D.new()
+	NavigationServer3D.parse_source_geometry_data(mesh, source, demo)
+	NavigationServer3D.bake_from_source_geometry_data(mesh, source)
+	var map := root.world_3d.navigation_map
+	NavigationServer3D.map_set_cell_size(map, mesh.cell_size)
+	NavigationServer3D.map_set_cell_height(map, mesh.cell_height)
+	var region := NavigationRegion3D.new()
+	region.navigation_mesh = mesh
+	region.transform = demo.global_transform
+	root.add_child(region)
+	var path := PackedVector3Array()
+	for tick in range(120):
+		await physics_frame
+		if NavigationServer3D.map_get_iteration_id(map) > 0 and (
+			NavigationServer3D.map_get_closest_point_owner(map, start) == region.get_rid()
+		):
+			path = NavigationServer3D.map_get_path(map, start, destination, true)
+			break
+	check(path.size() >= 2 and _nav_reaches_floor(path[0], start) and _nav_reaches_floor(path[-1], destination),
+		"navigation baked from Synty collision reaches " + place)
+	region.free()
+
+
+func _nav_reaches_floor(point: Vector3, floor_point: Vector3) -> bool:
+	var offset := point - floor_point
+	return Motor.horizontal(offset).length() < 0.2 and absf(offset.y) < Motor.STEP_HEIGHT

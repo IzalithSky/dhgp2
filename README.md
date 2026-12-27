@@ -39,6 +39,28 @@ With a licensed copy of the selected asset files in `references/synty-combat/`, 
 
 The game loads those scenes automatically when present, and uses the built-in placeholders for missing scenes. Use `DHGP2_PLACEHOLDERS=1 tests/run.sh launch` to test a checkout without the art. The raw files and prepared scenes are kept outside Git. [Synty licensing](https://syntystore.com/pages/licences-overview)
 
+## Synty Apocalypse walkthrough
+
+### Set up on another machine
+
+1. Check out this branch and install Godot 4.8 and Python 3.
+2. Extract a licensed copy of the **POLYGON Apocalypse Godot** pack. Use the extracted project folder that contains `Assets/Synty/PolygonApocalypse/`.
+3. From the DHGP2 repository root, run the installer with that folder as its source.
+
+   ```sh
+   python3 tools/install_synty_demo.py apocalypse "/path/to/Apocalypse Godot project"
+   ```
+
+   On Windows, use `py -3` in place of `python3` if you use the Python launcher. The installer copies the pack into the Git-ignored `Assets/Synty/PolygonApocalypse/` folder.
+
+4. Open this project in Godot and wait for it to import the assets. Open `locations/synty_demos/apocalypse_walkthrough.tscn` and press **F6**.
+
+The walkthrough loads the original Synty city demo and applies the editable `apocalypse_night.tscn` lighting scene. Use WASD and mouse look, Shift to sprint, Ctrl to crouch, Space to jump, R to reset, and Escape to release or recapture the mouse.
+
+The [annotated aerial map](locations/synty_demos/reference/apocalypse-aerial-map.png) is a standalone PNG rendered from `Demo_City.tscn` in the POLYGON Apocalypse Godot pack. The rendered artwork retains its Synty licensing. [Synty licensing](https://syntystore.com/pages/licences-overview)
+
+The industrial hall at the start uses Synty's furnished layout from `Demo_Building_Interior_Dressing.tscn`. Find the striped bunker door by the radio tower and quarantine camp. Press **E** when prompted to enter Synty's `Demo_Bunker.tscn`. Return to the landing inside and press **E** to go back to the city door.
+
 ## Verify
 
 ```sh
@@ -52,6 +74,7 @@ The runner uses Bash, `timeout`, `rg`, and isolated Godot user data. It runs God
 
 - `tests/run.sh launch` starts the project through its ordinary entry point, then loads the configured main scene, enters Singleplayer, moves, crouches, jumps with the wheel, holds and releases zoom, and checks Escape navigation and exit. With the local art installed it checks weapon selection, skeleton animation and the ranged mob's arrow.
 - `tests/run.sh core` checks movement, crouch clearance, combat, menus, and local settings without sockets.
+- `tests/run.sh location` checks the Apocalypse night lighting, furnished hall, bunker entry and return, and local navigation with the pack installed. It checks the missing-pack message in an asset-free checkout.
 - `tests/run.sh network` starts the dedicated entry point and tests two ENet clients over loopback. The detailed suite instantiates the configured main scene for all three endpoints in isolated worlds in one process, with each endpoint running the actual arena scene. The relay delays one client's datagrams by 3–5 physics ticks in each direction and drops every ninth datagram. The scenarios check prediction, convergence, the launch impulse, combat replication, and session lifecycle. Set `DHGP2_SMOKE_PORT` if UDP port 27936 is in use.
 - `tests/run.sh render` runs the launch and play checks with rendering under Xvfb. It checks the default window size, rendered menu and arena, and letterboxing after resize. The full suite includes this check when `xvfb-run` and `xauth` are installed. The runner allows Xvfb's specific graphics-driver warning about V-Sync.
 

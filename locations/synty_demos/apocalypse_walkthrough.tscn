@@ -1,0 +1,69 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://locations/synty_demos/walkthrough.gd" id="1"]
+[ext_resource type="PackedScene" path="res://locations/synty_demos/apocalypse_night.tscn" id="2"]
+[ext_resource type="Script" path="res://locations/synty_demos/apocalypse_interiors.gd" id="3"]
+
+[node name="ApocalypseWalkthrough" type="Node3D"]
+script = ExtResource("1")
+demo_path = "res://Assets/Synty/PolygonApocalypse/Scenes/Demo_City.tscn"
+lighting = ExtResource("2")
+spawn_sample = Vector3(-107.29, 0, -191.98)
+spawn_yaw_degrees = 180.0
+
+[node name="Demo" type="Node3D" parent="."]
+
+[node name="Interiors" type="Node3D" parent="."]
+script = ExtResource("3")
+furnished_buildings = PackedStringArray("SM_Bld_Industrial_Large_01")
+
+[node name="CityLanding" type="Marker3D" parent="Interiors"]
+position = Vector3(58.97, 0.39, -121.49)
+rotation_degrees = Vector3(0, 105, 0)
+
+[node name="EntranceLight" type="SpotLight3D" parent="Interiors/CityLanding"]
+position = Vector3(0, 2.8, -0.8)
+rotation_degrees = Vector3(-30, 180, 0)
+light_color = Color(1, 0.73, 0.45, 1)
+light_energy = 2.0
+spot_range = 10.0
+spot_angle = 49.0
+
+[node name="Bunker" type="Node3D" parent="Interiors"]
+position = Vector3(0, -80, 0)
+
+[node name="BunkerLanding" type="Marker3D" parent="Interiors/Bunker"]
+position = Vector3(5.55, -2.82, -2.85)
+rotation_degrees = Vector3(0, 90, 0)
+
+[node name="Camera3D" type="Camera3D" parent="."]
+keep_aspect = 0
+current = true
+fov = 90.0
+
+[node name="Overlay" type="CanvasLayer" parent="."]
+
+[node name="Controls" type="Label" parent="Overlay"]
+offset_left = 18.0
+offset_top = 14.0
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.9)
+theme_override_constants/shadow_offset_x = 1
+theme_override_constants/shadow_offset_y = 2
+theme_override_font_sizes/font_size = 16
+text = "WASD  Move    Shift  Sprint    Ctrl  Crouch    Space  Jump    R  Reset    Esc  Mouse"
+
+[node name="Interaction" type="Label" parent="Overlay"]
+visible = false
+anchor_left = 0.5
+anchor_top = 1.0
+anchor_right = 0.5
+anchor_bottom = 1.0
+offset_left = -145.0
+offset_top = -84.0
+offset_right = 145.0
+offset_bottom = -54.0
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.95)
+theme_override_constants/shadow_offset_x = 2
+theme_override_constants/shadow_offset_y = 2
+theme_override_font_sizes/font_size = 21
+horizontal_alignment = 1

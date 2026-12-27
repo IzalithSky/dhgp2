@@ -46,6 +46,10 @@ core() {
     run_godot '^PASS:' headless --script res://tests/core.gd
 }
 
+location() {
+    run_godot '^PASS: Synty demo' headless --script res://tests/location.gd
+}
+
 network() {
     run_godot '^DHGP2 server ready' headless --quit-after 8 -- --server --port "${DHGP2_SMOKE_PORT:-27936}"
     run_godot '^PASS:' headless --script res://tests/network.gd
@@ -82,6 +86,7 @@ performance() {
 case "${1:-all}" in
     launch) launch ;;
     core) core ;;
+    location) location ;;
     network) network ;;
     render) render ;;
     perf)
@@ -94,6 +99,7 @@ case "${1:-all}" in
     all)
         launch
         core
+        location
         network
         if render_available; then
             render
@@ -104,5 +110,5 @@ case "${1:-all}" in
         # does not change the outcome of the functional suite.
         performance || printf 'Performance collection incomplete. See diagnostics above.\n' >&2
         ;;
-    *) printf 'Usage: %s [launch|core|network|render|all|perf [--headless]|perf-history|perf-report [BASE [TARGET]]]\n' "$0" >&2; exit 2 ;;
+    *) printf 'Usage: %s [launch|core|location|network|render|all|perf [--headless]|perf-history|perf-report [BASE [TARGET]]]\n' "$0" >&2; exit 2 ;;
 esac
