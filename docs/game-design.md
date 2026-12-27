@@ -42,8 +42,8 @@ Magazine and reload systems are deferred. The later ammo design tracks each deta
 | Entry | Behavior |
 | --- | --- |
 | Main menu | Singleplayer, Host, Join, Key Bindings, Settings, and Exit Game |
-| Host and Join | Host starts an authoritative session and enters it. Join connects to a server by address and remembers the last address locally. Both load the test map. |
-| Singleplayer | Runs the same authoritative simulation locally with one player and no remote peers. |
+| Host and Join | Host starts an authoritative session on the selected map. Join connects by address, remembers the last address locally, and loads the server's map. |
+| Singleplayer | Choose Test Arena or Fort Carmick and run the authoritative simulation locally. |
 | Game menu | Resume, Key Bindings, Settings, Leave Session, and Exit Game. Opening a menu during multiplayer leaves the server simulation running. |
 | Key Bindings | Save two inputs per action locally. Both slots accept keys, mouse buttons, and mouse scroll. Space and wheel down jump by default. |
 | Settings | Save the default and held zoom horizontal FOV locally. Right mouse zooms while held by default. |

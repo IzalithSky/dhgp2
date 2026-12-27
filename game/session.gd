@@ -5,7 +5,6 @@ signal ended(reason: String)
 
 const Arena = preload("res://game/arena.gd")
 const Command = preload("res://game/command.gd")
-const Map = preload("res://game/test_map.gd")
 const Motor = preload("res://game/motor.gd")
 const View = preload("res://game/session_view.gd")
 const DEFAULT_PORT := 27020
@@ -40,17 +39,17 @@ func _ready() -> void:
 	multiplayer.server_disconnected.connect(func(): stop("" if leave_time > 0.0 else "Connection to the server lost."))
 
 
-func start_server(kind: Mode, port := DEFAULT_PORT) -> Error:
+func start_server(kind: Mode, port := DEFAULT_PORT, map_id := Arena.MapId.TEST) -> Error:
 	if mode != Mode.CLOSED:
 		return ERR_ALREADY_IN_USE
 	if kind != Mode.SINGLEPLAYER:
 		var peer := ENetMultiplayerPeer.new()
-		var result := peer.create_server(port, Map.PLAYER_SPAWNS.size() - int(kind == Mode.HOST), 3)
+		var result := peer.create_server(port, Arena.player_spawns(map_id).size() - int(kind == Mode.HOST), 3)
 		if result != OK:
 			return result
 		multiplayer.multiplayer_peer = peer
 	mode = kind
-	_create_arena()
+	_create_arena(map_id)
 	arena.spawn_bots()
 	for id in arena.actors:
 		roster[id] = arena.actors[id].kind
@@ -71,7 +70,6 @@ func join(address: String, port := DEFAULT_PORT) -> Error:
 	mode = Mode.CLIENT
 	multiplayer.multiplayer_peer = peer
 	connect_time = CONNECT_TIMEOUT
-	_create_arena()
 	return OK
 
 
@@ -109,8 +107,9 @@ func stop(reason := "") -> void:
 	ended.emit(reason)
 
 
-func _create_arena() -> void:
+func _create_arena(map_id: Arena.MapId) -> void:
 	arena = Arena.new()
+	arena.map_id = map_id
 	add_child(arena)
 	if mode != Mode.DEDICATED:
 		view = View.new()
@@ -123,14 +122,15 @@ func _add_player(id: int) -> void:
 	var slot := 0
 	while spawn_slots.values().has(slot):
 		slot += 1
-	if slot >= Map.PLAYER_SPAWNS.size():
+	var spawns := Arena.player_spawns(arena.map_id)
+	if slot >= spawns.size():
 		return
 	spawn_slots[id] = slot
-	var spawn: Vector3 = Map.PLAYER_SPAWNS[slot]
+	var spawn: Vector3 = spawns[slot]
 	arena.add_actor(id, Arena.Kind.PLAYER, spawn)
 	roster[id] = Arena.Kind.PLAYER
 	if id != 1:
-		welcome.rpc_id(id, id, spawn, roster)
+		welcome.rpc_id(id, id, spawn, roster, arena.map_id)
 		for existing in spawn_slots:
 			if existing != 1 and existing != id:
 				member.rpc_id(existing, id, Arena.Kind.PLAYER)
@@ -148,9 +148,13 @@ func _remove_player(id: int) -> void:
 
 
 @rpc("authority", "call_remote", "reliable", 0)
-func welcome(id: int, spawn: Vector3, members: Dictionary) -> void:
+func welcome(id: int, spawn: Vector3, members: Dictionary, map_id: Arena.MapId) -> void:
 	if mode != Mode.CLIENT or own != 0:
 		return
+	if map_id != Arena.MapId.TEST and map_id != Arena.MapId.CARMICK:
+		stop("The server is running an unknown map.")
+		return
+	_create_arena(map_id)
 	own = id
 	roster = members
 	predicted = Motor.new()
@@ -218,7 +222,7 @@ func _client_tick(command: PackedFloat32Array) -> void:
 	if history.size() > Command.WINDOW:
 		history.pop_front()
 	if latest_rows.has(own) and latest_rows[own][3] > 0:
-		predicted.apply_command(command, Map.PAD)
+		predicted.apply_command(command, arena.pad)
 	var batch := PackedFloat32Array()
 	var oldest := maxi(0, history.size() - Command.HISTORY)
 	for i in range(oldest, history.size()):
@@ -241,7 +245,7 @@ func _reconcile() -> void:
 	predicted.restore(row[0])
 	if row[3] > 0:
 		for command in history:
-			predicted.apply_command(command, Map.PAD)
+			predicted.apply_command(command, arena.pad)
 
 
 func _sync_blockers() -> void:

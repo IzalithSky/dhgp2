@@ -28,6 +28,7 @@ func _run() -> void:
 	await scene_changed
 	await process_frame
 	current_scene.find_child("Singleplayer", true, false).pressed.emit()
+	current_scene.find_child("StartSingleplayer", true, false).pressed.emit()
 	session = current_scene.session
 	var rendered := DisplayServer.get_name() != "headless"
 	if rendered:
@@ -142,8 +143,7 @@ func _prediction() -> void:
 	session.stop()
 	await physics_frame
 	session.mode = Session.Mode.CLIENT
-	session._create_arena()
-	session.welcome(1, Map.PLAYER_SPAWNS[0], roster)
+	session.welcome(1, Map.PLAYER_SPAWNS[0], roster, Arena.MapId.TEST)
 	for seq in range(1, REPLAY_COMMANDS + 1):
 		session.history.append(_drive(seq))
 	for repeat in range(-WARMUP, SAMPLES):

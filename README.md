@@ -21,7 +21,7 @@ Run these commands from the project root with `GODOT_BIN` set to the Godot 4.8 e
 
 The standalone game opens at 1280 × 720 and preserves its 16:9 aspect ratio when resized. For a standalone window when pressing Play in the editor, open the **Game** workspace and set the embedding mode to **Disabled**. [Godot game embedding](https://docs.godotengine.org/en/4.8/tutorials/editor/game_embedding.html)
 
-**Singleplayer** runs the authoritative arena locally. **Host** starts a session and enters it. **Join** takes a server address and UDP port. Join remembers the last address locally. The default is UDP 27020. For a dedicated server, run:
+Choose **Test Arena** or **Fort Carmick** in **Singleplayer** or **Host**. Singleplayer runs the authoritative arena locally. Host starts a multiplayer session on the selected map. **Join** takes a server address and UDP port and loads the server's map. Join remembers the last address locally. The default is UDP 27020. For a dedicated server, run:
 
 ```sh
 "$GODOT_BIN" --headless --path . -- --server --port 27020
@@ -32,6 +32,12 @@ In the arena, use WASD and the mouse to move and look. Hold Shift to sprint, Spa
 Escape opens or closes the game menu during play, goes back or cancels in submenus, and exits from the main menu. Key Bindings saves two slots per action and accepts mouse buttons and scroll. During binding capture, Escape cancels and Backspace clears the selected slot.
 
 The white pad ahead of spawn launches you down the center lane. The combat area is on the right and the movement fixtures are on the left and across the far side of the arena. The low tunnel marked **Crouch** checks clearance when you stand back up. The placeholder palette uses grey for the level, blue for players, orange and red for enemies, purple for weapons, and lime for projectiles.
+
+### Fort Carmick
+
+Fort Carmick is a port of the Unity prototype's fort with grid markings and glass barriers along the map edges. For a dedicated Carmick server, run `"$GODOT_BIN" --headless --path . -- --server --carmick`.
+
+Edit [Carmick in Blender](art/carmick/carmick.blend) and export it as glTF Binary to `game/maps/carmick.glb`. Export the whole scene with **+Y Up** and keep the `-col` suffix on solid meshes so Godot creates their static collision during import. The Godot scene supplies lighting, and the arena supplies spawn points. [Godot collision import suffixes](https://docs.godotengine.org/en/4.8/tutorials/assets_pipeline/importing_3d_scenes/node_type_customization.html#create-collisions-col-convcol-colonly-convcolonly)
 
 ### Optional Synty combat art
 

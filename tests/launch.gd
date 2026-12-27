@@ -21,6 +21,7 @@ func _run() -> void:
 	var game := current_scene
 	var singleplayer := game.find_child("Singleplayer", true, false) as Button
 	check(singleplayer != null and singleplayer.is_visible_in_tree(), "main menu shows Singleplayer")
+	check(game.find_child("Carmick", true, false) == null, "the main menu has no map-specific button")
 	check(root.content_scale_size == BASE_SIZE and root.content_scale_aspect == Window.CONTENT_SCALE_ASPECT_KEEP,
 		"window uses a 1280 × 720 reference size with a fixed aspect ratio")
 	if not singleplayer:
@@ -45,8 +46,24 @@ func _run() -> void:
 	_send_key(KEY_ENTER, true)
 	_send_key(KEY_ENTER, false)
 	await frames(5)
-	check(game.session.own == 1 and game.camera.is_current() and game.hud.is_visible_in_tree(),
-		"activate Singleplayer with Enter and enter the playable arena")
+	var maps := game.find_child("Map", true, false) as OptionButton
+	check(game.page == "singleplayer" and maps != null and maps.selected == maps.get_item_index(Arena.MapId.TEST)
+		and maps.get_item_index(Arena.MapId.CARMICK) >= 0, "Singleplayer offers both maps and defaults to Test Arena")
+	_send_key(KEY_ESCAPE, true)
+	_send_key(KEY_ESCAPE, false)
+	await frames(2)
+	check(game.page == "main", "Escape backs out of Singleplayer setup")
+	if game.page != "main":
+		finish("game launch")
+		return
+	_send_key(KEY_ENTER, true)
+	_send_key(KEY_ENTER, false)
+	await frames(2)
+	_send_key(KEY_ENTER, true)
+	_send_key(KEY_ENTER, false)
+	await frames(5)
+	check(game.session.own == 1 and game.session.arena.map_id == Arena.MapId.TEST
+		and game.camera.is_current() and game.hud.is_visible_in_tree(), "keyboard navigation starts the Test Arena")
 	if game.session.own != 1:
 		finish("game launch")
 		return
@@ -128,6 +145,7 @@ func _run() -> void:
 		leave.pressed.emit()
 	check(game.session.own == 0 and game.find_child("Exit", true, false) != null,
 		"Leave Session returns to a main menu with an Exit button")
+	await _check_carmick(game)
 	var label := "rendered launch, resize and play" if rendered else "headless launch and play"
 	if failures > 0:
 		finish(label)
@@ -139,6 +157,64 @@ func _run() -> void:
 	await frames(12)
 	check(false, "Escape on the main menu exits the game")
 	finish(label)
+
+
+func _check_carmick(game: Node) -> void:
+	game.find_child("Singleplayer", true, false).pressed.emit()
+	var maps := game.find_child("Map", true, false) as OptionButton
+	var start_button := game.find_child("StartSingleplayer", true, false) as Button
+	if not maps or not start_button or maps.get_item_index(Arena.MapId.CARMICK) < 0:
+		check(false, "Singleplayer offers Fort Carmick")
+		return
+	maps.select(maps.get_item_index(Arena.MapId.CARMICK))
+	start_button.pressed.emit()
+	await frames(8)
+	var arena: Arena = game.session.arena
+	check(arena != null and arena.has_node("Carmick/FortGeometry"), "Carmick loads the Blender-exported map")
+	if not arena or not arena.actors.has(1):
+		game.session.stop()
+		return
+	var player := arena.actors[1].motor
+	var start: Vector3 = player.position
+	_send_key(KEY_W, true)
+	await frames(30)
+	_send_key(KEY_W, false)
+	check(player.position.z < start.z - 1.0 and player.grounded and absf(player.position.y - 2.35) < 0.05,
+		"Carmick's courtyard supports walking with the CPM hull")
+	_send_key(KEY_A, true)
+	await frames(65)
+	_send_key(KEY_A, false)
+	check(absf(player.position.x - (-23.95)) < 0.08 and player.grounded,
+		"Carmick's north building stops the moving hull at its wall")
+
+	player.reset(Vector3(8.5, 2.37, -5.0))
+	await frames(5)
+	_send_key(KEY_S, true)
+	for i in range(300):
+		await physics_frame
+		if player.position.y > 8.5 and player.grounded:
+			break
+	_send_key(KEY_S, false)
+	check(player.position.y > 8.5 and player.grounded, "the CPM hull walks up Carmick's imported stairs")
+	await _check_carmick_perimeter(player)
+	game.session.stop()
+
+
+func _check_carmick_perimeter(player: Arena.Motor) -> void:
+	for edge in [
+		["north", Vector3(-65, 2.37, -37.5), KEY_W, Vector2(-65, -38.645)],
+		["south", Vector3(-65, 2.37, 59.5), KEY_S, Vector2(-65, 60.645)],
+		["west", Vector3(-69.5, 2.37, 0), KEY_A, Vector2(-70.645, 0)],
+		["east", Vector3(27.5, 2.37, 0), KEY_D, Vector2(28.645, 0)],
+	]:
+		player.reset(edge[1])
+		await frames(5)
+		_send_key(edge[2], true)
+		await frames(38)
+		_send_key(edge[2], false)
+		var at := Vector2(player.position.x, player.position.z)
+		check(at.distance_to(edge[3]) < 0.08 and player.grounded,
+			"Carmick's %s glass wall keeps the player on the map" % edge[0])
 
 
 func _send_key(code: Key, pressed: bool) -> void:

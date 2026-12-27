@@ -7,7 +7,12 @@ const Command = preload("res://game/command.gd")
 
 enum Kind { PLAYER, MELEE_AI, RANGED_AI }
 enum Attack { NONE, REVOLVER, SHOTGUN, MELEE, BOW }
+enum MapId { TEST, CARMICK }
 
+const CARMICK_SPAWNS := [
+	Vector3(-21, 2.37, 12), Vector3(-18.5, 2.37, 12), Vector3(-21, 2.37, 8), Vector3(-18.5, 2.37, 8),
+	Vector3(-21, 2.37, 4), Vector3(-18.5, 2.37, 4), Vector3(-21, 2.37, 0), Vector3(-18.5, 2.37, 0),
+]
 const DAMAGE := [0, 28, 6, 22, 36]
 const PELLET_COUNT := 6
 const PELLET_ANGLE := deg_to_rad(2.2)
@@ -59,6 +64,12 @@ var traces := {}
 var tick_number := 0
 var next_effect := 1
 var spawn_probe := PhysicsShapeQueryParameters3D.new()
+var map_id := MapId.TEST
+var pad := Map.PAD
+
+
+static func player_spawns(id: MapId) -> Array:
+	return CARMICK_SPAWNS if id == MapId.CARMICK else Map.PLAYER_SPAWNS
 
 
 func _ready() -> void:
@@ -66,12 +77,20 @@ func _ready() -> void:
 	spawn_box.size = Vector3(Motor.BODY_WIDTH, Motor.STANDING_HEIGHT, Motor.BODY_WIDTH)
 	spawn_probe.shape = spawn_box
 	spawn_probe.collision_mask = Motor.ACTOR_LAYER
-	add_child(preload("res://game/test_map.tscn").instantiate())
+	if map_id == MapId.CARMICK:
+		pad = AABB()
+		add_child(preload("res://game/maps/carmick.tscn").instantiate())
+	else:
+		add_child(preload("res://game/test_map.tscn").instantiate())
 
 
 func spawn_bots() -> void:
-	add_actor(-1, Kind.MELEE_AI, Map.MELEE_SPAWN)
-	add_actor(-2, Kind.RANGED_AI, Map.RANGED_SPAWN)
+	if map_id == MapId.CARMICK:
+		add_actor(-1, Kind.MELEE_AI, Vector3(-39, 2.37, -34))
+		add_actor(-2, Kind.RANGED_AI, Vector3(-5, 2.37, -35))
+	else:
+		add_actor(-1, Kind.MELEE_AI, Map.MELEE_SPAWN)
+		add_actor(-2, Kind.RANGED_AI, Map.RANGED_SPAWN)
 
 
 func add_actor(id: int, kind: int, spawn: Vector3) -> void:
@@ -184,7 +203,7 @@ func _player_tick(id: int, actor: Actor) -> void:
 	var command: PackedFloat32Array = actor.pending.get(seq, PackedFloat32Array())
 	if command.is_empty():
 		if actor.health > 0:
-			actor.motor.coast(Map.PAD)
+			actor.motor.coast(pad)
 		return
 	actor.ack = seq
 	actor.last_command_tick = tick_number
@@ -194,7 +213,7 @@ func _player_tick(id: int, actor: Actor) -> void:
 	if actor.health > 0:
 		actor.yaw = command[3]
 		actor.pitch = command[4]
-		actor.motor.apply_command(command, Map.PAD)
+		actor.motor.apply_command(command, pad)
 		var selected := (int(command[5]) >> Command.WEAPON_SHIFT) & Command.WEAPON_MASK
 		if selected != Attack.NONE:
 			actor.weapon = selected as Attack
@@ -227,7 +246,7 @@ func _bot_tick(id: int, actor: Actor) -> void:
 		elif tick_number >= actor.next_attack:
 			attack(id, Attack.MELEE if actor.kind == Kind.MELEE_AI else Attack.BOW)
 			actor.next_attack = tick_number + (48 if actor.kind == Kind.MELEE_AI else 82)
-	actor.motor.tick(axis, actor.yaw, false, Map.PAD, 4.0)
+	actor.motor.tick(axis, actor.yaw, false, pad, 4.0)
 
 
 func attack(id: int, weapon: int) -> void:

@@ -219,12 +219,28 @@ func _run() -> void:
 	link.queue_free()
 
 	_press(host_ui, "Host")
+	var maps := host_ui.find_child("Map", true, false) as OptionButton
+	check(maps != null and maps.get_item_index(Arena.MapId.TEST) >= 0 and maps.get_item_index(Arena.MapId.CARMICK) >= 0,
+		"Host offers both maps")
+	if maps:
+		maps.select(maps.get_item_index(Arena.MapId.CARMICK))
 	host_ui.port_edit.value = _port()
 	var host_port: int = int(host_ui.port_edit.value)
 	_press(host_ui, "StartHost")
 	_join(two, host_port)
 	var joined_host := await _until(func(): return second.own != 0 and second.latest_rows.has(1), 150)
-	check(host_ui.page == "" and server.own == 1 and joined_host, "Host menu enters the map and accepts Join")
+	check(host_ui.page == "" and server.own == 1 and joined_host, "Host menu enters Carmick and accepts Join")
+	if joined_host:
+		check(server.arena.has_node("Carmick/FortGeometry") and second.arena.has_node("Carmick/FortGeometry"),
+			"the joining client loads the host's Carmick geometry")
+		second.local_input = _input_command
+		axis = Vector2.RIGHT
+		await frames(68)
+		axis = Vector2.ZERO
+		var host_position: Vector3 = server.arena.actors[second.own].motor.position
+		check(absf(host_position.x - (-16.35)) < 0.08 and second.predicted.grounded
+			and second.predicted.position.distance_to(host_position) < 0.08,
+			"authoritative and predicted movement both stop at Carmick's south building")
 	two.session.stop()
 	server.stop()
 	for viewport in viewports:

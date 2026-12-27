@@ -461,6 +461,7 @@ func _menus() -> void:
 	ui._input(escape_event)
 	check(ui.page == "main", "Escape backs out of settings")
 	_press(ui, "Singleplayer")
+	_press(ui, "StartSingleplayer")
 	await frames(5)
 	check(ui.page == "" and ui.session.own == 1, "Singleplayer enters the authoritative map")
 	var fire := InputEventMouseButton.new()

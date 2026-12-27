@@ -4,6 +4,7 @@ const Bindings = preload("res://ui/bindings.gd")
 const ViewSettings = preload("res://ui/view_settings.gd")
 const Weapon = preload("res://game/weapon.gd")
 const Session = preload("res://game/session.gd")
+const Arena = preload("res://game/arena.gd")
 const Command = preload("res://game/command.gd")
 const Motor = preload("res://game/motor.gd")
 
@@ -12,6 +13,10 @@ const INK := Color("#e5eef6")
 const MUTED := Color("#a9bfce")
 const ACCENT := Color("#ffbd7e")
 const WEAPONS := ["", "Revolver", "Shotgun", "Melee"]
+const MAP_TITLES := {
+	Arena.MapId.TEST: "Test Arena",
+	Arena.MapId.CARMICK: "Fort Carmick",
+}
 const DEATH_CAMERA_SECONDS := 0.45
 const DEAD_EYE_HEIGHT := 8.0 * Motor.QUAKE_UNIT
 
@@ -43,6 +48,7 @@ var waiting_slot := -1
 var binding_buttons := {}
 var launch_address := ""
 var launch_port := Session.DEFAULT_PORT
+var host_map := Arena.MapId.TEST
 var message := ""
 var yaw := 0.0
 var pitch := 0.0
@@ -59,6 +65,8 @@ func _ready() -> void:
 	session.name = "Session"
 	add_child(session)
 	var args := OS.get_cmdline_user_args()
+	if "--carmick" in args:
+		host_map = Arena.MapId.CARMICK
 	if "--server" in args:
 		var port_arg := args.find("--port")
 		var port := Session.DEFAULT_PORT
@@ -68,7 +76,7 @@ func _ready() -> void:
 			printerr("Use a UDP port from 1 to 65535.")
 			get_tree().quit(1)
 			return
-		var result := session.start_server(Session.Mode.DEDICATED, port)
+		var result := session.start_server(Session.Mode.DEDICATED, port, host_map)
 		if result == OK:
 			print("DHGP2 server ready on UDP ", port)
 		else:
@@ -206,14 +214,24 @@ func _show(next: String) -> void:
 	match next:
 		"main":
 			_title("Demon Hunter FPS", "Movement and multiplayer test arena")
-			_button("Singleplayer", "Singleplayer", _start.bind(Session.Mode.SINGLEPLAYER))
+			_button("Singleplayer", "Singleplayer", _show.bind("singleplayer"))
 			_button("Host", "Host", _show.bind("host"))
 			_button("Join", "Join", _show.bind("join"))
 			_button("KeyBindings", "Key Bindings", _open_submenu.bind("bindings"))
 			_button("Settings", "Settings", _open_submenu.bind("settings"))
 			_button("Exit", "Exit Game", _exit_game)
+		"singleplayer":
+			_title("Singleplayer")
+			var map_select := _map_picker(Arena.MapId.TEST)
+			_button("StartSingleplayer", "Start Game", _start.bind(Session.Mode.SINGLEPLAYER, map_select))
+			_button("Back", "Back", _show.bind("main"))
 		"host", "join":
-			_title("Host Session" if next == "host" else "Join Session", "Test Arena")
+			var map_select: OptionButton
+			if next == "host":
+				_title("Host Session")
+				map_select = _map_picker(host_map)
+			else:
+				_title("Join Session", "Enter the server address and port")
 			if next == "join":
 				_label("Server address", MUTED)
 				address = LineEdit.new()
@@ -231,7 +249,7 @@ func _show(next: String) -> void:
 			port_edit.value = launch_port
 			menu.add_child(port_edit)
 			if next == "host":
-				_button("StartHost", "Start Host", _start.bind(Session.Mode.HOST))
+				_button("StartHost", "Start Host", _start.bind(Session.Mode.HOST, map_select))
 			else:
 				_button("Connect", "Connect", _connect_to_host)
 			_button("Back", "Back", _show.bind("main"))
@@ -239,7 +257,7 @@ func _show(next: String) -> void:
 			_title("Connecting", "Waiting for the server…")
 			_button("Cancel", "Cancel", session.stop)
 		"pause":
-			_title("Game Menu", "Test Arena  /  Session running")
+			_title("Game Menu", MAP_TITLES[session.arena.map_id])
 			_button("Resume", "Resume", _show.bind(""))
 			_button("KeyBindings", "Key Bindings", _open_submenu.bind("bindings"))
 			_button("Settings", "Settings", _open_submenu.bind("settings"))
@@ -284,10 +302,11 @@ func _show(next: String) -> void:
 	notice.visible = not message.is_empty()
 
 
-func _title(title: String, detail: String) -> void:
+func _title(title: String, detail := "") -> void:
 	var label := _label(title, INK)
 	label.add_theme_font_size_override("font_size", 34)
-	_label(detail, MUTED)
+	if not detail.is_empty():
+		_label(detail, MUTED)
 	var gap := Control.new()
 	gap.custom_minimum_size.y = 6
 	menu.add_child(gap)
@@ -308,8 +327,20 @@ func _button(id: String, caption: String, callback: Callable) -> void:
 	button.custom_minimum_size.y = 38
 	button.pressed.connect(callback)
 	menu.add_child(button)
-	if id in ["Singleplayer", "Resume", "StartHost", "Cancel"]:
+	if id in ["Singleplayer", "StartSingleplayer", "Resume", "StartHost", "Cancel"]:
 		button.grab_focus()
+
+
+func _map_picker(default_map: Arena.MapId) -> OptionButton:
+	_label("Map", MUTED)
+	var selector := OptionButton.new()
+	selector.name = "Map"
+	selector.custom_minimum_size.y = 38
+	for map_id: Arena.MapId in MAP_TITLES:
+		selector.add_item(MAP_TITLES[map_id], map_id)
+	selector.select(selector.get_item_index(default_map))
+	menu.add_child(selector)
+	return selector
 
 
 func _open_submenu(next: String) -> void:
@@ -368,16 +399,16 @@ func _escape() -> void:
 	match page:
 		"": _show("pause")
 		"pause": _show("")
-		"host", "join": _show("main")
+		"singleplayer", "host", "join": _show("main")
 		"bindings", "settings": _back()
 		"connecting": session.stop()
 		"main": _exit_game()
 
 
-func _start(mode: Session.Mode) -> void:
+func _start(mode: Session.Mode, map_select: OptionButton) -> void:
 	if mode == Session.Mode.HOST:
 		launch_port = int(port_edit.value)
-	var result := session.start_server(mode, launch_port)
+	var result := session.start_server(mode, launch_port, map_select.get_selected_id() as Arena.MapId)
 	if result != OK:
 		_error("Could not start the session. " + error_string(result))
 
