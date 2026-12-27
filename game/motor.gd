@@ -24,6 +24,7 @@ const HULL_MARGIN := 0.005
 const STANDING_HEIGHT := 1.7
 const CROUCH_HEIGHT := STANDING_HEIGHT * (40.0 / 56.0)
 const HEIGHT_CHANGE := STANDING_HEIGHT - CROUCH_HEIGHT
+const GROUNDED_STATE := 1
 const CROUCH_STATE := 8
 const EYE_DROP := STANDING_HEIGHT * (14.0 / 56.0)
 const EYE := Vector3(0, 0.61, 0)
@@ -85,7 +86,7 @@ func reset(at: Vector3) -> void:
 
 
 func save_state() -> Array:
-	var flags := int(grounded) | (int(on_pad) << 2) | int(crouched) * CROUCH_STATE
+	var flags := int(grounded) * GROUNDED_STATE | (int(on_pad) << 2) | int(crouched) * CROUCH_STATE
 	return [position, velocity, ground_normal, flags]
 
 
@@ -94,7 +95,7 @@ func restore(state: Array) -> void:
 	velocity = state[1]
 	ground_normal = state[2]
 	var flags: int = state[3]
-	grounded = bool(flags & 1)
+	grounded = bool(flags & GROUNDED_STATE)
 	on_pad = bool(flags & 4)
 	_set_crouched(bool(flags & CROUCH_STATE))
 	solid_body.force_update_transform()

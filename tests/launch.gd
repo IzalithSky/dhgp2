@@ -3,6 +3,7 @@ extends "res://tests/checks.gd"
 const BASE_SIZE := Vector2i(1280, 720)
 const Arena = preload("res://game/arena.gd")
 const CombatArt = preload("res://game/combat_art.gd")
+const ArenaAudio = preload("res://game/arena_audio.gd")
 
 
 func _initialize() -> void:
@@ -74,6 +75,10 @@ func _run() -> void:
 	if game.session.own != 1:
 		finish("game launch")
 		return
+	var audio: ArenaAudio = game.session.view.audio
+	var ambience := audio.get_child(0) as AudioStreamPlayer
+	check(ambience.playing and ambience.stream.loop and ambience.bus == &"Ambience",
+		"entering the arena starts a looping ambience bed")
 	var status := game.hud_status as Label
 	check(status.is_visible_in_tree() and status.text.ends_with(" FPS")
 		and status.text.trim_suffix(" FPS").rsplit(" ", false, 1)[-1].is_valid_int(),
@@ -90,6 +95,10 @@ func _run() -> void:
 	check(absf(game.session.camera_position().y - standing_eye) < 0.04, "releasing Ctrl stands in open space")
 
 	var start: Vector3 = game.session.camera_position()
+	var footsteps := [0]
+	audio.child_entered_tree.connect(func(node: Node):
+		if node is AudioStreamPlayer and node.stream in ArenaAudio.STEPS:
+			footsteps[0] += 1)
 	_send_key(KEY_W, true)
 	var high := 0.0
 	var low := 0.0
@@ -101,6 +110,7 @@ func _run() -> void:
 	_send_key(KEY_W, false)
 	check(game.session.camera_position().z < start.z - 0.7, "default forward key moves the player in the arena")
 	check(high > 0.008 and low < -0.008, "walking produces a rhythmic head bob")
+	check(footsteps[0] == 1, "ground travel plays a centered footstep at walking cadence")
 	_send_key(KEY_S, true)
 	_send_key(KEY_SHIFT, true)
 	await frames(24)
@@ -112,6 +122,7 @@ func _run() -> void:
 	_send_key(KEY_S, false)
 	await frames(24)
 	var jump_start: float = game.session.camera_position().y
+	var steps_before_jump: int = footsteps[0]
 	_send_mouse(MOUSE_BUTTON_WHEEL_DOWN, true)
 	_send_mouse(MOUSE_BUTTON_WHEEL_DOWN, false)
 	var jump_lift := 0.0
@@ -119,6 +130,7 @@ func _run() -> void:
 		await physics_frame
 		jump_lift = maxf(jump_lift, game.camera.position.y - game.session.camera_position().y)
 	check(game.session.camera_position().y > jump_start + 0.3, "a single wheel-down pulse jumps")
+	check(footsteps[0] == steps_before_jump, "airborne movement does not play walking sounds")
 	check(jump_lift > 0.004 and jump_lift < 0.020 and is_equal_approx(game.camera.fov, 90.0),
 		"jump adds a subtle lift at fixed FOV (lift %s)" % jump_lift)
 	check(game.view_weapon.receiver.shading_mode == BaseMaterial3D.SHADING_MODE_PER_PIXEL
@@ -174,6 +186,8 @@ func _run() -> void:
 	check(game.session.own == 0 and game.find_child("Exit", true, false) != null,
 		"Leave Session returns to a main menu with an Exit button")
 	await _check_carmick(game)
+	# Let Godot's audio thread finish the stopped streams before testing immediate exit.
+	await frames(5)
 	var label := "rendered launch, resize and play" if rendered else "headless launch and play"
 	if failures > 0:
 		finish(label)

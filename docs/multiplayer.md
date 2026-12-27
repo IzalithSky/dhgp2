@@ -9,7 +9,7 @@ Use Godot's `MultiplayerAPI` and `ENetMultiplayerPeer`, with ioquake3 as the arc
 | Commands | Validate and process sequenced input on a fixed server tick. Bind it to the sender's player. Deduplicate attack presses and handle missing input. |
 | Snapshots | Send server tick, last processed input sequence, and authoritative actor state. Use stable entity IDs and interpolate remote actors. |
 | Prediction | Use the same motor, tick input and tuning on both ends. Restore authoritative motor state and replay pending input on correction. Apply each external impulse once. Keep presentation outside simulation. |
-| Combat | Simulate firearm and bow projectiles and resolve melee on the server. Replicate projectiles and their impacts. Apply each hit's configured damage across player and AI actors. |
+| Combat | Simulate firearm and bow projectiles and resolve melee on the server. Replicate projectiles and their impacts. Include a short history of uniquely numbered combat sound events in snapshots so clients can play each cue once across packet loss. Apply each hit's configured damage across player and AI actors. |
 
 Use separate traffic channels for input, snapshots, and reliable session or entity lifecycle messages. Start with compact full snapshots.
 

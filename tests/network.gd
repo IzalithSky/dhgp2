@@ -5,6 +5,7 @@ const Arena = preload("res://game/arena.gd")
 const Motor = preload("res://game/motor.gd")
 const Command = preload("res://game/command.gd")
 const Link = preload("res://tests/udp_link.gd")
+const ArenaAudio = preload("res://game/arena_audio.gd")
 
 var axis := Vector2.ZERO
 var heading := 0.0
@@ -54,6 +55,7 @@ func _run() -> void:
 	if first.own == 0 or second.own == 0:
 		finish("network")
 		return
+	check(server.view == null, "dedicated server has no audio playback nodes")
 
 	for session in [server, first, second]:
 		var map := session.arena.get_node_or_null("TestMap") as Node3D
@@ -171,6 +173,18 @@ func _run() -> void:
 	heading = 0.0
 	await frames(20)
 	var effect := server.arena.next_effect
+	var shooter_audio := [0, 0]
+	var victim_audio := [0, 0]
+	first.view.audio.child_entered_tree.connect(func(node: Node):
+		if node is AudioStreamPlayer and node.stream in ArenaAudio.REVOLVER:
+			shooter_audio[0] += 1
+		elif node is AudioStreamPlayer3D and node.stream in ArenaAudio.BODY_HITS:
+			shooter_audio[1] += 1)
+	second.view.audio.child_entered_tree.connect(func(node: Node):
+		if node is AudioStreamPlayer3D and node.stream in ArenaAudio.REVOLVER:
+			victim_audio[0] += 1
+		elif node is AudioStreamPlayer and node.stream in ArenaAudio.BODY_HITS:
+			victim_audio[1] += 1)
 	fire = Arena.Attack.REVOLVER
 	var saw_flinch := await _until(func(): return two.camera.rotation.x < -0.015, 26)
 	check(saw_flinch and absf(one.camera.rotation.x) < 0.001 and two.damage_flash.visible and not one.damage_flash.visible,
@@ -179,6 +193,8 @@ func _run() -> void:
 	_health(server, first, second, second_id, 72)
 	check(absf(two.camera.rotation.x) < 0.001 and not two.damage_flash.visible,
 		"repeated snapshots cannot replay damage feedback")
+	check(shooter_audio == [1, 1] and victim_audio == [1, 1],
+		"confirmed shot and hit sounds play once and use the listener's perspective through packet loss")
 	var mob := server.arena.actors[-1]
 	var mob_mesh: MeshInstance3D = first.view.mob_hit_meshes[-1][0]
 	var normal_material := mob_mesh.material_override

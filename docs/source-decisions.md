@@ -28,3 +28,7 @@ The optional arena uses the project's original Fort Carmick geometry from Unity 
 ## Local combat art
 
 The optional art uses revolver 01 and shotgun 01 from POLYGON Western (Source), the sword from ANIMATION Sword Combat, the longbow and arrow from ANIMATION Bow Combat, and skeletons 01 and 03 from POLYGON Dungeon Realms (Source v6). The mob clips come from ANIMATION Neutral Locomotion, Sword Combat, and Bow Combat. Preparation assigns local texture atlases and retargets the animation clips. The art retains its Synty licensing. [Synty licensing](https://syntystore.com/pages/licences-overview)
+
+## Arena audio
+
+The bundled sound effects and wind loop are CC0 1.0. The [audio credits](../art/audio/README.md) record their authors, release versions, original paths, and edits for distribution.

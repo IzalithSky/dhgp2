@@ -466,8 +466,12 @@ func _back() -> void:
 
 
 func _exit_game() -> void:
+	var was_playing := session.view != null
 	if session.mode != Session.Mode.CLOSED:
 		session.stop()
+	if was_playing:
+		# Allow the mixer to release the stopped streams before quitting.
+		await get_tree().create_timer(0.06).timeout
 	get_tree().quit()
 
 

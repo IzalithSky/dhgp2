@@ -89,6 +89,8 @@ func stop(reason := "") -> void:
 		multiplayer.multiplayer_peer.close()
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 	if is_instance_valid(arena):
+		if view:
+			view.audio.stop()
 		remove_child(arena)
 		arena.queue_free()
 	arena = null
@@ -114,6 +116,7 @@ func _create_arena(map_id: Arena.MapId) -> void:
 	if mode != Mode.DEDICATED:
 		view = View.new()
 		arena.add_child(view)
+		view.audio.start()
 
 
 func _add_player(id: int) -> void:
@@ -179,11 +182,12 @@ func inputs(batch: PackedFloat32Array) -> void:
 
 
 @rpc("authority", "call_remote", "unreliable_ordered", 2)
-func snapshot(tick: int, acknowledged: int, rows: Dictionary, projectiles: Dictionary, traces: Dictionary) -> void:
+func snapshot(tick: int, acknowledged: int, rows: Dictionary, projectiles: Dictionary, traces: Dictionary, sounds: Array) -> void:
 	if mode == Mode.CLIENT and own != 0 and tick > server_tick:
 		server_tick = tick
 		pending_snapshot = [acknowledged, rows]
 		view.push(tick, own, roster, rows, projectiles, traces)
+		view.audio.receive(sounds, own)
 
 
 func _physics_process(delta: float) -> void:
@@ -291,10 +295,11 @@ func _publish() -> void:
 	if mode == Mode.HOST or mode == Mode.DEDICATED:
 		for id in spawn_slots:
 			if id != 1:
-				snapshot.rpc_id(id, arena.tick_number, arena.actors[id].ack, rows, shots, arena.traces)
+				snapshot.rpc_id(id, arena.tick_number, arena.actors[id].ack, rows, shots, arena.traces, arena.sound_events)
 	if view:
 		latest_rows = rows
 		view.push(arena.tick_number, own, roster, rows, shots, arena.traces)
+		view.audio.receive(arena.sound_events, own)
 
 
 func camera_position() -> Vector3:

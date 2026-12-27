@@ -528,9 +528,12 @@ func _menus() -> void:
 	await frames(5)
 	check(ui.page == "" and not paused and ui.session.arena.tick_number > paused_tick,
 		"Resume restarts the arena simulation")
+	var audio: Node = ui.session.view.audio
 	ui._input(menu_event)
 	_press(ui, "Leave")
 	check(ui.page == "main" and ui.session.own == 0 and not paused, "Leave returns to the unpaused main menu")
+	await create_timer(0.12).timeout
+	check(not is_instance_valid(audio), "leaving the arena frees its ambience and effects players")
 	_press(ui, "Singleplayer")
 	var maps := ui.find_child("Map", true, false) as OptionButton
 	maps.select(maps.get_item_index(Arena.MapId.CARMICK))
