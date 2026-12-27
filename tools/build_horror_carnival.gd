@@ -3,6 +3,7 @@ extends SceneTree
 
 const SOURCE := "res://Assets/Synty/PolygonHorrorCarnival/"
 const GROUND_SHADER := preload("res://locations/synty_demos/carnival_ground.gdshader")
+const MeshBatch = preload("res://tools/synty_mesh_batch.gd")
 const CELL_SIZE := 16.0
 const BUILD_SUPPORT_LAYER := 1 << 4
 const REFLECT_X := Transform3D(Vector3.LEFT, Vector3.UP, Vector3.BACK, Vector3.ZERO)
@@ -267,24 +268,8 @@ func _add_instances(parent: Node3D, model: String, mesh: Mesh, placements: Array
 		single.transform = group_transform * placements[0]
 		instance = single
 	else:
-		var batch := MultiMesh.new()
-		batch.transform_format = MultiMesh.TRANSFORM_3D
-		batch.mesh = mesh
-		batch.instance_count = placements.size()
-		# Store all rows together. The headless renderer does not retain the
-		# per-instance setters in the buffer that ResourceSaver writes.
-		var buffer := PackedFloat32Array()
-		for placement in placements:
-			var basis := placement.basis
-			var origin := placement.origin
-			buffer.append_array([
-				basis.x.x, basis.y.x, basis.z.x, origin.x,
-				basis.x.y, basis.y.y, basis.z.y, origin.y,
-				basis.x.z, basis.y.z, basis.z.z, origin.z,
-			])
-		batch.buffer = buffer
 		var group := MultiMeshInstance3D.new()
-		group.multimesh = batch
+		group.multimesh = MeshBatch.create(mesh, placements)
 		group.transform = group_transform
 		instance = group
 	instance.name = model

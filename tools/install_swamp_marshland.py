@@ -2,6 +2,7 @@
 """Import the Synty Swamp Marshland UE 5.3 v1.8.3 demo using the Source v4 FBX pack."""
 
 import argparse
+from array import array
 from collections import defaultdict
 import json
 import os
@@ -12,14 +13,11 @@ import struct
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import zlib
 
 
 MAP_PATH = Path("Content/Biomes/PNB_Swamp/Maps/Demo.umap")
 GODOT_PATH = "res://Assets/Synty/PolygonSwampMarshland"
-TERRAIN_LAYERS = (
-    "Base", "Mud", "Mud_Debris", "Grass_Swamp", "Moss_Swamp",
-    "Mud_Rock", "Rock_Swamp", "Bones", "Bones_Dense",
-)
 TERRAIN_TEXTURES = {
     "mud": "Mud_Texture_01.png",
     "grass": "Grass_Swamp_Texture_01.png",
@@ -35,6 +33,10 @@ TERRAIN_TEXTURES = {
 }
 SAMPLES_PER_TILE = 256
 SAMPLE_STEP = 5
+PAINT_STEP = 2
+PAINT_TEXTURES = ("terrain_paint_0.png", "terrain_paint_1.png")
+# Base and Grass_Swamp use the same source material. Keep their combined weight implicit.
+PAINT_LAYERS = ("Moss_Swamp", "Rock_Swamp", "Mud_Debris", "Mud_Rock", "Bones", "Bones_Dense", "Mud")
 
 # Unreal ships these as separate meshes. The source pack includes them in the
 # corresponding tree FBX, under their own LOD groups.
@@ -150,7 +152,7 @@ class Demo:
             vectors.append(struct.unpack_from("<3d", self.data, offset) if offset else default)
         return vectors
 
-    def terrain(self, target):
+    def terrain(self, target, textures):
         landscape, = self.objects("Landscape")
         root = self.integer(self.properties(landscape)["RootComponent"])
         tiles = list(self.objects("LandscapeHeightfieldCollisionComponent"))
@@ -159,33 +161,43 @@ class Demo:
         if not tiles or self.data[bulk_end:bulk_end + 4] != self.data[:4]:
             raise ValueError("Could not locate the demo's original terrain height and layer data.")
 
-        # The original collision heightfield carries a 16-bit height and the
-        # dominant painted layer at each vertex. Keep the shared edges of every tile.
-        grid = []
+        # Keep the walkable geometry on the existing sample grid. The material
+        # mask uses the denser source samples independently of the mesh.
+        tile_props = [self.properties(tile) for tile in tiles]
+        grid = [
+            [self.integer(props[key]) if key in props else 0 for key in ("SectionBaseX", "SectionBaseY")]
+            for props in tile_props
+        ]
+        origin = [min(axis) for axis in zip(*grid)]
+        width, height = [max(axis) - min(axis) + SAMPLES_PER_TILE for axis in zip(*grid)]
+        paint = bytearray(width * height)
         with target.open("wb") as output:
-            for index, tile in enumerate(tiles):
-                properties = self.properties(tile)
+            for index, (properties, center) in enumerate(zip(tile_props, grid)):
                 if self.integer(properties["CollisionSizeQuads"]) != SAMPLES_PER_TILE - 1:
                     raise ValueError("Unexpected landscape tile size.")
-                center = [self.integer(properties[k]) if k in properties else 0
-                          for k in ("SectionBaseX", "SectionBaseY")]
-                grid.append(center)
                 layers_at = properties["ComponentLayerInfos"]
-                layers = []
+                layer_map = bytearray(256)
                 for layer in range(self.integer(layers_at)):
                     name = self.object_name(self.integer(layers_at + 4 + layer * 4))
                     name = name.removesuffix("_LayerInfo")
-                    layers.append(TERRAIN_LAYERS.index(name) if name in TERRAIN_LAYERS else 0)
+                    if name in PAINT_LAYERS:
+                        layer_map[layer] = PAINT_LAYERS.index(name) + 1
                 base = self.bulk_start + index * vertices * 3
+                source = self.data[base + vertices * 2:base + vertices * 3].translate(layer_map)
+                start = (center[1] - origin[1]) * width + center[0] - origin[0]
+                for y in range(SAMPLES_PER_TILE):
+                    row = y * SAMPLES_PER_TILE
+                    dst = start + y * width
+                    paint[dst:dst + SAMPLES_PER_TILE] = source[row:row + SAMPLES_PER_TILE]
                 for y in range(0, SAMPLES_PER_TILE, SAMPLE_STEP):
                     for x in range(0, SAMPLES_PER_TILE, SAMPLE_STEP):
                         vertex = y * SAMPLES_PER_TILE + x
                         output.write(self.data[base + vertex * 2:base + vertex * 2 + 2])
-                        layer = self.data[base + vertices * 2 + vertex]
-                        output.write(bytes((layers[layer] if layer < len(layers) else 0,)))
+        paint_size = write_paint_textures(paint, width, height, textures)
         return {
             "grid": grid, "transform": self.transform(root),
             "tile_size": SAMPLES_PER_TILE - 1, "step": SAMPLE_STEP,
+            "paint_origin": origin, "paint_size": paint_size, "paint_step": PAINT_STEP,
         }
 
     def models(self):
@@ -203,6 +215,43 @@ class Demo:
                 parent = self.integer(attach) if attach else 0
             models[model].append(chain[::-1])
         return models
+
+
+def write_paint_textures(paint, source_width, source_height, textures):
+    width = (source_width + PAINT_STEP - 1) // PAINT_STEP
+    height = (source_height + PAINT_STEP - 1) // PAINT_STEP
+    # Count each layer in a 2 by 2 source patch. Pack the counters into separate
+    # bytes so each texel can store independent weights for all seven layers.
+    layer_flags = (0, *(1 << (8 * layer) for layer in range(len(PAINT_LAYERS))))
+    weights = bytes((0, 64, 128, 191, 255)) + bytes(251)
+    compressors = [zlib.compressobj() for _ in PAINT_TEXTURES]
+    streams = [bytearray() for _ in PAINT_TEXTURES]
+    for y in range(0, source_height, PAINT_STEP):
+        top = y * source_width
+        bottom = min(y + 1, source_height - 1) * source_width
+        counts = array("Q")
+        for x in range(0, source_width, PAINT_STEP):
+            right = min(x + 1, source_width - 1)
+            counts.append(layer_flags[paint[top + x]] + layer_flags[paint[top + right]]
+                          + layer_flags[paint[bottom + x]] + layer_flags[paint[bottom + right]])
+        if sys.byteorder != "little":
+            counts.byteswap()
+        samples = counts.tobytes().translate(weights)
+        for plane, compressor in enumerate(compressors):
+            row = bytearray(1 + width * 4)  # PNG filter byte followed by RGBA.
+            for channel in range(4):
+                row[1 + channel::4] = samples[plane * 4 + channel::8]
+            streams[plane].extend(compressor.compress(row))
+
+    def chunk(name, data):
+        crc = zlib.crc32(data, zlib.crc32(name))
+        return struct.pack(">I", len(data)) + name + data + struct.pack(">I", crc)
+
+    header = chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+    for name, compressor, stream in zip(PAINT_TEXTURES, compressors, streams):
+        stream.extend(compressor.flush())
+        (textures / name).write_bytes(b"\x89PNG\r\n\x1a\n" + header + chunk(b"IDAT", stream) + chunk(b"IEND", b""))
+    return [width, height]
 
 
 def material_slots(source):
@@ -259,6 +308,16 @@ def copy_model(mesh, target, godot_path=GODOT_PATH):
     )
 
 
+def import_terrain_texture(target, name, paint=False):
+    resource = f"{GODOT_PATH}/textures/{name}"
+    params = 'process/fix_alpha_border=false\n' if paint else ""
+    (target / "textures" / f"{name}.import").write_text(
+        f'[remap]\nimporter="texture"\ntype="CompressedTexture2D"\n\n[deps]\n'
+        f'source_file="{resource}"\n\n[params]\nmipmaps/generate=true\n{params}',
+        encoding="utf-8",
+    )
+
+
 def prepare_inputs(demo, source, target):
     source_meshes = {path.stem.casefold(): path for path in (source / "FBX").glob("*.fbx")}
     source_textures = {path.name.casefold(): path for path in (source / "Textures").rglob("*")
@@ -293,15 +352,14 @@ def prepare_inputs(demo, source, target):
         shutil.copy2(path, target / "textures" / name)
         if name in required:
             # The texture importer does not infer mipmaps from a custom shader.
-            resource = f"{GODOT_PATH}/textures/{name}"
-            (target / "textures" / f"{name}.import").write_text(
-                f'[remap]\nimporter="texture"\ntype="CompressedTexture2D"\n\n[deps]\n'
-                f'source_file="{resource}"\n\n[params]\nmipmaps/generate=true\n',
-                encoding="utf-8",
-            )
+            import_terrain_texture(target, name)
 
-    manifest = {"terrain": demo.terrain(target / "terrain.bin"), "models": models, "slots": slots,
-                "textures": sorted(textures), "terrain_textures": TERRAIN_TEXTURES}
+    terrain = demo.terrain(target / "terrain.bin", target / "textures")
+    for name in PAINT_TEXTURES:
+        import_terrain_texture(target, name, paint=True)
+    manifest = {"terrain": terrain, "models": models, "slots": slots,
+                "textures": sorted([*textures, *PAINT_TEXTURES]),
+                "terrain_textures": TERRAIN_TEXTURES, "paint_textures": PAINT_TEXTURES}
     (target / "layout.json").write_text(json.dumps(manifest, separators=(",", ":")), encoding="utf-8")
 
 

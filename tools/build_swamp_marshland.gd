@@ -5,9 +5,7 @@ const SOURCE := "res://Assets/Synty/PolygonSwampMarshland/"
 const TERRAIN_SHADER := preload("res://locations/synty_demos/swamp_terrain.gdshader")
 const CANOPY_SHADER := preload("res://locations/synty_demos/swamp_canopy.gdshader")
 const WATER_SHADER := preload("res://locations/synty_demos/swamp_water.gdshader")
-# Base and mud use the remaining weight. Channels 0–3 live in COLOR,
-# while 4–6 live in CUSTOM0 so the shader can blend all source layers.
-const PAINT_CHANNELS := [-1, -1, 3, 0, 1, 4, 2, 5, 6]
+const MeshBatch = preload("res://tools/synty_mesh_batch.gd")
 const CELL_SIZE := 32.0
 
 var level := Node3D.new()
@@ -80,14 +78,30 @@ func _build_terrain(heights: FileAccess) -> void:
 	parent.name = "Landscape"
 	parent.transform = transform.orthonormalized()
 	_add(level, parent)
-	var spacing := float(data.step) * transform.basis.x.length() * 0.01
+	var source_spacing := transform.basis.x.length() * 0.01
+	var spacing := float(data.step) * source_spacing
 	var height_scale := transform.basis.y.length() * 0.01 / 128.0
 	var size := int(data.tile_size / data.step) + 1
 	var material := ShaderMaterial.new()
 	material.shader = TERRAIN_SHADER
 	for parameter: String in manifest.terrain_textures:
 		material.set_shader_parameter(parameter, _texture(manifest.terrain_textures[parameter]))
-	material.set_shader_parameter("painted_detail", true)
+	var paint_origin := Vector2(data.paint_origin[0], data.paint_origin[1])
+	var paint_extent := Vector2(data.paint_size[0], data.paint_size[1]) * float(data.paint_step)
+	var paint_scale := Vector2.ONE / (paint_extent * source_spacing)
+	var paint_bias := (Vector2(0.5, 0.5) - paint_origin) / paint_extent
+	material.set_shader_parameter("paint_uv", Vector4(paint_scale.x, paint_scale.y, paint_bias.x, paint_bias.y))
+	material.set_shader_parameter("paint_0", _texture(manifest.paint_textures[0]))
+	material.set_shader_parameter("paint_1", _texture(manifest.paint_textures[1]))
+	material.set_shader_parameter("use_ground_paint", true)
+
+	var tile_heights := {}
+	for grid: Array in data.grid:
+		var samples := PackedInt32Array()
+		samples.resize(size * size)
+		for index in samples.size():
+			samples[index] = heights.get_16() - 32768
+		tile_heights[Vector2i(grid[0], grid[1])] = samples
 
 	var indices := PackedInt32Array()
 	for z in range(size - 1):
@@ -96,34 +110,42 @@ func _build_terrain(heights: FileAccess) -> void:
 			indices.append_array([a, a + 1, a + size, a + 1, a + size + 1, a + size])
 
 	for grid: Array in data.grid:
-		var offset := Vector3(grid[0], 0, grid[1]) * transform.basis.x.length() * 0.01
+		var offset := Vector3(grid[0], 0, grid[1]) * source_spacing
+		var tile_key := Vector2i(grid[0], grid[1])
+		var tile_size := int(data.tile_size)
+		var samples: PackedInt32Array = tile_heights[tile_key]
+		var west: PackedInt32Array = tile_heights.get(tile_key - Vector2i(tile_size, 0), PackedInt32Array())
+		var east: PackedInt32Array = tile_heights.get(tile_key + Vector2i(tile_size, 0), PackedInt32Array())
+		var north: PackedInt32Array = tile_heights.get(tile_key - Vector2i(0, tile_size), PackedInt32Array())
+		var south: PackedInt32Array = tile_heights.get(tile_key + Vector2i(0, tile_size), PackedInt32Array())
 		var vertices := PackedVector3Array()
 		var normals := PackedVector3Array()
 		var tangents := PackedFloat32Array()
 		var uv := PackedVector2Array()
-		var colors := PackedColorArray()
-		var extra_paint := PackedByteArray()
-		extra_paint.resize(size * size * 4)
 		var collision := PackedFloat32Array()
 		for z in range(size):
 			for x in range(size):
-				var height := (heights.get_16() - 32768) * height_scale
+				var height := samples[z * size + x] * height_scale
 				vertices.append(Vector3(x * spacing, height, z * spacing) + offset)
 				uv.append(Vector2(vertices[-1].x, vertices[-1].z))
-				var channel: int = PAINT_CHANNELS[heights.get_8()]
-				var color := Color(0, 0, 0, 0)
-				if channel >= 4:
-					extra_paint[(z * size + x) * 4 + channel - 4] = 255
-				elif channel >= 0:
-					color[channel] = 1.0
-				colors.append(color)
 				collision.append(height / spacing)
 		for z in range(size):
 			for x in range(size):
-				var east := vertices[z * size + mini(x + 1, size - 1)] - vertices[z * size + maxi(x - 1, 0)]
-				var south := vertices[mini(z + 1, size - 1) * size + x] - vertices[maxi(z - 1, 0) * size + x]
-				normals.append(south.cross(east).normalized())
-				var tangent := east.normalized()
+				# Sample through shared edges so lighting stays continuous across tiles.
+				var left_edge := x == 0 and not west.is_empty()
+				var right_edge := x == size - 1 and not east.is_empty()
+				var top_edge := z == 0 and not north.is_empty()
+				var bottom_edge := z == size - 1 and not south.is_empty()
+				var left := west[z * size + size - 2] if left_edge else samples[z * size + maxi(x - 1, 0)]
+				var right := east[z * size + 1] if right_edge else samples[z * size + mini(x + 1, size - 1)]
+				var top := north[(size - 2) * size + x] if top_edge else samples[maxi(z - 1, 0) * size + x]
+				var bottom := south[size + x] if bottom_edge else samples[mini(z + 1, size - 1) * size + x]
+				var x_span := mini(x + 1, size - 1) - maxi(x - 1, 0) + int(left_edge or right_edge)
+				var z_span := mini(z + 1, size - 1) - maxi(z - 1, 0) + int(top_edge or bottom_edge)
+				var x_slope := Vector3(spacing * x_span, (right - left) * height_scale, 0)
+				var z_slope := Vector3(0, (bottom - top) * height_scale, spacing * z_span)
+				normals.append(z_slope.cross(x_slope).normalized())
+				var tangent := x_slope.normalized()
 				tangents.append_array([tangent.x, tangent.y, tangent.z, -1.0])
 
 		var arrays := []
@@ -132,8 +154,6 @@ func _build_terrain(heights: FileAccess) -> void:
 		arrays[Mesh.ARRAY_NORMAL] = normals
 		arrays[Mesh.ARRAY_TANGENT] = tangents
 		arrays[Mesh.ARRAY_TEX_UV] = uv
-		arrays[Mesh.ARRAY_COLOR] = colors
-		arrays[Mesh.ARRAY_CUSTOM0] = extra_paint
 		arrays[Mesh.ARRAY_INDEX] = indices
 		var mesh := ArrayMesh.new()
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
@@ -257,22 +277,33 @@ func _material(model: String, slot: Dictionary) -> Material:
 
 
 func _add_instances(parent: Node3D, name: String, model: String, mesh: ArrayMesh, placements: Array) -> void:
+	var regular := []
+	for index in placements.size():
+		var placement: Transform3D = placements[index]
+		if placement.basis.determinant() < 0.0:
+			# A reflected mesh needs its own winding. The map only has a few of these.
+			var reflected := MeshInstance3D.new()
+			reflected.mesh = mesh
+			reflected.transform = placement
+			_add_scenery(parent, "%s_reflected_%d" % [name, index], model, reflected)
+		else:
+			regular.append(placement)
+	if regular.is_empty():
+		return
 	var instance: GeometryInstance3D
-	if placements.size() == 1:
+	if regular.size() == 1:
 		var single := MeshInstance3D.new()
 		single.mesh = mesh
-		single.transform = placements[0]
+		single.transform = regular[0]
 		instance = single
 	else:
-		var batch := MultiMesh.new()
-		batch.transform_format = MultiMesh.TRANSFORM_3D
-		batch.mesh = mesh
-		batch.instance_count = placements.size()
-		for index in placements.size():
-			batch.set_instance_transform(index, placements[index])
 		var group := MultiMeshInstance3D.new()
-		group.multimesh = batch
+		group.multimesh = MeshBatch.create(mesh, regular)
 		instance = group
+	_add_scenery(parent, name, model, instance)
+
+
+func _add_scenery(parent: Node3D, name: String, model: String, instance: GeometryInstance3D) -> void:
 	if model.begins_with("SM_Env_Grass") or model.begins_with("SM_Env_MossMound") or "Swamp_Scum" in model:
 		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		instance.visibility_range_end = 72.0

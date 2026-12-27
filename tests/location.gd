@@ -38,6 +38,7 @@ func _run() -> void:
 	preview.free()
 	await frames(2)
 	await _check_horror_carnival()
+	_check_swamp_ground()
 	await _check_swamp_marshland()
 	finish("Synty demo walkthroughs, Apocalypse interiors, Horror Carnival layout and Swamp Marshland traversal")
 
@@ -73,6 +74,46 @@ func _check_horror_carnival() -> void:
 			"the Carnival walkthrough explains how to install the optional map")
 	preview.free()
 	await frames(2)
+
+
+func _check_swamp_ground() -> void:
+	var path := "res://Assets/Synty/PolygonSwampMarshland/Demo.scn"
+	if not ResourceLoader.exists(path, "PackedScene"):
+		return
+	var packed := load(path) as PackedScene
+	var demo := packed.instantiate()
+	var tile := demo.get_node("Landscape/Tile_2040_2040") as MeshInstance3D
+	var east := demo.get_node("Landscape/Tile_2295_2040") as MeshInstance3D
+	var material := tile.mesh.surface_get_material(0) as ShaderMaterial
+	var paint := material.get_shader_parameter("paint_0") as Texture2D
+	var image := paint.get_image() if paint else null
+	var valid_paint := image != null and image.get_size() == Vector2i(2168, 2168) and image.has_mipmaps()
+	check(valid_paint and material.get_shader_parameter("use_ground_paint"),
+		"Swamp Marshland uses the continuous, mipmapped terrain paint")
+	if valid_paint:
+		var moss := image.get_pixel(940, 700)
+		var debris := image.get_pixel(1298, 903)
+		var blend := image.get_pixel(1244, 942)
+		check(moss.r > 0.99 and moss.a < 0.01 and debris.b > 0.99
+			and absf(blend.r - 0.5) < 0.01 and absf(blend.b - 0.5) < 0.01,
+			"the paint keeps independent channels through import and preserves local layer blends")
+	var left_normals: PackedVector3Array = tile.mesh.surface_get_arrays(0)[Mesh.ARRAY_NORMAL]
+	var right_normals: PackedVector3Array = east.mesh.surface_get_arrays(0)[Mesh.ARRAY_NORMAL]
+	var tile_side := int(sqrt(float(left_normals.size())))
+	var shared_normals := true
+	for row in tile_side:
+		var edge := (row + 1) * tile_side - 1
+		shared_normals = shared_normals and left_normals[edge].distance_to(right_normals[row * tile_side]) < 0.002
+	check(shared_normals, "ground lighting normals match across the shared tile edge")
+	var batches := demo.find_children("SM_Env_Grass_Swamp_*", "MultiMeshInstance3D", true, false)
+	var populated_grass := 0
+	for group: MultiMeshInstance3D in batches:
+		var buffer := group.multimesh.buffer
+		for index in range(0, buffer.size(), 12):
+			if Vector3(buffer[index], buffer[index + 1], buffer[index + 2]).length_squared() > 0.001:
+				populated_grass += 1
+	check(populated_grass > 6500, "Swamp Marshland retains the repeated grass placements")
+	demo.free()
 
 
 func _check_swamp_marshland() -> void:

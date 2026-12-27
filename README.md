@@ -81,7 +81,7 @@ To install on another machine, use the licensed **POLYGON Nature Biomes – Swam
 python3 tools/install_swamp_marshland.py "/path/to/Swamp Marshland Unreal" "/path/to/Swamp Marshland Source"
 ```
 
-The importer uses `Content/Biomes/PNB_Swamp/Maps/Demo.umap` for the terrain heights, dominant ground layers, and static mesh placements. Godot supplies the lighting, water shader, and collision for walking. The generated scene and licensed textures stay in the Git-ignored `Assets/Synty/PolygonSwampMarshland/` directory. [Synty licensing](https://syntystore.com/pages/licences-overview)
+The importer uses `Content/Biomes/PNB_Swamp/Maps/Demo.umap` for the terrain heights, dominant ground layers, and static mesh placements. It blends the source ground layers through texture masks that span the terrain tiles. Godot supplies the lighting, water shader, and collision for walking. The generated scene and licensed textures stay in the Git-ignored `Assets/Synty/PolygonSwampMarshland/` directory. [Synty licensing](https://syntystore.com/pages/licences-overview)
 
 ## Synty Horror Carnival walkthrough
 
