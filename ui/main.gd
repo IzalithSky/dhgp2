@@ -7,6 +7,7 @@ const Session = preload("res://game/session.gd")
 const Command = preload("res://game/command.gd")
 const Motor = preload("res://game/motor.gd")
 
+const SWAMP_WALKTHROUGH := "res://locations/synty_demos/swamp_marshland_walkthrough.tscn"
 const JOIN_CONFIG := "user://join.cfg"
 const INK := Color("#e5eef6")
 const MUTED := Color("#a9bfce")
@@ -207,6 +208,7 @@ func _show(next: String) -> void:
 		"main":
 			_title("Demon Hunter FPS", "Movement and multiplayer test arena")
 			_button("Singleplayer", "Singleplayer", _start.bind(Session.Mode.SINGLEPLAYER))
+			_button("SwampMarshland", "Swamp Marshland", get_tree().change_scene_to_file.bind(SWAMP_WALKTHROUGH))
 			_button("Host", "Host", _show.bind("host"))
 			_button("Join", "Join", _show.bind("join"))
 			_button("KeyBindings", "Key Bindings", _open_submenu.bind("bindings"))

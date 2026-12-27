@@ -1,0 +1,85 @@
+[gd_scene format=3]
+
+[sub_resource type="ProceduralSkyMaterial" id="NightSkyMaterial"]
+sky_top_color = Color(0.026, 0.048, 0.097, 1)
+sky_horizon_color = Color(0.105, 0.164, 0.22, 1)
+sky_curve = 0.11
+ground_bottom_color = Color(0.041, 0.076, 0.09, 1)
+ground_horizon_color = Color(0.105, 0.164, 0.22, 1)
+sun_angle_max = 6.0
+sun_curve = 0.16
+
+[sub_resource type="Sky" id="NightSky"]
+sky_material = SubResource("NightSkyMaterial")
+
+[sub_resource type="Environment" id="NightEnvironment"]
+background_mode = 2
+sky = SubResource("NightSky")
+ambient_light_source = 2
+ambient_light_color = Color(0.37, 0.53, 0.72, 1)
+ambient_light_sky_contribution = 0.0
+ambient_light_energy = 0.74
+reflected_light_source = 2
+fog_enabled = true
+fog_light_color = Color(0.081, 0.137, 0.181, 1)
+fog_sun_scatter = 0.08
+fog_density = 0.015
+fog_sky_affect = 0.66
+
+[node name="SwampNight" type="Node3D"]
+
+[node name="Environment" type="WorldEnvironment" parent="."]
+environment = SubResource("NightEnvironment")
+
+[node name="Moon" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-29, 130, 0)
+light_color = Color(0.56, 0.73, 1, 1)
+light_energy = 0.48
+light_angular_distance = 1.15
+shadow_enabled = true
+shadow_bias = 0.12
+shadow_normal_bias = 0.9
+shadow_opacity = 0.72
+shadow_blur = 1.55
+directional_shadow_blend_splits = true
+directional_shadow_max_distance = 92.0
+
+[node name="ShackDeck" type="OmniLight3D" parent="."]
+position = Vector3(-23.1, 4.05, -24.8)
+light_color = Color(1, 0.67, 0.33, 1)
+light_energy = 1.15
+omni_range = 7.2
+shadow_enabled = true
+
+[node name="JettyStairs" type="SpotLight3D" parent="."]
+position = Vector3(-21.9, 3.57, -22.7)
+rotation_degrees = Vector3(-36, 208, 0)
+light_color = Color(1, 0.72, 0.4, 1)
+light_energy = 1.25
+spot_range = 8.0
+spot_angle = 51.0
+shadow_enabled = true
+
+[node name="ShoreLantern" type="OmniLight3D" parent="."]
+position = Vector3(-12.59, 1.64, -16.85)
+light_color = Color(1, 0.7, 0.37, 1)
+light_energy = 0.95
+omni_range = 5.5
+
+[node name="ChannelLantern" type="OmniLight3D" parent="."]
+position = Vector3(32.12, 1.74, -11.61)
+light_color = Color(1, 0.72, 0.38, 1)
+light_energy = 0.84
+omni_range = 5.5
+
+[node name="ClearingLantern" type="OmniLight3D" parent="."]
+position = Vector3(39.11, 1.83, 37.25)
+light_color = Color(1, 0.76, 0.42, 1)
+light_energy = 0.9
+omni_range = 6.0
+
+[node name="Pyre" type="OmniLight3D" parent="."]
+position = Vector3(51.24, 2.5, 39.63)
+light_color = Color(1, 0.56, 0.23, 1)
+light_energy = 1.05
+omni_range = 7.0

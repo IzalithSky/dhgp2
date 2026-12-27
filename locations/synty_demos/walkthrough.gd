@@ -4,14 +4,16 @@ const Motor = preload("res://game/motor.gd")
 const NO_LAUNCH_PAD := AABB(Vector3(0, -1000, 0), Vector3.ZERO)
 
 @export var demo_path: String
+@export var installer := "tools/install_synty_demo.py"
 @export var lighting: PackedScene
 @export var spawn_sample: Vector3
 @export var spawn_yaw_degrees := 0.0
+@export_file("*.tscn") var return_scene: String
 
 @onready var camera: Camera3D = $Camera3D
 @onready var hint: Label = $Overlay/Controls
-@onready var interaction: Label = $Overlay/Interaction
-@onready var interiors := $Interiors
+@onready var interaction: Label = get_node_or_null("Overlay/Interaction")
+@onready var interiors := get_node_or_null("Interiors")
 
 var demo: Node3D
 var motor: Motor
@@ -23,7 +25,9 @@ var in_bunker := false
 
 func _ready() -> void:
 	if not ResourceLoader.exists(demo_path, "PackedScene"):
-		hint.text = "Install the Synty Godot demo using tools/install_synty_demo.py and reopen the scene."
+		hint.text = "Install this Synty demo using %s." % installer
+		if not return_scene.is_empty():
+			hint.text += "  Esc  Main menu"
 		return
 	var packed := load(demo_path) as PackedScene
 	if not packed:
@@ -33,7 +37,8 @@ func _ready() -> void:
 	if lighting:
 		_replace_lighting()
 	$Demo.add_child(demo)
-	interiors.install(demo)
+	if interiors:
+		interiors.install(demo)
 	camera.make_current()
 	await get_tree().physics_frame
 	await get_tree().physics_frame
@@ -44,7 +49,8 @@ func _ready() -> void:
 		hint.text = "The demo has no floor collision at the walkthrough start."
 		return
 	spawn_floor = floor_hit.position
-	interiors.connect_landings(Motor.WORLD_LAYER)
+	if interiors:
+		interiors.connect_landings(Motor.WORLD_LAYER)
 	motor = Motor.new()
 	add_child(motor)
 	motor.set_solid(false)
@@ -56,11 +62,14 @@ func _ready() -> void:
 func _replace_lighting() -> void:
 	var night := lighting.instantiate()
 	var source_environment := demo.get_node_or_null("WorldEnvironment") as WorldEnvironment
+	if source_environment == null:
+		source_environment = demo.find_child("WorldEnvironment", true, false) as WorldEnvironment
 	var night_environment := night.get_node("Environment") as WorldEnvironment
 	if source_environment and source_environment.environment:
 		var settings := night_environment.environment.duplicate() as Environment
-		# Preserve the source sky used by the Compatibility renderer during cleanup.
-		settings.sky = source_environment.environment.sky
+		if settings.sky == null:
+			# Keep a sky resource for the Compatibility renderer.
+			settings.sky = source_environment.environment.sky
 		source_environment.environment = settings
 		source_environment.camera_attributes = null
 		night_environment.free()
@@ -73,17 +82,23 @@ func _replace_lighting() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not motor:
-		return
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.physical_keycode == KEY_ESCAPE:
+		var key: int = event.physical_keycode if event.physical_keycode else event.keycode
+		if key == KEY_ESCAPE and not return_scene.is_empty():
+			get_viewport().set_input_as_handled()
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+			get_tree().change_scene_to_file(return_scene)
+			return
+		if not motor:
+			return
+		if key == KEY_ESCAPE:
 			var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if captured else Input.MOUSE_MODE_CAPTURED
-		elif event.physical_keycode == KEY_R:
+		elif key == KEY_R:
 			_reset()
-		elif event.physical_keycode == KEY_E and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		elif key == KEY_E and interiors and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 			_use_entrance()
-	elif event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+	elif motor and event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		yaw = wrapf(yaw - event.relative.x * 0.0023, -PI, PI)
 		pitch = clampf(pitch - event.relative.y * 0.0023, -Motor.PITCH_LIMIT, Motor.PITCH_LIMIT)
 
@@ -112,9 +127,10 @@ func _process(_delta: float) -> void:
 	if motor:
 		camera.position = motor.eye_position()
 		camera.rotation = Vector3(pitch, yaw, 0.0)
-		interaction.visible = interiors.can_use(_feet(), in_bunker)
-		if interaction.visible:
-			interaction.text = "E  Return to city" if in_bunker else "E  Enter bunker"
+		if interaction and interiors:
+			interaction.visible = interiors.can_use(_feet(), in_bunker)
+			if interaction.visible:
+				interaction.text = "E  Return to city" if in_bunker else "E  Enter bunker"
 
 
 func _feet() -> Vector3:
@@ -132,7 +148,8 @@ func _use_entrance() -> void:
 
 func _reset() -> void:
 	in_bunker = false
-	interiors.set_bunker_active(false)
+	if interiors:
+		interiors.set_bunker_active(false)
 	_place_at(spawn_floor, deg_to_rad(spawn_yaw_degrees))
 
 

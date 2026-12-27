@@ -36,7 +36,50 @@ func _run() -> void:
 			"the walkthrough reports the missing optional demo")
 	preview.free()
 	await frames(2)
-	finish("Synty demo night lighting, interiors, bunker access and navigation")
+	await _check_swamp_marshland()
+	finish("Synty demo walkthroughs, Apocalypse interiors and Swamp Marshland traversal")
+
+
+func _check_swamp_marshland() -> void:
+	var main: String = ProjectSettings.get_setting("application/run/main_scene")
+	change_scene_to_file(main)
+	await scene_changed
+	var button := current_scene.find_child("SwampMarshland", true, false) as Button
+	check(button != null and button.is_visible_in_tree(), "the main menu offers Swamp Marshland")
+	if button == null:
+		return
+	button.pressed.emit()
+	await scene_changed
+	await frames(6)
+	var preview := current_scene
+	if ResourceLoader.exists(preview.demo_path, "PackedScene"):
+		var motor: Motor = preview.motor
+		check(motor != null and motor.grounded, "Swamp Marshland starts on the imported terrain")
+		var environment := preview.get_world_3d().environment as Environment
+		check(preview.has_node("SwampNight/Moon") and preview.has_node("SwampNight/JettyStairs")
+			and environment != null and environment.fog_enabled and environment.fog_light_color.r < 0.16
+			and not preview.demo.get_node("SwampDaylight/Sun").is_visible_in_tree(),
+			"moonlight, night fog and jetty lighting replace the imported daylight")
+		if motor:
+			var start := motor.position
+			for tick in range(145):
+				motor.tick(Vector2.UP, preview.yaw, false, NO_LAUNCH_PAD)
+			check(motor.grounded and motor.position.y > start.y + 1.9 and motor.position.z < -24.5,
+				"the player climbs the original jetty stairs and stands on the raised shack deck")
+			var reset := InputEventKey.new()
+			reset.physical_keycode = KEY_R
+			reset.pressed = true
+			preview._unhandled_input(reset)
+			check(motor.position.distance_to(start) < 0.04, "R returns to the Swamp Marshland spawn")
+	else:
+		check(preview.motor == null and "install_swamp_marshland.py" in preview.hint.text,
+			"the Swamp Marshland menu entry explains how to install the optional map")
+	var escape := InputEventKey.new()
+	escape.physical_keycode = KEY_ESCAPE
+	escape.pressed = true
+	preview._unhandled_input(escape)
+	await scene_changed
+	check(current_scene.scene_file_path == main, "Escape returns from Swamp Marshland to the main menu")
 
 
 func _check_night_lighting(preview: Node3D) -> void:

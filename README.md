@@ -61,6 +61,20 @@ The [annotated aerial map](locations/synty_demos/reference/apocalypse-aerial-map
 
 The industrial hall at the start uses Synty's furnished layout from `Demo_Building_Interior_Dressing.tscn`. Find the striped bunker door by the radio tower and quarantine camp. Press **E** when prompted to enter Synty's `Demo_Bunker.tscn`. Return to the landing inside and press **E** to go back to the city door.
 
+## Synty Swamp Marshland walkthrough
+
+Choose **Swamp Marshland** from the main menu. The nighttime walkthrough starts on the shore near the raised shack. Use WASD and mouse look, Shift to sprint, Ctrl to crouch, Space to jump, R to reset, and Escape to return to the main menu. You can also open `locations/synty_demos/swamp_marshland_walkthrough.tscn` and press **F6** in Godot.
+
+The [annotated aerial map](locations/synty_demos/reference/swamp-marshland-aerial-map.png) marks the shore spawn and seven other points of interest. It uses a brighter top-down render to show the shorelines and channels. The rendered artwork retains its Synty licensing. [Synty licensing](https://syntystore.com/pages/licences-overview)
+
+To install on another machine, use the licensed **POLYGON Nature Biomes – Swamp Marshland** Unreal 5.3 v1.8.3 and Source v4 packs. Pass the extracted Unreal project root and the source folder containing `FBX/` and `Textures/`. Set `GODOT_BIN` to Godot 4.8 and run:
+
+```sh
+python3 tools/install_swamp_marshland.py "/path/to/Swamp Marshland Unreal" "/path/to/Swamp Marshland Source"
+```
+
+The importer uses `Content/Biomes/PNB_Swamp/Maps/Demo.umap` for the terrain heights, dominant ground layers, and static mesh placements. Godot supplies the lighting, water shader, and collision for walking. The generated scene and licensed textures stay in the Git-ignored `Assets/Synty/PolygonSwampMarshland/` directory. [Synty licensing](https://syntystore.com/pages/licences-overview)
+
 ## Verify
 
 ```sh
@@ -74,7 +88,7 @@ The runner uses Bash, `timeout`, `rg`, and isolated Godot user data. It runs God
 
 - `tests/run.sh launch` starts the project through its ordinary entry point, then loads the configured main scene, enters Singleplayer, moves, crouches, jumps with the wheel, holds and releases zoom, and checks Escape navigation and exit. With the local art installed it checks weapon selection, skeleton animation and the ranged mob's arrow.
 - `tests/run.sh core` checks movement, crouch clearance, combat, menus, and local settings without sockets.
-- `tests/run.sh location` checks the Apocalypse night lighting, furnished hall, bunker entry and return, and local navigation with the pack installed. It checks the missing-pack message in an asset-free checkout.
+- `tests/run.sh location` checks the Apocalypse interiors and navigation, and opens Swamp Marshland through the main menu to check night lighting, shore spawn, jetty traversal, reset, and return. It checks the missing-pack messages in an asset-free checkout.
 - `tests/run.sh network` starts the dedicated entry point and tests two ENet clients over loopback. The detailed suite instantiates the configured main scene for all three endpoints in isolated worlds in one process, with each endpoint running the actual arena scene. The relay delays one client's datagrams by 3–5 physics ticks in each direction and drops every ninth datagram. The scenarios check prediction, convergence, the launch impulse, combat replication, and session lifecycle. Set `DHGP2_SMOKE_PORT` if UDP port 27936 is in use.
 - `tests/run.sh render` runs the launch and play checks with rendering under Xvfb. It checks the default window size, rendered menu and arena, and letterboxing after resize. The full suite includes this check when `xvfb-run` and `xauth` are installed. The runner allows Xvfb's specific graphics-driver warning about V-Sync.
 
