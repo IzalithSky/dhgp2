@@ -241,6 +241,18 @@ func _run() -> void:
 		check(absf(host_position.x - (-16.35)) < 0.08 and second.predicted.grounded
 			and second.predicted.position.distance_to(host_position) < 0.08,
 			"authoritative and predicted movement both stop at Carmick's south building")
+
+		var climber := server.arena.actors[second.own].motor
+		climber.reset(Vector3(8.5, 2.37, -5.0))
+		await frames(20)
+		axis = Vector2.DOWN
+		var climbed := await _until(func(): return climber.position.z >= 8.2, 220)
+		axis = Vector2.ZERO
+		await frames(24)
+		check(climbed and climber.grounded and climber.position.y > 9.2
+			and second.predicted.grounded and second.predicted.position.distance_to(climber.position) < 0.08,
+			"the host and predicting client reach the top of Carmick's stairs (%s and %s)" % [
+				climber.position, second.predicted.position])
 	two.session.stop()
 	server.stop()
 	for viewport in viewports:

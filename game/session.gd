@@ -215,6 +215,12 @@ func _physics_process(delta: float) -> void:
 		arena.tick()
 		if arena.tick_number % Arena.SNAPSHOT_INTERVAL == 0:
 			_publish()
+	if own != 0:
+		# Sample the final local pose once, after any prediction replay.
+		var life: int = latest_rows[own][5] if mode == Mode.CLIENT and latest_rows.has(own) else 0
+		if mode != Mode.CLIENT:
+			life = arena.actors[own].life
+		view.sample_local_step(_local_motor(), life)
 
 
 func _client_tick(command: PackedFloat32Array) -> void:
@@ -286,9 +292,7 @@ func _publish() -> void:
 
 
 func camera_position() -> Vector3:
-	if mode == Mode.CLIENT:
-		return predicted.eye_position()
-	return arena.actors[own].motor.eye_position()
+	return _local_motor().eye_position()
 
 
 func local_health() -> int:
@@ -304,5 +308,8 @@ func local_death() -> Array:
 
 
 func local_speed() -> float:
-	var motor: Motor = predicted if mode == Mode.CLIENT else arena.actors[own].motor
-	return Motor.horizontal(motor.velocity).length()
+	return Motor.horizontal(_local_motor().velocity).length()
+
+
+func _local_motor() -> Motor:
+	return predicted if mode == Mode.CLIENT else arena.actors[own].motor

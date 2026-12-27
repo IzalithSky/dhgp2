@@ -9,6 +9,9 @@ const MobArt = preload("res://game/mob_art.gd")
 const TICKS_PER_SECOND := 60.0
 const INTERPOLATION_TICKS := 6.0
 const CORPSE_FALL_SECONDS := 0.52
+const STEP_CAMERA_SECONDS := 0.05
+# Leave the descending camera below the top of the crouched hull.
+const STEP_CAMERA_HEADROOM := 0.17
 
 var frames: Array[Array] = []
 var clock := -1.0
@@ -20,6 +23,30 @@ var projectiles := {}
 var projectile_samples := {}
 var projectile_ends := {}
 var traces := {}
+var local_position := Vector3.ZERO
+var local_grounded := false
+var local_life := 0
+var step_camera_offset := 0.0
+
+
+func sample_local_step(motor: Motor, life: int) -> void:
+	var travel := motor.position - local_position
+	var flat := Motor.horizontal(travel)
+	if life != local_life or flat.length() > Motor.BODY_WIDTH or absf(travel.y) > Motor.STEP_HEIGHT:
+		step_camera_offset = 0.0
+	elif local_grounded and motor.grounded:
+		# Subtract the vertical travel accounted for by the floor's slope.
+		var rise := travel.dot(motor.ground_normal) / motor.ground_normal.y
+		if absf(rise) > 0.05:
+			step_camera_offset = clampf(step_camera_offset - rise, -Motor.STEP_HEIGHT, STEP_CAMERA_HEADROOM)
+	local_position = motor.position
+	local_grounded = motor.grounded
+	local_life = life
+
+
+func smooth_camera_step(delta: float) -> float:
+	step_camera_offset *= exp(-delta / STEP_CAMERA_SECONDS)
+	return step_camera_offset
 
 
 func push(tick: int, own: int, roster: Dictionary, rows: Dictionary, shots: Dictionary, beams: Dictionary) -> void:

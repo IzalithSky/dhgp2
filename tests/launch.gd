@@ -189,15 +189,39 @@ func _check_carmick(game: Node) -> void:
 
 	player.reset(Vector3(8.5, 2.37, -5.0))
 	await frames(5)
-	_send_key(KEY_S, true)
-	for i in range(300):
-		await physics_frame
-		if player.position.y > 8.5 and player.grounded:
-			break
-	_send_key(KEY_S, false)
-	check(player.position.y > 8.5 and player.grounded, "the CPM hull walks up Carmick's imported stairs")
+	await _check_carmick_stairs(game, player, KEY_S, Vector2(8.2, 9.22), Arena.Motor.WALK_SPEED)
+	player.reset(Vector3(8.5, 9.23, 8.3))
+	await frames(5)
+	_send_key(KEY_SHIFT, true)
+	await _check_carmick_stairs(game, player, KEY_W, Vector2(-3.5, 2.35), Arena.Motor.SPRINT_SPEED)
+	_send_key(KEY_SHIFT, false)
+	await frames(25)
+	check(absf(game.camera.position.y - player.eye_position().y) < 0.01,
+		"the stair camera settles at eye height after stopping")
 	await _check_carmick_perimeter(player)
 	game.session.stop()
+
+
+func _check_carmick_stairs(game: Node, player: Arena.Motor, key: Key, end: Vector2, speed: float) -> void:
+	var direction := signf(end.x - player.position.z)
+	var grounded := true
+	var min_speed := speed
+	var camera_lag := 0.0
+	_send_key(key, true)
+	for i in range(240):
+		await physics_frame
+		grounded = grounded and player.grounded
+		if i > 10:
+			min_speed = minf(min_speed, direction * player.velocity.z)
+		camera_lag = maxf(camera_lag, -direction * game.session.view.step_camera_offset)
+		if direction * (player.position.z - end.x) >= 0.0:
+			break
+	_send_key(key, false)
+	var route := "ascent" if direction > 0.0 else "descent"
+	check(direction * (player.position.z - end.x) >= 0.0 and absf(player.position.y - end.y) < 0.03
+		and grounded and min_speed > speed * 0.95,
+		"Carmick stair %s stays grounded at pace (slowest %.2f m/s)" % [route, min_speed])
+	check(camera_lag > 0.10, "the camera smooths Carmick stair %s" % route)
 
 
 func _check_carmick_perimeter(player: Arena.Motor) -> void:

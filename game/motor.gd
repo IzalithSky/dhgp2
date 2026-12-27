@@ -20,6 +20,7 @@ const STEP_HEIGHT := 0.36
 const WALKABLE := 0.70
 const LAUNCH := Vector3(0, 8.5, -23)
 const BODY_WIDTH := 0.7
+const HULL_MARGIN := 0.005
 const STANDING_HEIGHT := 1.7
 const CROUCH_HEIGHT := STANDING_HEIGHT * (40.0 / 56.0)
 const HEIGHT_CHANGE := STANDING_HEIGHT - CROUCH_HEIGHT
@@ -44,6 +45,9 @@ func _ready() -> void:
 	hull = CollisionShape3D.new()
 	var box := BoxShape3D.new()
 	box.size = Vector3(BODY_WIDTH, STANDING_HEIGHT, BODY_WIDTH)
+	# Jolt rounds the box corners by the margin. Keep tread edges from
+	# acting like short ramps that launch the player into the next riser.
+	box.margin = HULL_MARGIN
 	hull.shape = box
 	add_child(hull)
 
@@ -214,7 +218,11 @@ func tick(axis: Vector2, yaw: float, jump: bool, pad: AABB, speed := WALK_SPEED,
 			collision = move_and_collide(collision.get_remainder().slide(normal))
 
 	if not grounded and (velocity.y <= 0.0 or can_step):
-		_find_floor(0.12 if can_step else 0.025)
+		var snap_distance := 0.025
+		if can_step:
+			# Follow a tread down, allowing for tiny upward velocities from flat mesh normals.
+			snap_distance = STEP_HEIGHT if velocity.y <= 0.01 else 0.12
+		_find_floor(snap_distance)
 	var post_slide := horizontal(velocity)
 	# Walkable landings cannot turn fall speed into horizontal gain.
 	# On a steep face, gravity must still be able to slide us downhill.

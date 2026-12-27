@@ -560,6 +560,7 @@ func _process(delta: float) -> void:
 	var death := session.local_death()
 	if death.is_empty():
 		camera.position = session.camera_position()
+		camera.position.y += session.view.smooth_camera_step(delta)
 		camera.rotation = Vector3(pitch, yaw, 0)
 		death_camera_time = -1.0
 	else:
