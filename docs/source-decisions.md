@@ -29,6 +29,10 @@ The optional arena uses the project's original Fort Carmick geometry from Unity 
 
 The optional art uses revolver 01 and shotgun 01 from POLYGON Western (Source), the sword from ANIMATION Sword Combat, the longbow and arrow from ANIMATION Bow Combat, and skeletons 01 and 03 from POLYGON Dungeon Realms (Source v6). The mob clips come from ANIMATION Neutral Locomotion, Sword Combat, and Bow Combat. Preparation assigns local texture atlases and retargets the animation clips. The art retains its Synty licensing. [Synty licensing](https://syntystore.com/pages/licences-overview)
 
+## Local map art
+
+DHGP2's `visuals` revision `e943ddbbaa840fb53669f1ae78f23a26cf3d994f` supplies the Alder Landing arena under `game/maps/`, the walkthroughs and lighting under `locations/synty_demos/`, and the import tools. The Synty packs and generated scenes stay in the ignored `Assets/Synty/` directory under their original licenses. The README records the required editions, source paths, and installation commands. [DHGP2 visuals revision](https://github.com/IzalithSky/dhgp2/commit/e943ddbbaa840fb53669f1ae78f23a26cf3d994f) · [Synty licensing](https://syntystore.com/pages/licences-overview)
+
 ## Arena audio
 
 The bundled sound effects and wind loop are CC0 1.0. The [audio credits](../art/audio/README.md) record their authors, release versions, original paths, and edits for distribution.

@@ -7,6 +7,7 @@ const Session = preload("res://game/session.gd")
 const Arena = preload("res://game/arena.gd")
 const Command = preload("res://game/command.gd")
 const Motor = preload("res://game/motor.gd")
+const Walkthrough = preload("res://locations/synty_demos/walkthrough.gd")
 
 const JOIN_CONFIG := "user://join.cfg"
 const MAP_CONFIG := "user://map.cfg"
@@ -17,6 +18,21 @@ const WEAPONS := ["", "Revolver", "Shotgun", "Melee"]
 const MAP_TITLES := {
 	Arena.MapId.TEST: "Test Arena",
 	Arena.MapId.CARMICK: "Fort Carmick",
+	Arena.MapId.ALDER_LANDING: "Alder Landing",
+}
+const WALKTHROUGHS := {
+	Walkthrough.Demo.APOCALYPSE: {
+		"title": "Apocalypse",
+		"scene": preload("res://locations/synty_demos/apocalypse_walkthrough.tscn"),
+	},
+	Walkthrough.Demo.SWAMP_MARSHLAND: {
+		"title": "Swamp Marshland",
+		"scene": preload("res://locations/synty_demos/swamp_marshland_walkthrough.tscn"),
+	},
+	Walkthrough.Demo.HORROR_CARNIVAL: {
+		"title": "Horror Carnival",
+		"scene": preload("res://locations/synty_demos/horror_carnival_walkthrough.tscn"),
+	},
 }
 const DEATH_CAMERA_SECONDS := 0.45
 const DEAD_EYE_HEIGHT := 8.0 * Motor.QUAKE_UNIT
@@ -54,7 +70,7 @@ var waiting_slot := -1
 var binding_buttons := {}
 var launch_address := ""
 var launch_port := Session.DEFAULT_PORT
-var selected_map := Arena.MapId.TEST
+var selected_map: int = Arena.MapId.TEST
 var message := ""
 var yaw := 0.0
 var pitch := 0.0
@@ -73,8 +89,12 @@ func _ready() -> void:
 	session.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(session)
 	var args := OS.get_cmdline_user_args()
+	var command_line_map := Arena.MapId.TEST
+	if "--alder" in args:
+		command_line_map = Arena.MapId.ALDER_LANDING
+	elif "--carmick" in args:
+		command_line_map = Arena.MapId.CARMICK
 	if "--server" in args:
-		var map_id := Arena.MapId.CARMICK if "--carmick" in args else Arena.MapId.TEST
 		var port_arg := args.find("--port")
 		var port := Session.DEFAULT_PORT
 		if port_arg >= 0:
@@ -83,11 +103,14 @@ func _ready() -> void:
 			printerr("Use a UDP port from 1 to 65535.")
 			get_tree().quit(1)
 			return
-		var result := session.start_server(Session.Mode.DEDICATED, port, map_id)
+		var result := session.start_server(Session.Mode.DEDICATED, port, command_line_map)
 		if result == OK:
 			print("DHGP2 server ready on UDP ", port)
 		else:
-			printerr("Server failed: ", error_string(result))
+			if result == ERR_FILE_NOT_FOUND and command_line_map == Arena.MapId.ALDER_LANDING:
+				printerr(Arena.AlderLanding.INSTALL_MESSAGE)
+			else:
+				printerr("Server failed: ", error_string(result))
 			get_tree().quit(1)
 		return
 	bindings.load_saved()
@@ -97,10 +120,10 @@ func _ready() -> void:
 		launch_address = str(config.get_value("join", "address", ""))
 	if config.load(MAP_CONFIG) == OK:
 		var saved_map: Variant = config.get_value("game", "map", Arena.MapId.TEST)
-		if saved_map is int and MAP_TITLES.has(saved_map):
-			selected_map = saved_map as Arena.MapId
-	if "--carmick" in args:
-		selected_map = Arena.MapId.CARMICK
+		if saved_map is int and (MAP_TITLES.has(saved_map) or WALKTHROUGHS.has(saved_map)):
+			selected_map = saved_map
+	if command_line_map != Arena.MapId.TEST:
+		selected_map = command_line_map
 	session.local_input = _command
 	session.entered.connect(_entered)
 	session.ended.connect(_ended)
@@ -293,7 +316,7 @@ func _show(next: String) -> void:
 			_button("Exit", "Exit Game", _exit_game)
 		"singleplayer":
 			_title("Singleplayer")
-			var map_select := _map_picker()
+			var map_select := _map_picker(true)
 			_button("StartSingleplayer", "Start Game", _start.bind(Session.Mode.SINGLEPLAYER, map_select))
 			_button("Back", "Back", _show.bind("main"))
 		"host", "join":
@@ -404,16 +427,26 @@ func _button(id: String, caption: String, callback: Callable) -> void:
 		button.grab_focus()
 
 
-func _map_picker() -> OptionButton:
+func _map_picker(include_walkthroughs := false) -> OptionButton:
 	_label("Map", MUTED)
 	var selector := OptionButton.new()
 	selector.name = "Map"
 	selector.custom_minimum_size.y = 38
 	for map_id: Arena.MapId in MAP_TITLES:
-		selector.add_item(MAP_TITLES[map_id], map_id)
-	selector.select(selector.get_item_index(selected_map))
+		var title: String = MAP_TITLES[map_id]
+		if not Arena.map_available(map_id):
+			title += " (assets required)"
+		selector.add_item(title, map_id)
+	if include_walkthroughs:
+		for demo_id: Walkthrough.Demo in WALKTHROUGHS:
+			var title: String = WALKTHROUGHS[demo_id]["title"]
+			if not Walkthrough.available(demo_id):
+				title += " (assets required)"
+			selector.add_item(title, demo_id)
+	var selected_index := selector.get_item_index(selected_map)
+	selector.select(selected_index if selected_index >= 0 else selector.get_item_index(Arena.MapId.TEST))
 	selector.item_selected.connect(func(index: int) -> void:
-		_remember_map(selector.get_item_id(index) as Arena.MapId))
+		_remember_map(selector.get_item_id(index)))
 	menu.add_child(selector)
 	return selector
 
@@ -488,14 +521,26 @@ func _escape() -> void:
 func _start(mode: Session.Mode, map_select: OptionButton) -> void:
 	if mode == Session.Mode.HOST:
 		launch_port = int(port_edit.value)
-	var map_id := map_select.get_selected_id() as Arena.MapId
+	var map_id := map_select.get_selected_id()
 	_remember_map(map_id)
-	var result := session.start_server(mode, launch_port, map_id)
-	if result != OK:
+	if mode == Session.Mode.SINGLEPLAYER and WALKTHROUGHS.has(map_id):
+		var demo_id := map_id as Walkthrough.Demo
+		if not Walkthrough.available(demo_id):
+			_error(Walkthrough.install_message(demo_id))
+			return
+		var demo_scene: PackedScene = WALKTHROUGHS[demo_id]["scene"]
+		var scene_result := get_tree().change_scene_to_packed(demo_scene)
+		if scene_result != OK:
+			_error("Could not open the walkthrough. " + error_string(scene_result))
+		return
+	var result := session.start_server(mode, launch_port, map_id as Arena.MapId)
+	if result == ERR_FILE_NOT_FOUND and map_id == Arena.MapId.ALDER_LANDING:
+		_error(Arena.AlderLanding.INSTALL_MESSAGE)
+	elif result != OK:
 		_error("Could not start the session. " + error_string(result))
 
 
-func _remember_map(map_id: Arena.MapId) -> void:
+func _remember_map(map_id: int) -> void:
 	if map_id == selected_map:
 		return
 	selected_map = map_id

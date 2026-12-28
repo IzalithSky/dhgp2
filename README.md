@@ -21,7 +21,7 @@ Run these commands from the project root with `GODOT_BIN` set to the Godot 4.8 e
 
 The standalone game opens at 1280 × 720 and preserves its 16:9 aspect ratio when resized. For a standalone window when pressing Play in the editor, open the **Game** workspace and set the embedding mode to **Disabled**. [Godot game embedding](https://docs.godotengine.org/en/4.8/tutorials/editor/game_embedding.html)
 
-Choose **Test Arena** or **Fort Carmick** in **Singleplayer** or **Host**. Both menus remember your last map choice across restarts. Singleplayer runs the authoritative arena locally. Host starts a multiplayer session on the selected map. **Join** takes a server address and UDP port and loads the server's map. Join remembers the last address locally. The default is UDP 27020. For a dedicated server, run:
+Choose **Test Arena**, **Fort Carmick**, or **Alder Landing** in **Singleplayer** or **Host**. **Singleplayer** also offers the **Apocalypse**, **Swamp Marshland**, and **Horror Carnival** walkthroughs. The game remembers your last map choice across restarts. Host defaults to Test Arena when the saved choice is a walkthrough. Singleplayer runs the authoritative arenas locally. Host starts a multiplayer session on the selected arena. **Join** takes a server address and UDP port and loads the server's map. Join remembers the last address locally. The default is UDP 27020. For a dedicated server, run:
 
 ```sh
 "$GODOT_BIN" --headless --path . -- --server --port 27020
@@ -33,7 +33,7 @@ Escape opens or closes the game menu during play, goes back or cancels in submen
 
 The white pad ahead of spawn launches you down the center lane. The combat area is on the right and the movement fixtures are on the left and across the far side of the arena. The low tunnel marked **Crouch** checks clearance when you stand back up. The placeholder palette uses grey for the level, blue for players, orange and red for enemies, purple for weapons, and lime for projectiles.
 
-Both arenas include ambient wind, footsteps, and positional combat audio. See the [audio credits and mix notes](art/audio/README.md) for source licenses and volume tuning.
+The arenas include ambient wind, footsteps, and positional combat audio. See the [audio credits and mix notes](art/audio/README.md) for source licenses and volume tuning.
 
 ### Fort Carmick
 
@@ -41,11 +41,91 @@ Fort Carmick is a port of the Unity prototype's fort with grid markings and glas
 
 Edit [Carmick in Blender](art/carmick/carmick.blend) and export it as glTF Binary to `game/maps/carmick.glb`. Export the whole scene with **+Y Up** and keep the `-col` suffix on solid meshes so Godot creates their static collision during import. The Godot scene supplies lighting, and the arena supplies spawn points. [Godot collision import suffixes](https://docs.godotengine.org/en/4.8/tutorials/assets_pipeline/importing_3d_scenes/node_type_customization.html#create-collisions-col-convcol-colonly-convcolonly)
 
+### Alder Landing
+
+A late-19th-century swamp settlement with a ferry landing and trading post, a sawmill with an upper platform, and a chapel beside the cemetery. The three reusable building compounds sit directly on the original swamp terrain. Each has a walkable interior. The map clears original scenery and its collision where it intersects a compound footprint.
+
+#### Set up on another machine
+
+1. Check out this revision and install Godot 4.8 and Python 3.9 or later. Use the same game revision and asset packs on every client and dedicated server.
+2. Extract the following licensed Synty downloads. Pass the folders listed here to the installers. [Synty licensing](https://syntystore.com/pages/licences-overview)
+
+   | Download | Extracted folder to use |
+   | --- | --- |
+   | POLYGON Nature Biomes Swamp Marshland, Unreal 5.3 v1.8.3 | Project root containing `Content/Biomes/PNB_Swamp/Maps/Demo.umap` |
+   | POLYGON Nature Biomes Swamp Marshland, Source v4 | Root containing `FBX/` and `Textures/` |
+   | POLYGON Western, Source | Root containing `FBX/` and `Textures/` |
+   | POLYGON Western Frontier, Source | Root containing `FBX/` and `Textures/` |
+
+3. From the DHGP2 repository root, point `GODOT_BIN` to the Godot executable and run both installers. They read the extracted files and use Godot for conversion. Both scripts also accept `--godot` with the executable path. On Windows, set `GODOT_BIN` in your shell and use `py -3` if you use the Python launcher.
+
+   ```sh
+   export GODOT_BIN="/path/to/godot"
+   python3 tools/install_swamp_marshland.py "/path/to/Swamp Marshland Unreal" "/path/to/Swamp Marshland Source"
+   python3 tools/install_alder_landing.py "/path/to/Western Source" "/path/to/Western Frontier Source"
+   ```
+
+   Each installer prints an **Installed** message when it finishes. Godot may show FBX warnings while importing the source meshes. The installers create `Assets/Synty/PolygonSwampMarshland/Demo.scn` and `Assets/Synty/PolygonAlderLanding/Compounds.scn` alongside their textures. Keep both generated folders local and Git-ignored. If the scene and textures are already present, skip that installer. To rebuild, move its generated folder out of the checkout and rerun the command.
+
+4. Open the project and press **F5**, or run `"$GODOT_BIN" --path .`. Choose **Singleplayer → Alder Landing → Start Game**, or select **Alder Landing** in **Host**. If the map picker says **assets required**, check that both generated scene files are in this checkout. Test Arena and Fort Carmick can run without these packs.
+
+For a dedicated server, run the following command. In the client, choose **Join** and enter the server address and UDP port. Use `127.0.0.1` for the address when the client and server are on the same machine.
+
+```sh
+"$GODOT_BIN" --headless --path . -- --server --alder --port 27020
+```
+
+To verify an installation, run `"$GODOT_BIN" --headless --path . --script res://tests/alder_landing.gd`. With both packs installed, the test checks the compound interiors and multiplayer over loopback.
+
 ### Optional Synty combat art
 
 With a licensed copy of the selected asset files in `references/synty-combat/`, run `tools/prepare_synty.sh` using Godot 4.8. You can pass a different source directory as its first argument. The script prepares the Western revolver and shotgun, sword, skeletal enemies and bow projectile under `local_assets/synty/`. See the [asset inputs](tools/prepare_synty.gd) for the expected filenames and folder layout.
 
 The game loads those scenes automatically when present, and uses the built-in placeholders for missing scenes. Use `DHGP2_PLACEHOLDERS=1 tests/run.sh launch` to test a checkout without the art. The raw files and prepared scenes are kept outside Git. [Synty licensing](https://syntystore.com/pages/licences-overview)
+
+## Synty Apocalypse walkthrough
+
+### Set up on another machine
+
+1. Check out this branch and install Godot 4.8 and Python 3.
+2. Extract a licensed copy of the **POLYGON Apocalypse Godot** pack. Use the extracted project folder that contains `Assets/Synty/PolygonApocalypse/`.
+3. From the DHGP2 repository root, run the installer with that folder as its source.
+
+   ```sh
+   python3 tools/install_synty_demo.py apocalypse "/path/to/Apocalypse Godot project"
+   ```
+
+   On Windows, use `py -3` in place of `python3` if you use the Python launcher. The installer copies the pack into the Git-ignored `Assets/Synty/PolygonApocalypse/` folder.
+
+4. Open this project in Godot and wait for it to import the assets. Choose **Singleplayer → Apocalypse → Start Game**.
+
+The walkthrough loads the original Synty city demo and applies the editable `apocalypse_night.tscn` lighting scene. Use WASD and mouse look, Shift to sprint, Ctrl to crouch, Space to jump, R to reset, and Escape to return to the main menu.
+
+The industrial hall at the start uses Synty's furnished layout from `Demo_Building_Interior_Dressing.tscn`. Find the striped bunker door by the radio tower and quarantine camp. Press **E** when prompted to enter Synty's `Demo_Bunker.tscn`. Return to the landing inside and press **E** to go back to the city door.
+
+## Synty Swamp Marshland walkthrough
+
+Choose **Singleplayer → Swamp Marshland → Start Game**. The nighttime walkthrough starts on the shore near the raised shack. Use WASD and mouse look, Shift to sprint, Ctrl to crouch, Space to jump, R to reset, and Escape to return to the main menu.
+
+To install on another machine, use the licensed **POLYGON Nature Biomes – Swamp Marshland** Unreal 5.3 v1.8.3 and Source v4 packs. Pass the extracted Unreal project root and the source folder containing `FBX/` and `Textures/`. Set `GODOT_BIN` to Godot 4.8 and run:
+
+```sh
+python3 tools/install_swamp_marshland.py "/path/to/Swamp Marshland Unreal" "/path/to/Swamp Marshland Source"
+```
+
+The importer uses `Content/Biomes/PNB_Swamp/Maps/Demo.umap` for the terrain heights, dominant ground layers, and static mesh placements. It blends the source ground layers through texture masks that span the terrain tiles. Godot supplies the lighting, water shader, and collision for walking. The generated scene and licensed textures stay in the Git-ignored `Assets/Synty/PolygonSwampMarshland/` directory. [Synty licensing](https://syntystore.com/pages/licences-overview)
+
+## Synty Horror Carnival walkthrough
+
+Choose **Singleplayer → Horror Carnival → Start Game**. The walkthrough starts on the road facing the carnival entrance. Use WASD and mouse look, Shift to sprint, Ctrl to crouch, Space to jump, R to reset, and Escape to return to the main menu.
+
+To install on another machine, use the licensed **Horror Carnival** Unreal 5.3 v1.2.0 project, **Horror Carnival** Source v4 pack, and Synty **Generic** source folder. Set `GODOT_BIN` to Godot 4.8 and run:
+
+```sh
+python3 tools/install_horror_carnival.py "/path/to/Carnival Unreal" "/path/to/Carnival Source" "/path/to/Generic"
+```
+
+The importer reads placements from `Content/PolygonHorrorCarnival/Maps/Demo.umap`. The Godot walkthrough uses static rides, recreated lighting, and walking collision. Ground surfaces use textured dirt and grass, and loose props are fitted to nearby floors or counters. The individual balloon props in the Unreal demo require meshes that are absent from the FBX download. The generated scene and licensed textures stay in the Git-ignored `Assets/Synty/PolygonHorrorCarnival/` directory. [Synty licensing](https://syntystore.com/pages/licences-overview)
 
 ## Verify
 
@@ -60,7 +140,9 @@ The runner uses Bash, `timeout`, `rg`, and isolated Godot user data. It runs God
 
 - `tests/run.sh launch` starts the project through its ordinary entry point, then loads the configured main scene, enters Singleplayer, moves, crouches, jumps with the wheel, holds and releases zoom, and checks Escape navigation and exit. With the local art installed it checks weapon selection, skeleton animation and the ranged mob's arrow.
 - `tests/run.sh core` checks movement, crouch clearance, combat, menus, and local settings without sockets.
+- `tests/run.sh location` checks the Apocalypse interiors and navigation, the Horror Carnival entrance and scenery placements, and the Swamp Marshland walkthrough. It checks the missing-pack messages in an asset-free checkout.
 - `tests/run.sh network` starts the dedicated entry point and tests two ENet clients over loopback. The detailed suite instantiates the configured main scene for all three endpoints in isolated worlds in one process, with each endpoint running the actual arena scene. The relay delays one client's datagrams by 3–5 physics ticks in each direction and drops every ninth datagram. The scenarios check prediction, convergence, the launch impulse, combat replication, and session lifecycle. Set `DHGP2_SMOKE_PORT` if UDP port 27936 is in use.
+- `tests/run.sh alder` walks through the three Alder Landing compounds and checks a dedicated server with two clients. It checks the installation message when the licensed packs are absent.
 - `tests/run.sh render` runs the launch and play checks with rendering under Xvfb. It checks the default window size, rendered menu and arena, and letterboxing after resize. The full suite includes this check when `xvfb-run` and `xauth` are installed. The runner allows Xvfb's specific graphics-driver warning about V-Sync.
 
 ## Performance history

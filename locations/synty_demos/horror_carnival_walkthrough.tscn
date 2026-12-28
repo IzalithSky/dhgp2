@@ -1,0 +1,28 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://locations/synty_demos/walkthrough.gd" id="1"]
+
+[node name="HorrorCarnivalWalkthrough" type="Node3D"]
+script = ExtResource("1")
+demo_id = 102
+spawn_sample = Vector3(1.076, 1.5, 39.948)
+return_scene = "res://ui/main.tscn"
+
+[node name="Demo" type="Node3D" parent="."]
+
+[node name="Camera3D" type="Camera3D" parent="."]
+keep_aspect = 0
+current = true
+fov = 90.0
+far = 200.0
+
+[node name="Overlay" type="CanvasLayer" parent="."]
+
+[node name="Controls" type="Label" parent="Overlay"]
+offset_left = 18.0
+offset_top = 14.0
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.9)
+theme_override_constants/shadow_offset_x = 1
+theme_override_constants/shadow_offset_y = 2
+theme_override_font_sizes/font_size = 16
+text = "WASD  Move    Shift  Sprint    Ctrl  Crouch    Space  Jump    R  Reset    Esc  Main menu"

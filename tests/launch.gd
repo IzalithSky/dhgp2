@@ -4,6 +4,7 @@ const BASE_SIZE := Vector2i(1280, 720)
 const Arena = preload("res://game/arena.gd")
 const CombatArt = preload("res://game/combat_art.gd")
 const ArenaAudio = preload("res://game/arena_audio.gd")
+const Walkthrough = preload("res://locations/synty_demos/walkthrough.gd")
 
 
 func _initialize() -> void:
@@ -56,7 +57,8 @@ func _run() -> void:
 	await frames(5)
 	var maps := game.find_child("Map", true, false) as OptionButton
 	check(game.page == "singleplayer" and maps != null and maps.selected == maps.get_item_index(Arena.MapId.TEST)
-		and maps.get_item_index(Arena.MapId.CARMICK) >= 0, "Singleplayer offers both maps and defaults to Test Arena")
+		and maps.get_item_index(Arena.MapId.CARMICK) >= 0 and maps.get_item_index(Arena.MapId.ALDER_LANDING) >= 0,
+		"Singleplayer offers the three arenas and defaults to Test Arena")
 	_send_key(KEY_ESCAPE, true)
 	_send_key(KEY_ESCAPE, false)
 	await frames(2)
@@ -186,6 +188,7 @@ func _run() -> void:
 	check(game.session.own == 0 and game.find_child("Exit", true, false) != null,
 		"Leave Session returns to a main menu with an Exit button")
 	await _check_carmick(game)
+	await _check_walkthroughs()
 	# Let Godot's audio thread finish the stopped streams before testing immediate exit.
 	await frames(5)
 	var label := "rendered launch, resize and play" if rendered else "headless launch and play"
@@ -242,6 +245,41 @@ func _check_carmick(game: Node) -> void:
 		"the stair camera settles at eye height after stopping")
 	await _check_carmick_perimeter(player)
 	game.session.stop()
+
+
+func _check_walkthroughs() -> void:
+	var game := current_scene
+	for demo_id: Walkthrough.Demo in Walkthrough.Demo.values():
+		game.find_child("Singleplayer", true, false).pressed.emit()
+		var maps := game.find_child("Map", true, false) as OptionButton
+		var index := maps.get_item_index(demo_id)
+		check(index >= 0, "Singleplayer offers walkthrough %s" % Walkthrough.Demo.find_key(demo_id))
+		if index < 0:
+			game.find_child("Back", true, false).pressed.emit()
+			continue
+		maps.select(index)
+		game.find_child("StartSingleplayer", true, false).pressed.emit()
+		if Walkthrough.available(demo_id):
+			await frames(6)
+			var preview := current_scene as Walkthrough
+			check(preview != null and preview.demo_id == demo_id, "the picker opens the selected walkthrough")
+			if preview:
+				_send_key(KEY_ESCAPE, true)
+				_send_key(KEY_ESCAPE, false)
+				await frames(3)
+				game = current_scene
+				check(game.has_node("Session") and game.page == "main", "Escape returns from the walkthrough")
+		else:
+			check("assets required" in maps.get_item_text(index) and game.session.arena == null
+				and game.notice.text == Walkthrough.install_message(demo_id),
+				"the picker explains how to install the unavailable walkthrough")
+			game.find_child("Back", true, false).pressed.emit()
+
+	game.find_child("Host", true, false).pressed.emit()
+	var host_maps := game.find_child("Map", true, false) as OptionButton
+	check(host_maps.item_count == 3 and host_maps.get_selected_id() == Arena.MapId.TEST,
+		"Host offers the three arenas and defaults to Test Arena after selecting a walkthrough")
+	game.find_child("Back", true, false).pressed.emit()
 
 
 func _check_weapon_overlay(game: Node) -> void:

@@ -1,0 +1,18 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://game/maps/alder_landing.gd" id="1"]
+[ext_resource type="PackedScene" path="res://game/maps/alder/ferry.tscn" id="2"]
+[ext_resource type="PackedScene" path="res://game/maps/alder/mill.tscn" id="3"]
+[ext_resource type="PackedScene" path="res://game/maps/alder/chapel.tscn" id="4"]
+
+[node name="AlderLanding" type="Node3D"]
+script = ExtResource("1")
+
+[node name="FerryLanding" parent="." instance=ExtResource("2")]
+position = Vector3(-19, 0.465, -24)
+
+[node name="SawmillYard" parent="." instance=ExtResource("3")]
+position = Vector3(32, 0.38, -9)
+
+[node name="ChapelCemetery" parent="." instance=ExtResource("4")]
+position = Vector3(-35, 1.85, 46)
