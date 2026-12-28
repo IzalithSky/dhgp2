@@ -58,6 +58,11 @@ func _run() -> void:
 	output.store_string(JSON.stringify(result))
 	output.close()
 	print("PROFILE: ", "rendered" if rendered else "headless")
+	session.stop()
+	# Fixed FPS advances simulation time faster than the audio mixer's wall clock.
+	var audio_deadline := Time.get_ticks_msec() + 150
+	while Time.get_ticks_msec() < audio_deadline:
+		await process_frame
 	quit()
 
 

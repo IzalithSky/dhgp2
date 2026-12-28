@@ -23,6 +23,8 @@ Use separate traffic channels for input, snapshots, and reliable session or enti
 
 The server simulates at 60 Hz and publishes full snapshots at 20 Hz. Each snapshot includes the recipient's acknowledged input sequence. Reliable messages carry membership, and input and snapshots travel on separate ordered-unreliable channels. Each command reports the selected weapon independently of any fire press.
 
+Snapshots include Carmick's objective progress and mission result. The server compresses snapshots and splits larger ones across packets. Clients apply a snapshot only after receiving all its parts, so a dropped packet leaves the previous complete state in place until a later snapshot arrives.
+
 Clients resend up to ten recent unacknowledged commands. The server waits up to two ticks for a gap, coasting with neutral input while preserving crouch. If the backlog exceeds ten ticks, the server keeps the newest three commands and any earlier moves back to the first jump or attack press within the resend window. Older presses expire. Recovery still runs at most one movement step per player per tick.
 
 The local client restores the authoritative position, velocity, ground contact, crouch, and pad occupancy before replaying pending moves through the same CPM-style motor and 368 u/s cap as the server. Remote actors and active projectiles interpolate between recent snapshots. Use the same build on clients and servers.

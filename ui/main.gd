@@ -49,6 +49,7 @@ var menu: VBoxContainer
 var hud: Control
 var hud_status: Label
 var hud_help: Label
+var hud_objectives: Label
 var hud_crosshair: Label
 var damage_flash: TextureRect
 var theme: Theme
@@ -227,6 +228,8 @@ func _build_canvas() -> void:
 	cross.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud_status = _hud_panel(Control.PRESET_BOTTOM_LEFT, Vector2(24, -88))
 	hud_help = _hud_panel(Control.PRESET_TOP_LEFT, Vector2(24, 24))
+	hud_objectives = _hud_panel(Control.PRESET_TOP_LEFT, Vector2(24, 68))
+	hud_objectives.get_parent().hide()
 
 	backdrop = ColorRect.new()
 	layer.add_child(backdrop)
@@ -357,6 +360,12 @@ func _show(next: String) -> void:
 			_button("Settings", "Settings", _open_submenu.bind("settings"))
 			_button("Leave", "Leave Session", session.leave)
 			_button("Exit", "Exit Game", _exit_game)
+		"result":
+			var won: bool = session.mission_state["phase"] == Arena.CarmickMission.Phase.VICTORY
+			_title("Victory" if won else "Game Over", "Extraction complete" if won else "No players survived")
+			if session.mode == Session.Mode.SINGLEPLAYER:
+				_button("Retry", "Retry", _retry_carmick)
+			_button("Leave", "Return to Main Menu", session.leave)
 		"bindings":
 			_title("Key Bindings", "Choose a slot, then press a key, click, or scroll.")
 			var grid := GridContainer.new()
@@ -423,7 +432,8 @@ func _button(id: String, caption: String, callback: Callable) -> void:
 	button.custom_minimum_size.y = 38
 	button.pressed.connect(callback)
 	menu.add_child(button)
-	if id in ["Singleplayer", "StartSingleplayer", "Resume", "StartHost", "Cancel"]:
+	if id in ["Singleplayer", "StartSingleplayer", "Resume", "StartHost", "Cancel", "Retry"] or (
+			id == "Leave" and page == "result" and session.mode != Session.Mode.SINGLEPLAYER):
 		button.grab_focus()
 
 
@@ -515,7 +525,15 @@ func _escape() -> void:
 		"singleplayer", "host", "join": _show("main")
 		"bindings", "settings": _back()
 		"connecting": session.stop()
+		"result": session.leave()
 		"main": _exit_game()
+
+
+func _retry_carmick() -> void:
+	session.stop()
+	var result := session.start_server(Session.Mode.SINGLEPLAYER, launch_port, Arena.MapId.CARMICK)
+	if result != OK:
+		_error("Could not restart Fort Carmick. " + error_string(result))
 
 
 func _start(mode: Session.Mode, map_select: OptionButton) -> void:
@@ -697,6 +715,20 @@ func _zoom_sensitivity() -> float:
 func _process(delta: float) -> void:
 	if not camera or session.own == 0 or get_tree().paused:
 		return
+	if session.mission_finished():
+		if page != "result":
+			weapon_layer.hide()
+			view_weapon.hide()
+			_show("result")
+		return
+	var objectives := session.mission_state
+	hud_objectives.get_parent().visible = not objectives.is_empty()
+	if not objectives.is_empty():
+		if objectives["phase"] == Arena.CarmickMission.Phase.EXTRACTION:
+			hud_objectives.text = "Hold the extraction zone for 5 seconds"
+		else:
+			hud_objectives.text = "Capture points  %d / %d  ·  Hold each zone for 3 seconds" % [
+				objectives["captured"], Arena.CarmickMission.CAPTURE_LIMIT]
 	var health := session.local_health()
 	var death := session.local_death()
 	var flash := session.view.advance_damage_flash(delta)
@@ -726,7 +758,7 @@ func _process(delta: float) -> void:
 	weapon_layer.visible = view_weapon.visible
 	hud_crosshair.visible = health > 0
 	hud_status.text = "%s   |   %s   |   %.0f u/s   |   %d FPS" % [
-		"%d HP" % health if health > 0 else "Respawning…", WEAPONS[weapon],
+		"%d HP" % health if health > 0 else ("Eliminated" if session.arena.mission else "Respawning…"), WEAPONS[weapon],
 		session.local_speed() / Motor.QUAKE_UNIT, Engine.get_frames_per_second()]
 
 

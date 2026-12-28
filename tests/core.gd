@@ -32,8 +32,90 @@ func _run() -> void:
 	_spawn_presentation()
 	_camera_effects()
 	await _combat()
+	await _carmick_mission()
 	await _menus()
 	finish("movement, combat, menus and persisted bindings")
+
+
+func _carmick_mission() -> void:
+	var arena := Arena.new()
+	arena.map_id = Arena.MapId.CARMICK
+	root.add_child(arena)
+	await frames(2)
+	var mission := arena.mission
+	var rules = Arena.CarmickMission
+	arena.tick()
+	check(mission.phase == rules.Phase.WAITING and arena.actors.is_empty(),
+		"Carmick waits for players before starting objectives and the first wave")
+	arena.add_actor(1, Arena.Kind.PLAYER, Arena.CARMICK_SPAWNS[0])
+	arena.tick()
+	check(mission.capture_points.get_child_count() == 16 and mission.enemy_spawns.get_child_count() == 3
+		and mission.active.size() == rules.ACTIVE_POINTS, "Carmick starts three of the sixteen original capture points")
+	var first_wave_size := arena.actors.size()
+	check(arena.actors.has(-1) and arena.actors.has(-9) and arena.actors.has(-17)
+		and first_wave_size <= 1 + 3 * rules.ENEMIES_PER_SPAWN, "the wave uses all three spawners with a fixed enemy cap")
+	if not arena.actors.has(-1) or mission.active.is_empty():
+		arena.free()
+		return
+	var enemy := arena.actors[-1]
+	arena._eliminate(enemy)
+	arena.tick_number = mission.next_wave - 2
+	arena.tick()
+	check(enemy.health == 0, "Carmick enemies wait for the next wave")
+	arena.tick()
+	check(enemy.health > 0 and arena.actors.size() <= 1 + 3 * rules.ENEMIES_PER_SPAWN,
+		"the wave replenishes enemies without accumulating unlimited actors")
+	for id in arena.actors.keys():
+		if id < 0:
+			arena.remove_actor(id)
+	var player := arena.actors[1].motor
+	var index: int = mission.active.keys()[0]
+	player.reset(mission.capture_points.get_child(index).position + Vector3.UP * 0.87)
+	arena.tick()
+	player.reset(mission.extraction.position + Vector3.UP * 0.87)
+	arena.tick()
+	check(mission.active[index] == 1 and mission.extraction_ticks == 0,
+		"capture progress is retained outside the zone and extraction starts locked")
+	for i in rules.CAPTURE_LIMIT:
+		if mission.active.is_empty():
+			break
+		index = mission.active.keys()[0]
+		player.reset(mission.capture_points.get_child(index).position + Vector3.UP * 0.87)
+		for tick in rules.CAPTURE_TICKS - mission.active[index]:
+			arena.tick()
+	check(mission.captured == rules.CAPTURE_LIMIT and mission.phase == rules.Phase.EXTRACTION and mission.active.is_empty(),
+		"ten completed captures unlock extraction and turn off the capture points")
+	var next_wave := mission.next_wave
+	arena.tick_number = next_wave
+	arena.tick()
+	check(arena.actors.size() == 1 and mission.next_wave == next_wave, "unlocking extraction stops new waves")
+	player.reset(mission.extraction.position + Vector3.UP * 0.87)
+	arena.tick()
+	player.reset(Arena.CARMICK_SPAWNS[0])
+	arena.tick()
+	check(mission.extraction_ticks == 0, "leaving extraction resets the continuous hold")
+	player.reset(mission.extraction.position + Vector3.UP * 0.87)
+	for tick in rules.EXTRACTION_TICKS:
+		arena.tick()
+	check(mission.phase == rules.Phase.VICTORY, "holding extraction for five seconds wins the mission")
+	arena.free()
+
+	arena = Arena.new()
+	arena.map_id = Arena.MapId.CARMICK
+	root.add_child(arena)
+	await frames(2)
+	arena.add_actor(1, Arena.Kind.PLAYER, Arena.CARMICK_SPAWNS[0])
+	arena.add_actor(2, Arena.Kind.PLAYER, Arena.CARMICK_SPAWNS[1])
+	arena.tick()
+	arena._eliminate(arena.actors[1])
+	arena.tick_number += Arena.RESPAWN_TICKS
+	arena.tick()
+	check(arena.actors[1].health == 0 and arena.mission.phase == rules.Phase.CAPTURE,
+		"a dead teammate stays eliminated while another player is alive")
+	arena._eliminate(arena.actors[2])
+	arena.tick()
+	check(arena.mission.phase == rules.Phase.DEFEAT, "losing the full team ends the mission")
+	arena.free()
 
 
 func _movement() -> void:

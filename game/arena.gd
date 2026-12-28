@@ -5,6 +5,7 @@ const Map = preload("res://game/test_map.gd")
 const Weapon = preload("res://game/weapon.gd")
 const Command = preload("res://game/command.gd")
 const AlderLanding = preload("res://game/maps/alder_landing.gd")
+const CarmickMission = preload("res://game/maps/carmick_mission.gd")
 
 enum Kind { PLAYER, MELEE_AI, RANGED_AI }
 enum Attack { NONE, REVOLVER, SHOTGUN, MELEE, BOW }
@@ -83,6 +84,7 @@ var next_sound := 1
 var spawn_probe := PhysicsShapeQueryParameters3D.new()
 var map_id := MapId.TEST
 var pad := Map.PAD
+var mission: CarmickMission
 
 
 static func player_spawns(id: MapId) -> Array:
@@ -111,6 +113,7 @@ func _ready() -> void:
 	match map_id:
 		MapId.CARMICK:
 			add_child(preload("res://game/maps/carmick.tscn").instantiate())
+			mission = get_node("Carmick/SpawnerController")
 		MapId.ALDER_LANDING:
 			add_child(preload("res://game/maps/alder_landing.tscn").instantiate())
 		_:
@@ -120,10 +123,9 @@ func _ready() -> void:
 
 
 func spawn_bots() -> void:
-	if map_id == MapId.CARMICK:
-		add_actor(-1, Kind.MELEE_AI, Vector3(-39, 2.37, -34))
-		add_actor(-2, Kind.RANGED_AI, Vector3(-5, 2.37, -35))
-	elif map_id == MapId.ALDER_LANDING:
+	if mission:
+		return
+	if map_id == MapId.ALDER_LANDING:
 		add_actor(-1, Kind.MELEE_AI, Vector3(31.1, 1.18, -7.5))
 		add_actor(-2, Kind.RANGED_AI, Vector3(-36.6, 2.89, 51.8))
 	else:
@@ -152,9 +154,7 @@ func add_actor(id: int, kind: int, spawn: Vector3) -> void:
 
 
 func _try_spawn(actor: Actor) -> bool:
-	spawn_probe.transform = Transform3D(Basis.IDENTITY, to_global(actor.spawn))
-	spawn_probe.exclude = [actor.motor.solid_body.get_rid()]
-	if not get_world_3d().direct_space_state.intersect_shape(spawn_probe, 1).is_empty():
+	if not _spawn_clear(actor.spawn, Motor.ACTOR_LAYER, [actor.motor.solid_body.get_rid()]):
 		return false
 	actor.motor.reset(actor.spawn)
 	actor.health = MAX_HEALTH
@@ -165,6 +165,13 @@ func _try_spawn(actor: Actor) -> bool:
 	actor.death = []
 	actor.shot_tick = -1
 	return true
+
+
+func _spawn_clear(at: Vector3, mask: int, exclude: Array[RID] = []) -> bool:
+	spawn_probe.transform = Transform3D(Basis.IDENTITY, to_global(at))
+	spawn_probe.collision_mask = mask
+	spawn_probe.exclude = exclude
+	return get_world_3d().direct_space_state.intersect_shape(spawn_probe, 1).is_empty()
 
 
 func remove_actor(id: int) -> void:
@@ -199,9 +206,12 @@ func tick() -> void:
 	tick_number += 1
 	while not sound_events.is_empty() and tick_number - sound_events.front()[1] >= SOUND_HISTORY_TICKS:
 		sound_events.pop_front()
+	if mission and mission.phase >= CarmickMission.Phase.VICTORY:
+		return
 	for id in actors:
 		var actor := actors[id]
-		if actor.health <= 0 and tick_number >= actor.respawn_at:
+		if actor.health <= 0 and tick_number >= actor.respawn_at and (
+				not mission or (actor.kind == Kind.PLAYER and actor.life == 0)):
 			_try_spawn(actor)
 		if actor.kind == Kind.PLAYER:
 			_player_tick(id, actor)
@@ -220,6 +230,52 @@ func tick() -> void:
 	for id in traces.keys():
 		if tick_number >= traces[id][2]:
 			traces.erase(id)
+	if mission:
+		_tick_carmick()
+
+
+func _tick_carmick() -> void:
+	var players: Array[Vector3] = []
+	for actor in actors.values():
+		if actor.kind == Kind.PLAYER and actor.health > 0:
+			players.append(actor.motor.global_position)
+	if mission.tick(players, tick_number):
+		_spawn_carmick_wave()
+	if mission.phase >= CarmickMission.Phase.VICTORY:
+		projectiles.clear()
+		traces.clear()
+
+
+func _spawn_carmick_wave() -> void:
+	for site: Marker3D in mission.enemy_spawns.get_children():
+		# Offset the original single spawn point so solid hulls can enter the map together.
+		var center := to_local(site.global_position)
+		var candidates: Array[Vector3] = [center]
+		for radius in [1.3, 2.7]:
+			for angle in range(8):
+				candidates.append(center + Vector3(radius, 0, 0).rotated(Vector3.UP, angle * TAU / 8.0))
+		for index in CarmickMission.ENEMIES_PER_SPAWN:
+			var id := -1 - site.get_index() * CarmickMission.ENEMIES_PER_SPAWN - index
+			if actors.has(id) and actors[id].health > 0:
+				continue
+			while not candidates.is_empty():
+				var at := _carmick_spawn_position(candidates.pop_front())
+				if at == Vector3.INF or not _spawn_clear(at, Motor.SOLID_LAYERS):
+					continue
+				if actors.has(id):
+					actors[id].spawn = at
+					_try_spawn(actors[id])
+				else:
+					add_actor(id, Kind.RANGED_AI if index % 3 == 0 else Kind.MELEE_AI, at)
+				break
+
+
+func _carmick_spawn_position(near: Vector3) -> Vector3:
+	var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(
+		to_global(near + Vector3.UP * 0.45), to_global(near - Vector3.UP * 0.8), Motor.WORLD_LAYER))
+	if hit.is_empty() or hit.normal.y < Motor.WALKABLE:
+		return Vector3.INF
+	return to_local(hit.position) + Vector3.UP * (Motor.STANDING_HEIGHT * 0.5 + 0.045)
 
 
 func _player_tick(id: int, actor: Actor) -> void:

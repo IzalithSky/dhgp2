@@ -270,6 +270,12 @@ func _run() -> void:
 	if joined_host:
 		check(server.arena.has_node("Carmick/FortGeometry") and second.arena.has_node("Carmick/FortGeometry"),
 			"the joining client loads the host's Carmick geometry")
+		check(second.mission_state.get("points", {}).size() == 3 and second.view.actors.has(-1),
+			"Carmick's active capture points and wave actors replicate to the joining client")
+		await _check_large_snapshot(server, second)
+		for id in server.arena.actors.keys():
+			if id < 0:
+				server.arena.remove_actor(id)
 		second.local_input = _input_command
 		axis = Vector2.RIGHT
 		await frames(68)
@@ -290,13 +296,61 @@ func _run() -> void:
 			and second.predicted.grounded and second.predicted.position.distance_to(climber.position) < 0.08,
 			"the host and predicting client reach the top of Carmick's stairs (%s and %s)" % [
 				climber.position, second.predicted.position])
+		await _check_carmick_result(server, second, host_ui, two)
 	two.session.stop()
 	server.stop()
 	for viewport in viewports:
 		set_multiplayer(null, viewport.get_path())
 		viewport.queue_free()
-	await frames(3)
+	# Give the audio mixer time to release the stopped ambience streams.
+	await create_timer(0.15).timeout
 	finish("two ENet clients, prediction, loss, convergence, combat, leave/rejoin and Host/Join")
+
+
+func _check_large_snapshot(server: Session, client: Session) -> void:
+	var shots := {}
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 694
+	var tick := server.arena.tick_number + 1
+	for id in 96:
+		var at := Vector3(rng.randf(), rng.randf(), rng.randf()) * 40.0
+		shots[1000 + id] = [at, Vector3.ZERO, tick, Vector3.FORWARD, false]
+	var state := [server.latest_rows, shots, {}, [], server.arena.mission.state()]
+	check(var_to_bytes(state).compress(FileAccess.COMPRESSION_DEFLATE).size() > Session.SNAPSHOT_PART_BYTES,
+		"the wave and projectile snapshot exceeds one packet")
+	server.set_physics_process(false)
+	var applied := false
+	# A missed unreliable packet can discard a whole snapshot. The next one can still arrive.
+	for attempt in 3:
+		server.arena.tick_number += 1
+		server._send_snapshot(state)
+		applied = await _until(func(): return client.server_tick == server.arena.tick_number, 15)
+		if applied:
+			break
+	check(applied and client.view.projectiles.has(1095), "the client reassembles all parts of a large snapshot")
+	server.set_physics_process(true)
+
+
+func _check_carmick_result(server: Session, client: Session, host_ui: Node, client_ui: Node) -> void:
+	var mission := server.arena.mission
+	var rules = Arena.CarmickMission
+	if mission.active.is_empty():
+		check(false, "Carmick has an active capture point")
+		return
+	var player := server.arena.actors[client.own].motor
+	var index: int = mission.active.keys()[0]
+	mission.captured = rules.CAPTURE_LIMIT - 1
+	mission.active[index] = rules.CAPTURE_TICKS - 1
+	player.reset(mission.capture_points.get_child(index).position + Vector3.UP * 0.87)
+	var unlocked := await _until(func(): return client.mission_state.get("phase") == rules.Phase.EXTRACTION, 30)
+	check(unlocked and client.view.extraction_marker.visible, "the server unlocks extraction on the client")
+	if not unlocked:
+		return
+	player.reset(mission.extraction.position + Vector3.UP * 0.87)
+	mission.extraction_ticks = rules.EXTRACTION_TICKS - 1
+	var won := await _until(func(): return host_ui.page == "result" and client_ui.page == "result", 60)
+	check(won and client.mission_state.get("phase") == rules.Phase.VICTORY,
+		"the host and client both show the authoritative victory")
 
 
 func _endpoint(name: String) -> Node:

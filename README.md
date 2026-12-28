@@ -39,6 +39,8 @@ The arenas include ambient wind, footsteps, and positional combat audio. See the
 
 Fort Carmick is a port of the Unity prototype's fort with grid markings and glass barriers along the map edges. For a dedicated Carmick server, run `"$GODOT_BIN" --headless --path . -- --server --carmick`.
 
+Three capture points are active at a time. Hold a point for three seconds to capture it. Partial progress stays when you step out. After ten captures, enemy reinforcements stop and the rooftop extraction opens. Hold extraction for five seconds to win. Dying ends a solo run. In multiplayer, progress is shared and the last player's death ends the mission.
+
 Edit [Carmick in Blender](art/carmick/carmick.blend) and export it as glTF Binary to `game/maps/carmick.glb`. Export the whole scene with **+Y Up** and keep the `-col` suffix on solid meshes so Godot creates their static collision during import. The Godot scene supplies lighting, and the arena supplies spawn points. [Godot collision import suffixes](https://docs.godotengine.org/en/4.8/tutorials/assets_pipeline/importing_3d_scenes/node_type_customization.html#create-collisions-col-convcol-colonly-convcolonly)
 
 ### Alder Landing

@@ -45,6 +45,8 @@ var land_strength := 0.0
 var damage_time := 1.0
 var damage_angles := Vector2.ZERO
 var damage_strength := 0.0
+var capture_markers: Array[Label3D] = []
+var extraction_marker: Label3D
 
 
 func _ready() -> void:
@@ -148,14 +150,54 @@ static func _advance_pulse(time: float, delta: float, peak: float) -> float:
 	return minf(delta, peak) if time == 0.0 else minf(time + delta, 1.0)
 
 
+func show_objectives(mission: Arena.CarmickMission, state: Dictionary) -> void:
+	if not extraction_marker:
+		for point: Marker3D in mission.capture_points.get_children():
+			var capture_pad := CylinderMesh.new()
+			capture_pad.top_radius = Arena.CarmickMission.CAPTURE_RADIUS
+			capture_pad.bottom_radius = capture_pad.top_radius
+			capture_pad.height = 0.04
+			capture_markers.append(_objective_marker(point.global_position, capture_pad, Color("#72dafa")))
+		var pad := BoxMesh.new()
+		var width := Arena.CarmickMission.EXTRACTION_HALF_WIDTH * 2.0
+		pad.size = Vector3(width, 0.04, width)
+		extraction_marker = _objective_marker(mission.extraction.global_position, pad, Color("#aaf288"))
+	var points: Dictionary = state["points"]
+	for index in capture_markers.size():
+		var marker := capture_markers[index]
+		marker.visible = points.has(index)
+		if marker.visible:
+			marker.text = "Capture %02d  ·  %d%%" % [index + 1, points[index] * 100.0 / Arena.CarmickMission.CAPTURE_TICKS]
+	extraction_marker.visible = state["phase"] == Arena.CarmickMission.Phase.EXTRACTION
+	if extraction_marker.visible:
+		extraction_marker.text = "Extraction  ·  %d%%" % [state["extraction"] * 100.0 / Arena.CarmickMission.EXTRACTION_TICKS]
+
+
+func _objective_marker(at: Vector3, pad: Mesh, color: Color) -> Label3D:
+	var label := Label3D.new()
+	label.position = to_local(at + Vector3.UP * 2.1)
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.no_depth_test = true
+	label.font_size = 40
+	label.pixel_size = 0.016
+	label.modulate = color
+	add_child(label)
+	var surface := _mesh(pad, Color(color, 0.24), label, true)
+	surface.position.y = -2.07
+	surface.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	(surface.material_override as StandardMaterial3D).transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	return label
+
+
 func push(tick: int, own: int, roster: Dictionary, rows: Dictionary, shots: Dictionary, beams: Dictionary) -> void:
 	var poses := {}
 	for id in rows:
-		if id == own or not roster.has(id):
+		if id == own:
 			continue
 		var row: Array = rows[id]
+		var kind: int = roster[id] if roster.has(id) else row[10]
 		if not actors.has(id):
-			var color: Color = [Color("#3399fa"), Color("#e84b31"), Color("#ff883d")][roster[id]]
+			var color: Color = [Color("#3399fa"), Color("#e84b31"), Color("#ff883d")][kind]
 			var hull := BoxMesh.new()
 			hull.size = Vector3(Motor.BODY_WIDTH, Motor.STANDING_HEIGHT, Motor.BODY_WIDTH)
 			var actor := Node3D.new()
@@ -172,10 +214,10 @@ func push(tick: int, own: int, roster: Dictionary, rows: Dictionary, shots: Dict
 			held.position = Motor.EYE
 			actor.add_child(held)
 			weapons[id] = held
-			if roster[id] != Arena.Kind.PLAYER:
+			if kind != Arena.Kind.PLAYER:
 				var mob := MobArt.new()
 				actor.add_child(mob)
-				if mob.equip(roster[id] == Arena.Kind.RANGED_AI):
+				if mob.equip(kind == Arena.Kind.RANGED_AI):
 					mobs[id] = mob
 					mob_hit_meshes[id] = mob.find_children("*", "MeshInstance3D", true, false)
 					shape.hide()
@@ -187,7 +229,7 @@ func push(tick: int, own: int, roster: Dictionary, rows: Dictionary, shots: Dict
 		var speed := Motor.horizontal(row[0][1]).length()
 		var grounded := bool(int(row[0][3]) & Motor.GROUNDED_STATE)
 		poses[id] = [row[0][0], row[1], row[2], crouch, row[3] > 0, row[5], row[4], row[6], speed, row[7],
-			row[9], grounded, roster[id] != Arena.Kind.PLAYER]
+			row[9], grounded, kind != Arena.Kind.PLAYER]
 	_prune(actors, poses)
 	for id in weapons.keys():
 		if not poses.has(id):

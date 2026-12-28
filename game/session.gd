@@ -10,6 +10,8 @@ const View = preload("res://game/session_view.gd")
 const DEFAULT_PORT := 27020
 const CONNECT_TIMEOUT := 8.0
 const LEAVE_TIMEOUT := 2.0
+const SNAPSHOT_PART_BYTES := 1100
+const MAX_SNAPSHOT_BYTES := 256 * 1024
 
 enum Mode { CLOSED, SINGLEPLAYER, HOST, DEDICATED, CLIENT }
 
@@ -26,10 +28,14 @@ var spawn_slots := {}
 var sequence := 0
 var ack := 0
 var server_tick := 0
+var snapshot_tick := 0
+var snapshot_part := 0
+var snapshot_bytes := PackedByteArray()
 var pending_snapshot: Array = []
 var latest_rows := {}
 var connect_time := 0.0
 var leave_time := 0.0
+var mission_state := {}
 
 
 func _ready() -> void:
@@ -103,11 +109,15 @@ func stop(reason := "") -> void:
 	sequence = 0
 	ack = 0
 	server_tick = 0
+	snapshot_tick = 0
+	snapshot_part = 0
+	snapshot_bytes.clear()
 	roster.clear()
 	spawn_slots.clear()
 	history.clear()
 	pending_snapshot.clear()
 	latest_rows.clear()
+	mission_state.clear()
 	ended.emit(reason)
 
 
@@ -150,6 +160,10 @@ func _remove_player(id: int) -> void:
 	for existing in spawn_slots:
 		if existing != 1:
 			member.rpc_id(existing, id, -1)
+	if arena.mission and mode == Mode.DEDICATED and spawn_slots.is_empty():
+		remove_child(arena)
+		arena.queue_free()
+		_create_arena(Arena.MapId.CARMICK)
 
 
 @rpc("authority", "call_remote", "reliable", 0)
@@ -185,12 +199,30 @@ func inputs(batch: PackedFloat32Array) -> void:
 
 
 @rpc("authority", "call_remote", "unreliable_ordered", 2)
-func snapshot(tick: int, acknowledged: int, rows: Dictionary, projectiles: Dictionary, traces: Dictionary, sounds: Array) -> void:
-	if mode == Mode.CLIENT and own != 0 and tick > server_tick:
-		server_tick = tick
-		pending_snapshot = [acknowledged, rows]
-		view.push(tick, own, roster, rows, projectiles, traces)
-		view.audio.receive(sounds, own)
+func snapshot(tick: int, acknowledged: int, raw_size: int, part: int, last: bool, data: PackedByteArray) -> void:
+	if mode != Mode.CLIENT or own == 0 or tick <= server_tick or raw_size <= 0 or raw_size > MAX_SNAPSHOT_BYTES:
+		return
+	if part == 0:
+		snapshot_tick = tick
+		snapshot_part = 0
+		snapshot_bytes.clear()
+	# Only a complete snapshot can replace the previous authoritative state.
+	if tick != snapshot_tick or part != snapshot_part or snapshot_bytes.size() + data.size() > MAX_SNAPSHOT_BYTES:
+		return
+	snapshot_bytes.append_array(data)
+	snapshot_part += 1
+	if not last:
+		return
+	var decoded := snapshot_bytes.decompress(raw_size, FileAccess.COMPRESSION_DEFLATE)
+	snapshot_bytes.clear()
+	if decoded.is_empty():
+		return
+	var payload: Array = bytes_to_var(decoded)
+	server_tick = tick
+	pending_snapshot = [acknowledged, payload[0]]
+	view.push(tick, own, roster, payload[0], payload[1], payload[2])
+	view.audio.receive(payload[3], own)
+	_show_objectives(payload[4])
 
 
 func _physics_process(delta: float) -> void:
@@ -209,7 +241,7 @@ func _physics_process(delta: float) -> void:
 	if mode == Mode.CLIENT:
 		_reconcile()
 	var local_yaw := 0.0
-	if own != 0:
+	if own != 0 and not mission_finished():
 		# Capture only the fresh move so reconciliation cannot replay camera impulses.
 		view.begin_local_motion(_local_motor())
 		sequence += 1
@@ -262,7 +294,7 @@ func _reconcile() -> void:
 		return
 	var row: Array = latest_rows[own]
 	predicted.restore(row[0])
-	if row[3] > 0:
+	if row[3] > 0 and not mission_finished():
 		for command in history:
 			predicted.apply_command(command, arena.pad)
 
@@ -290,19 +322,46 @@ func _publish() -> void:
 	for id in arena.actors:
 		var actor := arena.actors[id]
 		rows[id] = [actor.motor.save_state(), actor.yaw, actor.pitch, actor.health, actor.weapon, actor.life,
-			actor.shot_tick, actor.death, actor.damage_from, actor.damage_tick]
+			actor.shot_tick, actor.death, actor.damage_from, actor.damage_tick, actor.kind]
 	var shots := {}
 	for id in arena.projectiles:
 		var shot := arena.projectiles[id]
 		shots[id] = [shot.position, shot.origin, shot.birth_tick, shot.velocity.normalized(), shot.weapon == Arena.Attack.BOW]
+	var objectives := arena.mission.state() if arena.mission else {}
 	if mode == Mode.HOST or mode == Mode.DEDICATED:
-		for id in spawn_slots:
-			if id != 1:
-				snapshot.rpc_id(id, arena.tick_number, arena.actors[id].ack, rows, shots, arena.traces, arena.sound_events)
+		_send_snapshot([rows, shots, arena.traces, arena.sound_events, objectives])
 	if view:
 		latest_rows = rows
 		view.push(arena.tick_number, own, roster, rows, shots, arena.traces)
 		view.audio.receive(arena.sound_events, own)
+		_show_objectives(objectives)
+
+
+func _send_snapshot(state: Array) -> void:
+	if spawn_slots.size() <= int(spawn_slots.has(1)):
+		return
+	var raw := var_to_bytes(state)
+	var compressed := raw.compress(FileAccess.COMPRESSION_DEFLATE)
+	var part := 0
+	for offset in range(0, compressed.size(), SNAPSHOT_PART_BYTES):
+		var end := mini(offset + SNAPSHOT_PART_BYTES, compressed.size())
+		var packet := compressed.slice(offset, end)
+		for id in spawn_slots:
+			if id != 1:
+				snapshot.rpc_id(id, arena.tick_number, arena.actors[id].ack, raw.size(),
+					part, end == compressed.size(), packet)
+		part += 1
+
+
+func _show_objectives(objectives: Dictionary) -> void:
+	if objectives.is_empty():
+		return
+	mission_state = objectives
+	view.show_objectives(arena.mission, objectives)
+
+
+func mission_finished() -> bool:
+	return mission_state.get("phase", Arena.CarmickMission.Phase.WAITING) >= Arena.CarmickMission.Phase.VICTORY
 
 
 func camera_position() -> Vector3:

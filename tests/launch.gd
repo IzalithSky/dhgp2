@@ -214,11 +214,18 @@ func _check_carmick(game: Node) -> void:
 	maps.select(maps.get_item_index(Arena.MapId.CARMICK))
 	start_button.pressed.emit()
 	await frames(8)
+	await process_frame
+	await process_frame
 	var arena: Arena = game.session.arena
 	check(arena != null and arena.has_node("Carmick/FortGeometry"), "Carmick loads the Blender-exported map")
 	if not arena or not arena.actors.has(1):
 		game.session.stop()
 		return
+	check(game.hud_objectives.get_parent().visible and game.hud_objectives.text.contains("0 / 10"),
+		"Carmick shows its capture goal in the HUD")
+	for id in arena.actors.keys():
+		if id < 0:
+			arena.remove_actor(id)
 	var player := arena.actors[1].motor
 	var start: Vector3 = player.position
 	_send_key(KEY_W, true)
@@ -243,7 +250,12 @@ func _check_carmick(game: Node) -> void:
 	await frames(25)
 	check(absf(game.camera.position.y - player.eye_position().y) < 0.01,
 		"the stair camera settles at eye height after stopping")
+	await _check_carmick_bridges(arena, player)
 	await _check_carmick_perimeter(player)
+	arena._eliminate(arena.actors[1])
+	await frames(8)
+	check(game.page == "result" and game.find_child("Retry", true, false) != null,
+		"dying in Carmick shows the result menu with a Singleplayer retry")
 	game.session.stop()
 
 
@@ -316,7 +328,8 @@ func _check_weapon_overlay(game: Node) -> void:
 
 
 func _check_carmick_stairs(game: Node, player: Arena.Motor, key: Key, end: Vector2, speed: float) -> void:
-	var direction := signf(end.x - player.position.z)
+	var start_z := player.position.z
+	var direction := signf(end.x - start_z)
 	var grounded := true
 	var min_speed := speed
 	var camera_lag := 0.0
@@ -324,7 +337,7 @@ func _check_carmick_stairs(game: Node, player: Arena.Motor, key: Key, end: Vecto
 	for i in range(240):
 		await physics_frame
 		grounded = grounded and player.grounded
-		if i > 10:
+		if direction * (player.position.z - start_z) > 0.85:
 			min_speed = minf(min_speed, direction * player.velocity.z)
 		camera_lag = maxf(camera_lag, -direction * game.session.view.step_camera_offset)
 		if direction * (player.position.z - end.x) >= 0.0:
@@ -335,6 +348,31 @@ func _check_carmick_stairs(game: Node, player: Arena.Motor, key: Key, end: Vecto
 		and grounded and min_speed > speed * 0.95,
 		"Carmick stair %s stays grounded at pace (slowest %.2f m/s)" % [route, min_speed])
 	check(camera_lag > 0.10, "the camera smooths Carmick stair %s" % route)
+
+
+func _check_carmick_bridges(arena: Arena, player: Arena.Motor) -> void:
+	var fort := arena.get_node("Carmick/FortGeometry")
+	var bridges := fort.find_children("Bridge *", "MeshInstance3D", true, false)
+	check(bridges.size() == 8, "Carmick imports all eight bridge meshes")
+	for bridge in bridges:
+		check(bridge.find_children("*", "CollisionShape3D", true, false).size() == 1,
+			"%s imports a bridge collider" % bridge.name)
+
+	player.reset(Vector3(-26.0, 19.5, 3.025835))
+	await frames(8)
+	_send_key(KEY_D, true)
+	await frames(170)
+	_send_key(KEY_D, false)
+	check(player.grounded and player.position.x > -15.5 and player.position.y > 19.1,
+		"players walk from the north roof across the bridge to the south roof")
+
+	player.reset(Vector3(12.53933, 10.88, 25.42584))
+	await frames(8)
+	_send_key(KEY_S, true)
+	await frames(55)
+	_send_key(KEY_S, false)
+	check(player.grounded and player.position.z > 28.0 and player.position.y > 11.2,
+		"players gain height walking up the sloped bridge")
 
 
 func _check_carmick_perimeter(player: Arena.Motor) -> void:
