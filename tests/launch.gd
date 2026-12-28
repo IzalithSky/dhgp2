@@ -54,6 +54,8 @@ func _run() -> void:
 
 	_send_key(KEY_ENTER, true)
 	_send_key(KEY_ENTER, false)
+	# Startup can run several catch-up physics ticks before buffered input is dispatched.
+	await process_frame
 	await frames(5)
 	var maps := game.find_child("Map", true, false) as OptionButton
 	check(game.page == "singleplayer" and maps != null and maps.selected == maps.get_item_index(Arena.MapId.TEST)
@@ -223,6 +225,11 @@ func _check_carmick(game: Node) -> void:
 		return
 	check(game.hud_objectives.get_parent().visible and game.hud_objectives.text.contains("0 / 10"),
 		"Carmick shows its capture goal in the HUD")
+	if OS.get_environment("DHGP2_DEBUG_MOBS") == "1":
+		var shown: Node3D = game.session.view.actors.get(-1)
+		var marker := shown.get_node_or_null("DebugMobHull") as MeshInstance3D if shown else null
+		check(marker != null and marker.material_override.no_depth_test,
+			"the mob debug overlay draws through walls")
 	for id in arena.actors.keys():
 		if id < 0:
 			arena.remove_actor(id)

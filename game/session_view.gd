@@ -47,6 +47,7 @@ var damage_angles := Vector2.ZERO
 var damage_strength := 0.0
 var capture_markers: Array[Label3D] = []
 var extraction_marker: Label3D
+var debug_mobs := OS.is_debug_build() and OS.get_environment("DHGP2_DEBUG_MOBS") == "1"
 
 
 func _ready() -> void:
@@ -215,6 +216,14 @@ func push(tick: int, own: int, roster: Dictionary, rows: Dictionary, shots: Dict
 			actor.add_child(held)
 			weapons[id] = held
 			if kind != Arena.Kind.PLAYER:
+				if debug_mobs:
+					var tint := Color("#ffb64a") if kind == Arena.Kind.RANGED_AI else Color("#48d9ff")
+					var overlay := _mesh(hull, Color(tint, 0.32), actor, true)
+					overlay.name = "DebugMobHull"
+					overlay.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+					var draw := overlay.material_override as StandardMaterial3D
+					draw.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+					draw.no_depth_test = true
 				var mob := MobArt.new()
 				actor.add_child(mob)
 				if mob.equip(kind == Arena.Kind.RANGED_AI):
@@ -229,15 +238,15 @@ func push(tick: int, own: int, roster: Dictionary, rows: Dictionary, shots: Dict
 		var speed := Motor.horizontal(row[0][1]).length()
 		var grounded := bool(int(row[0][3]) & Motor.GROUNDED_STATE)
 		poses[id] = [row[0][0], row[1], row[2], crouch, row[3] > 0, row[5], row[4], row[6], speed, row[7],
-			row[9], grounded, kind != Arena.Kind.PLAYER]
-	_prune(actors, poses)
-	for id in weapons.keys():
+			row[9], grounded, kind != Arena.Kind.PLAYER, row[11]]
+	for id in actors:
 		if not poses.has(id):
 			weapons.erase(id)
 			mobs.erase(id)
 			mob_hit_meshes.erase(id)
 			seen_shot.erase(id)
 			audio.forget_actor(id)
+	_prune(actors, poses)
 
 	for id in shots:
 		projectile_samples[id] = [tick, shots[id]]
@@ -253,8 +262,8 @@ func push(tick: int, own: int, roster: Dictionary, rows: Dictionary, shots: Dict
 				projectiles[id] = model
 			elif shot[4]:
 				var sphere := SphereMesh.new()
-				sphere.radius = 0.12
-				sphere.height = 0.24
+				sphere.radius = Arena.ARROW_RADIUS
+				sphere.height = Arena.ARROW_RADIUS * 2.0
 				projectiles[id] = _mesh(sphere, Weapon.PROJECTILE_COLOR, null, true)
 			else:
 				var streak := BoxMesh.new()
@@ -321,6 +330,10 @@ func _process(delta: float) -> void:
 		var body_position: Vector3 = a[0].lerp(b[0], weight)
 		actor.rotation.y = lerp_angle(a[1], b[1], weight)
 		var crouch := lerpf(a[3], b[3], weight)
+		if debug_mobs:
+			var overlay := actor.get_node_or_null("DebugMobHull") as MeshInstance3D
+			if overlay:
+				overlay.visible = a[4]
 		if mob_hit_meshes.has(id):
 			var hit_age: float = clock - a[10]
 			var overlay := mob_hit_material if a[10] >= 0 and hit_age >= 0.0 and hit_age < MOB_HIT_TICKS else null
@@ -340,17 +353,22 @@ func _process(delta: float) -> void:
 		var speed := lerpf(a[8], b[8], weight)
 		audio.remote_step(id, body_position, a[5], a[11], speed, crouch > 0.5, a[12])
 		if mobs.has(id):
-			mobs[id].present(delta, speed, crouch, a[5], a[7], clock)
+			var draw_until: int = a[13]
+			var draw_progress := -1.0
+			if draw_until > 0:
+				draw_progress = clampf(1.0 - (draw_until - clock) / Arena.BOW_WINDUP_TICKS, 0.0, 1.0)
+			mobs[id].present(delta, speed, crouch, a[5], a[7], clock, draw_progress)
 		else:
-			var held := weapons[id]
-			held.show()
-			held.select(a[6])
-			held.rotation.x = lerpf(a[2], b[2], weight)
-			held.position.y = Motor.EYE.y - crouch * Motor.EYE_DROP
-			if a[7] >= 0 and a[7] != seen_shot.get(id, -1) and a[7] <= clock:
-				seen_shot[id] = a[7]
-				if clock - a[7] < 12.0:
-					held.play_attack(a[6])
+			var held: Weapon = weapons.get(id)
+			if held:
+				held.show()
+				held.select(a[6])
+				held.rotation.x = lerpf(a[2], b[2], weight)
+				held.position.y = Motor.EYE.y - crouch * Motor.EYE_DROP
+				if a[7] >= 0 and a[7] != seen_shot.get(id, -1) and a[7] <= clock:
+					seen_shot[id] = a[7]
+					if clock - a[7] < 12.0:
+						held.play_attack(a[6])
 			var hull := actor.get_node("Hull") as MeshInstance3D
 			hull.rotation = Vector3.ZERO
 			hull.scale.y = 1.0 - crouch * Motor.HEIGHT_CHANGE / Motor.STANDING_HEIGHT
@@ -387,7 +405,8 @@ func _present_corpse(id: int, actor: Node3D, crouch: float, progress: float) -> 
 	if mobs.has(id):
 		mobs[id].present_death(crouch, progress)
 		return
-	weapons[id].hide()
+	if weapons.has(id):
+		weapons[id].hide()
 	var hull := actor.get_node("Hull") as MeshInstance3D
 	var angle := PI * 0.5 * progress
 	var height := Motor.STANDING_HEIGHT - crouch * Motor.HEIGHT_CHANGE

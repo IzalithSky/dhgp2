@@ -1,0 +1,26 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://tests/crowd_lab.gd" id="1_lab"]
+
+[sub_resource type="Environment" id="Environment_lab"]
+background_mode = 1
+background_color = Color(0.055, 0.071, 0.098, 1)
+ambient_light_source = 3
+ambient_light_color = Color(0.78, 0.85, 1, 1)
+ambient_light_energy = 0.62
+
+[node name="CrowdLab" type="Node3D"]
+script = ExtResource("1_lab")
+
+[node name="Environment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_lab")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation = Vector3(-0.96, -0.46, 0)
+light_color = Color(1, 0.91, 0.78, 1)
+light_energy = 0.90
+shadow_enabled = true
+
+[node name="FreeCamera" type="Camera3D" parent="."]
+current = true
+fov = 65.0

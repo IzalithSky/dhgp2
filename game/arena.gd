@@ -6,7 +6,8 @@ const Weapon = preload("res://game/weapon.gd")
 const Command = preload("res://game/command.gd")
 const AlderLanding = preload("res://game/maps/alder_landing.gd")
 const CarmickMission = preload("res://game/maps/carmick_mission.gd")
-const CarmickBot = preload("res://game/maps/carmick_bot.gd")
+const Mob = preload("res://game/mob.gd")
+const CrowdDirector = preload("res://game/crowd_director.gd")
 
 enum Kind { PLAYER, MELEE_AI, RANGED_AI }
 enum Attack { NONE, REVOLVER, SHOTGUN, MELEE, BOW }
@@ -22,8 +23,22 @@ const PELLET_COUNT := 6
 const PELLET_ANGLE := deg_to_rad(2.2)
 const REVOLVER_SPEED := 225.0
 const SHOTGUN_SPEED := 265.0
-const ARROW_SPEED := 28.0
+const ARROW_SPEED := 43.0
+const ARROW_RADIUS := 0.12
+const ARROW_DRAG := 0.008
+const ARROW_LIFETIME_TICKS := 180
+const ARROW_CLEARANCE_STEP_TICKS := 4
+const ARROW_CLEARANCE_MARGIN := 0.01
+const FIXTURE_AGGRO_RANGE := 17.0
+const RANGED_ATTACK_RANGE := 20.0
+const BOW_STANDOFF := 5.0
+const BOW_WINDUP_TICKS := 60
+const MELEE_SLOTS := 8
+const MELEE_SLOT_RADIUS := 1.4
+const RANGED_COOLDOWN_TICKS := 82
+const MELEE_TRACE_LENGTH := 2.05
 const PROJECTILE_GRAVITY := Vector3(0, -9.81, 0)
+const PROJECTILE_DRAG := [0.0, 0.0015, 0.009, 0.0, ARROW_DRAG]
 const MAX_HEALTH := 100
 const MOB_STEP_HEIGHT := 0.55
 const RESPAWN_TICKS := 120
@@ -59,7 +74,13 @@ class Actor:
 	var yaw := 0.0
 	var pitch := 0.0
 	var weapon := Attack.REVOLVER
-	var nav: CarmickBot
+	var nav: Mob
+
+
+class AttackTrace:
+	var muzzle: Vector3
+	var end: Vector3
+	var hit: Dictionary
 
 
 class PelletImpacts:
@@ -88,9 +109,12 @@ var spawn_probe := PhysicsShapeQueryParameters3D.new()
 var map_id := MapId.TEST
 var pad := Map.PAD
 var mission: CarmickMission
-var carmick_region: NavigationRegion3D
-var patrol_points: Array[Vector3] = []
+var navigation_region: NavigationRegion3D
+var crowd_director := CrowdDirector.new()
+var crowd_director_enabled := true
+var profile_mob_paths := false
 var mob_side_probe := PhysicsShapeQueryParameters3D.new()
+var arrow_probe := PhysicsShapeQueryParameters3D.new()
 
 
 static func player_spawns(id: MapId) -> Array:
@@ -116,19 +140,25 @@ func _ready() -> void:
 	spawn_box.size = Vector3(Motor.BODY_WIDTH, Motor.STANDING_HEIGHT, Motor.BODY_WIDTH)
 	spawn_probe.shape = spawn_box
 	spawn_probe.collision_mask = Motor.ACTOR_LAYER
+	_load_map()
+	var arrow_shape := SphereShape3D.new()
+	arrow_shape.radius = ARROW_RADIUS
+	arrow_probe.shape = arrow_shape
+	arrow_probe.collision_mask = Motor.WORLD_LAYER
+	if map_id != MapId.TEST or navigation_region:
+		pad = AABB()
+
+
+func _load_map() -> void:
 	match map_id:
 		MapId.CARMICK:
-			carmick_region = preload("res://game/maps/carmick.tscn").instantiate()
-			add_child(carmick_region)
-			mission = carmick_region.get_node("SpawnerController")
-			for point: Marker3D in carmick_region.get_node("PatrolPoints").get_children():
-				patrol_points.append(point.global_position)
+			navigation_region = preload("res://game/maps/carmick.tscn").instantiate()
+			add_child(navigation_region)
+			mission = navigation_region.get_node("SpawnerController")
 		MapId.ALDER_LANDING:
 			add_child(preload("res://game/maps/alder_landing.tscn").instantiate())
 		_:
 			add_child(preload("res://game/test_map.tscn").instantiate())
-	if map_id != MapId.TEST:
-		pad = AABB()
 
 
 func spawn_bots() -> void:
@@ -175,8 +205,10 @@ func _try_spawn(actor: Actor) -> bool:
 	actor.life += 1
 	actor.death = []
 	actor.shot_tick = -1
-	if mission and actor.kind != Kind.PLAYER:
-		actor.nav = CarmickBot.new(actor.motor.solid_body.get_meta("actor_id"), tick_number, patrol_points.size())
+	if actor.kind != Kind.PLAYER:
+		actor.nav = Mob.new()
+		actor.nav.motor = actor.motor
+		actor.nav.profile_paths = profile_mob_paths
 		actor.next_attack = tick_number
 	return true
 
@@ -191,6 +223,8 @@ func _spawn_clear(at: Vector3, mask: int, exclude: Array[RID] = []) -> bool:
 func remove_actor(id: int) -> void:
 	if not actors.has(id):
 		return
+	if actors[id].nav:
+		crowd_director.forget(id)
 	remove_child(actors[id].motor)
 	actors[id].motor.queue_free()
 	actors.erase(id)
@@ -222,6 +256,14 @@ func tick() -> void:
 		sound_events.pop_front()
 	if mission and mission.phase >= CarmickMission.Phase.VICTORY:
 		return
+	if crowd_director_enabled:
+		crowd_director.begin_tick(tick_number)
+		if tick_number % CrowdDirector.CHECK_TICKS == 0:
+			var bots: Dictionary[int, Mob] = {}
+			for id in actors:
+				if actors[id].nav and actors[id].health > 0:
+					bots[id] = actors[id].nav
+			crowd_director.update(bots, tick_number)
 	for id in actors:
 		var actor := actors[id]
 		if actor.health <= 0 and tick_number >= actor.respawn_at and (
@@ -230,10 +272,7 @@ func tick() -> void:
 		if actor.kind == Kind.PLAYER:
 			_player_tick(id, actor)
 		elif actor.health > 0:
-			if actor.nav:
-				_carmick_bot_tick(id, actor)
-			else:
-				_bot_tick(id, actor)
+			_mob_tick(id, actor)
 		if actor.health > 0 and actor.motor.position.y < Map.FALL_LIMIT:
 			_eliminate(actor)
 
@@ -264,27 +303,26 @@ func _tick_carmick() -> void:
 
 
 func _spawn_carmick_wave() -> void:
-	for site: Marker3D in mission.enemy_spawns.get_children():
-		# Offset the original single spawn point so solid hulls can enter the map together.
-		var center := to_local(site.global_position)
-		var candidates: Array[Vector3] = [center]
-		for radius in [1.3, 2.7, 4.1]:
-			for angle in range(8):
-				candidates.append(center + Vector3(radius, 0, 0).rotated(Vector3.UP, angle * TAU / 8.0))
-		for index in CarmickMission.ENEMIES_PER_SPAWN:
-			var id := -1 - site.get_index() * CarmickMission.ENEMIES_PER_SPAWN - index
-			if actors.has(id) and actors[id].health > 0:
+	var center := to_local(mission.enemy_spawn.global_position)
+	var candidates: Array[Vector3] = [center]
+	for radius in [1.3, 2.7, 4.1]:
+		for angle in range(8):
+			candidates.append(center + Vector3(radius, 0, 0).rotated(Vector3.UP, angle * TAU / 8.0))
+	for slot in CarmickMission.MELEE_PER_WAVE + CarmickMission.RANGED_PER_WAVE:
+		var id := -1 - slot
+		if actors.has(id) and actors[id].health > 0:
+			continue
+		while not candidates.is_empty():
+			var at := _carmick_spawn_position(candidates.pop_front())
+			if at == Vector3.INF or not _spawn_clear(at, Motor.SOLID_LAYERS):
 				continue
-			while not candidates.is_empty():
-				var at := _carmick_spawn_position(candidates.pop_front())
-				if at == Vector3.INF or not _spawn_clear(at, Motor.SOLID_LAYERS):
-					continue
-				if actors.has(id):
-					actors[id].spawn = at
-					_try_spawn(actors[id])
-				else:
-					add_actor(id, Kind.RANGED_AI if index % 3 == 0 else Kind.MELEE_AI, at)
-				break
+			if actors.has(id):
+				actors[id].spawn = at
+				_try_spawn(actors[id])
+			else:
+				var kind := Kind.MELEE_AI if slot < CarmickMission.MELEE_PER_WAVE else Kind.RANGED_AI
+				add_actor(id, kind, at)
+			break
 
 
 func _carmick_spawn_position(near: Vector3) -> Vector3:
@@ -336,80 +374,313 @@ func _player_tick(id: int, actor: Actor) -> void:
 		attack(id, int(command[Command.ATTACK]))
 
 
-func _bot_tick(id: int, actor: Actor) -> void:
-	var target_eye := Vector3.ZERO
-	var offset := Vector3.ZERO
-	var nearest := 17.0
-	for target in actors.values():
-		if target.kind != Kind.PLAYER or target.health <= 0:
-			continue
-		var candidate: Vector3 = target.motor.position - actor.motor.position
-		if candidate.length() < nearest:
-			target_eye = target.motor.eye_position()
-			offset = candidate
-			nearest = candidate.length()
-
-	var axis := Vector2.ZERO
-	var attack_range := 1.65 if actor.kind == Kind.MELEE_AI else 13.0
-	if not offset.is_zero_approx():
-		actor.yaw = atan2(-offset.x, -offset.z)
-		var eye := actor.motor.eye_position()
-		actor.pitch = atan2(target_eye.y - eye.y, Motor.horizontal(offset).length())
-		var obstruction := _ray(eye, target_eye, id)
-		var blocked: bool = not obstruction.is_empty() and not obstruction.collider.has_meta("actor_id")
-		if nearest > attack_range or blocked:
-			axis = Vector2(0, -1)
-		elif tick_number >= actor.next_attack:
-			attack(id, Attack.MELEE if actor.kind == Kind.MELEE_AI else Attack.BOW)
-			actor.next_attack = tick_number + (48 if actor.kind == Kind.MELEE_AI else 82)
-	actor.motor.tick(axis, actor.yaw, false, pad, Motor.SPRINT_SPEED)
-
-
-func _carmick_bot_tick(id: int, actor: Actor) -> void:
-	var map := carmick_region.get_navigation_map()
-	if NavigationServer3D.map_get_iteration_id(map) == 0:
+func _mob_tick(id: int, actor: Actor) -> void:
+	var target := _mob_target(actor)
+	var nav := actor.nav
+	nav.track(target.motor.solid_body.get_meta("actor_id") if target else 0)
+	if not target:
+		nav.heading = Vector3.ZERO
 		actor.motor.coast(pad)
 		return
+
+	var group := crowd_director.groups.get(id) as CrowdDirector.Group if crowd_director_enabled else null
+	if group and group.leader != id and _yield_to_leader(actor, actors[group.leader].nav, group.heading):
+		nav.windup_until = 0
+		return
+	if actor.kind == Kind.RANGED_AI:
+		var clear_exit := crowd_director_enabled and crowd_director.exiting.has(id) \
+			and actor.motor.position.distance_squared_to(target.motor.position) > BOW_STANDOFF ** 2
+		if not clear_exit and _mob_archer_tick(id, actor, target):
+			return
+		nav.bow_side = 0.0
+	elif _mob_melee(id, actor, target):
+		nav.heading = Vector3.ZERO
+		actor.motor.coast(pad)
+		return
+
+	nav.windup_until = 0
+	var map := navigation_region.get_navigation_map() if navigation_region else RID()
+	if map.is_valid() and NavigationServer3D.map_get_iteration_id(map) == 0:
+		actor.motor.coast(pad)
+		return
+	var goal := Mob.feet(target.motor)
+	if actor.kind == Kind.MELEE_AI:
+		goal = _mob_melee_goal(actor, target)
+	if goal == Vector3.INF:
+		nav.heading = Vector3.ZERO
+		actor.motor.coast(pad)
+		return
+	var take_path_turn := crowd_director.take_path_turn.bind(tick_number, id) if crowd_director_enabled else Callable()
+	var heading := nav.chase(map, Mob.feet(actor.motor), goal, tick_number, take_path_turn)
+	nav.heading = heading.normalized()
+	if actor.motor.grounded and not heading.is_zero_approx():
+		if crowd_director_enabled and nav.corner + 1 < nav.path.size() \
+				and crowd_director.waiting.get(id, Vector3.INF) == nav.path[nav.corner]:
+			# A planned wait is not a failed route. Still allow replans for a moving target.
+			nav.progress_at = tick_number + Mob.PROGRESS_TICKS
+			heading = _mob_clear_exit(nav)
+		elif not group or group.leader != id:
+			# Leaders already have right of way. Braking for a yielding mob can deadlock the group.
+			heading = _mob_pass(actor, heading, Motor.SPRINT_SPEED)
+	if not heading.is_zero_approx():
+		actor.yaw = atan2(-heading.x, -heading.z)
+	actor.pitch = 0.0
+	actor.motor.tick(Vector2(0.0, -heading.length()), actor.yaw, false, pad, Motor.SPRINT_SPEED)
+
+
+func _mob_clear_exit(nav: Mob) -> Vector3:
+	var entry := nav.path[nav.corner]
+	var lane := Motor.horizontal(nav.path[nav.corner + 1] - entry).normalized()
+	var side := lane.cross(Vector3.UP)
+	var across := (Mob.feet(nav.motor) - entry).dot(side)
+	var shift := CrowdDirector.hull_spacing(lane) + Motor.BODY_WIDTH * 0.5 - absf(across)
+	if shift <= 0.05:
+		return Vector3.ZERO
+	if across < 0.0:
+		side = -side
+	var clear := _mob_side_clearance(nav.motor, side * shift, Motor.SOLID_LAYERS)
+	return side * minf(clear * Motor.GROUND_FRICTION, Motor.WALK_SPEED) / Motor.SPRINT_SPEED
+
+
+func _yield_to_leader(actor: Actor, leader: Mob, heading: Vector3) -> bool:
+	# Head-on traffic stays aside while the leader passes. A chain of blockers
+	# can link the entire queue, so let other mobs outside the lane keep moving.
+	var blocking := CrowdDirector.in_lane(leader, actor.nav, heading, CrowdDirector.YIELD_DISTANCE)
+	if not blocking and actor.nav.heading.dot(heading) >= -CrowdDirector.FLOW_ALIGNMENT:
+		return false
+	if not actor.motor.grounded or not blocking:
+		actor.motor.coast(pad)
+		return true
+	var side := heading.cross(Vector3.UP)
+	if (actor.motor.position - leader.motor.position).dot(side) < 0.0:
+		side = -side
+	# Step out of the lane if possible. In a narrow passage, back out along it.
+	for direction: Vector3 in [side, -side, heading]:
+		var needed := 0.18
+		if direction != heading:
+			needed = CrowdDirector.hull_spacing(heading) - (actor.motor.position - leader.motor.position).dot(direction)
+		var clear := _mob_side_clearance(actor.motor, direction * maxf(needed, 0.45), Motor.SOLID_LAYERS)
+		if clear >= needed - 0.01:
+			var local: Vector3 = direction.rotated(Vector3.UP, -actor.yaw)
+			var strength := minf(clear * Motor.GROUND_FRICTION / Motor.WALK_SPEED, 1.0)
+			actor.motor.tick(Vector2(local.x, local.z) * strength, actor.yaw, false, pad)
+			return true
+	actor.motor.coast(pad)
+	return true
+
+
+func _mob_melee_goal(actor: Actor, target: Actor) -> Vector3:
+	var goal := Mob.feet(target.motor)
+	var at := Mob.feet(actor.motor)
 	var nav := actor.nav
-	var target := _carmick_visible_target(actor)
-	if not actors.has(nav.target_id) or actors[nav.target_id].health <= 0 or tick_number >= nav.forget_at:
-		nav.target_id = 0
-	if target:
-		nav.remember(target.motor.solid_body.get_meta("actor_id"), CarmickBot.feet(target.motor), tick_number)
+	if at.distance_squared_to(goal) > 16.0 or absf(at.y - goal.y) > 0.65:
+		nav.melee_slot = -1
+		nav.melee_goal = Vector3.INF
+		return goal
 
-	var at := CarmickBot.feet(actor.motor)
-	var distance := at.distance_to(nav.last_seen)
-	var attack_range := 1.65 if actor.kind == Kind.MELEE_AI else 13.0
-	var approach_range := 10.0 if actor.kind == Kind.MELEE_AI else 19.0
-	var action := CarmickBot.Move.PATROL
-	if nav.target_id != 0:
-		if actor.health <= CarmickBot.FLEE_HEALTH and distance < CarmickBot.FLEE_RANGE:
-			action = CarmickBot.Move.FLEE
-		elif target and distance <= attack_range:
-			action = CarmickBot.Move.DODGE if tick_number < actor.next_attack else CarmickBot.Move.ATTACK
-		elif target and distance < approach_range:
-			action = CarmickBot.Move.APPROACH
-		else:
-			action = CarmickBot.Move.CHASE
+	var crowded := false
+	var reserved := 0
+	for other in actors.values():
+		if other == actor or other.kind != Kind.MELEE_AI or other.health <= 0:
+			continue
+		if Mob.feet(other.motor).distance_squared_to(goal) <= 16.0:
+			crowded = true
+			if other.nav.target_id == nav.target_id and other.nav.melee_slot >= 0:
+				reserved |= 1 << other.nav.melee_slot
+	if not crowded:
+		nav.melee_slot = -1
+		nav.melee_goal = Vector3.INF
+		return goal
+	# Spread the shape queries across the wave as the player moves.
+	var id: int = actor.motor.solid_body.get_meta("actor_id")
+	if posmod(tick_number + id, MELEE_SLOTS) != 0:
+		return nav.melee_goal
 
-	var speed := Motor.WALK_SPEED if action == CarmickBot.Move.PATROL else Motor.SPRINT_SPEED
-	var heading := nav.navigate(map, at, tick_number, action, nav.last_seen, patrol_points, speed)
-	if not heading.is_zero_approx() and actor.motor.grounded:
-		heading = _carmick_pass(actor, heading, speed)
-	var facing := heading
-	if target and action != CarmickBot.Move.FLEE:
-		facing = target.motor.eye_position() - actor.motor.eye_position()
-	if facing.length_squared() > 0.0001:
-		actor.yaw = atan2(-facing.x, -facing.z)
-		actor.pitch = atan2(facing.y, Motor.horizontal(facing).length())
-	if action == CarmickBot.Move.ATTACK and tick_number >= nav.windup_until:
-		attack(id, Attack.MELEE if actor.kind == Kind.MELEE_AI else Attack.BOW)
-		actor.next_attack = tick_number + (48 if actor.kind == Kind.MELEE_AI else 82)
-	var local := heading.rotated(Vector3.UP, -actor.yaw)
-	actor.motor.tick(Vector2(local.x, local.z), actor.yaw, false, pad, speed)
+	var angle := atan2(at.x - goal.x, at.z - goal.z)
+	var angle_step := TAU / MELEE_SLOTS
+	var closest := wrapi(roundi(angle / angle_step), 0, MELEE_SLOTS)
+	# Keep a slot through small player movements. Otherwise try the nearest angles first.
+	var candidates: Array[int] = [closest, closest + 1, closest - 1, closest + 2,
+		closest - 2, closest + 3, closest - 3, closest + 4]
+	if nav.melee_slot >= 0:
+		candidates.push_front(nav.melee_slot)
+	var space := get_world_3d().direct_space_state
+	for index in candidates:
+		var slot := wrapi(index, 0, MELEE_SLOTS)
+		if reserved & (1 << slot):
+			continue
+		var point := goal + Vector3.BACK.rotated(Vector3.UP, slot * angle_step) * MELEE_SLOT_RADIUS
+		var floor_hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(
+			point + Vector3.UP * 0.5, point - Vector3.UP * 0.5, Motor.WORLD_LAYER))
+		if floor_hit.is_empty() or floor_hit.normal.y < Motor.WALKABLE:
+			continue
+		var floor_position: Vector3 = floor_hit.position
+		var center := floor_position + Vector3.UP * (Motor.STANDING_HEIGHT * 0.5 + 0.045)
+		if not _spawn_clear(to_local(center), Motor.SOLID_LAYERS, [actor.motor.solid_body.get_rid()]):
+			continue
+		var eye := floor_position + Vector3.UP * (Motor.STANDING_HEIGHT * 0.5 + Motor.EYE.y)
+		var sight := PhysicsRayQueryParameters3D.create(eye, to_global(target.motor.eye_position()), Motor.WORLD_LAYER)
+		sight.hit_from_inside = true
+		if space.intersect_ray(sight).is_empty():
+			nav.melee_slot = slot
+			nav.melee_goal = floor_position
+			return floor_position
+	nav.melee_slot = -1
+	nav.melee_goal = Vector3.INF
+	return Vector3.INF
 
 
-func _carmick_pass(actor: Actor, heading: Vector3, speed: float) -> Vector3:
+func _mob_melee(id: int, actor: Actor, target: Actor) -> bool:
+	var hull := actor.motor.solid_hull
+	var target_hull := target.motor.solid_hull
+	var half_sizes := ((hull.shape as BoxShape3D).size + (target_hull.shape as BoxShape3D).size) * 0.5
+	# Separation between the facing surfaces of the axis-aligned hitboxes.
+	var gap := ((target_hull.global_position - hull.global_position).abs() - half_sizes).max(Vector3.ZERO)
+	if gap.length_squared() > Mob.ATTACK_GAP ** 2:
+		return false
+	var facing := target.motor.eye_position() - actor.motor.eye_position()
+	actor.yaw = atan2(-facing.x, -facing.z)
+	actor.pitch = atan2(facing.y, Motor.horizontal(facing).length())
+	# Use the same grip, muzzle and cover checks as the actual swing.
+	var trace := _attack_trace(id, actor, true)
+	if trace.hit.is_empty() or trace.hit.collider != target.motor.solid_body:
+		return false
+	if tick_number >= actor.next_attack:
+		var nav := actor.nav
+		if nav.windup_until == 0:
+			nav.windup_until = tick_number + Mob.WINDUP_TICKS
+		elif tick_number >= nav.windup_until:
+			_swing(id, trace)
+			actor.next_attack = tick_number + Mob.COOLDOWN_TICKS
+			nav.windup_until = 0
+	return true
+
+
+# Return false when the archer still needs to follow its navigation path.
+func _mob_archer_tick(id: int, actor: Actor, target: Actor) -> bool:
+	if actor.motor.position.distance_squared_to(target.motor.position) > RANGED_ATTACK_RANGE ** 2:
+		return false
+	var eye := actor.motor.eye_position()
+	var target_eye := target.motor.eye_position()
+	var sight := _ray(eye, target_eye, id)
+	if sight.is_empty() or not sight.collider.has_meta("actor_id"):
+		return false
+	if sight.collider != target.motor.solid_body:
+		# Keep routing around cover even when a mob is closer than the wall.
+		var cover := PhysicsRayQueryParameters3D.create(eye, target_eye, Motor.WORLD_LAYER)
+		cover.hit_from_inside = true
+		if not get_world_3d().direct_space_state.intersect_ray(cover).is_empty():
+			return false
+		return _mob_find_angle(actor, target, sight.collider.global_position)
+
+	var facing := target_eye - eye
+	var yaw := atan2(-facing.x, -facing.z)
+	var pitch := atan2(facing.y, Motor.horizontal(facing).length())
+	var grip := _weapon_grip(eye, yaw, pitch)
+	var muzzle := Weapon.muzzle_at(eye, yaw, pitch)
+	if (sight.position - muzzle).dot(facing) <= 0.0:
+		muzzle = grip
+	var target_at: Vector3 = sight.position.lerp(target_eye, 0.5) - Vector3.UP * 0.2
+	var offset := target_at - muzzle
+	# Estimate time of flight under drag and raise the aim to account for drop.
+	var travel_time := (exp(ARROW_DRAG * offset.length()) - 1.0) / (ARROW_DRAG * ARROW_SPEED)
+	var direction := (offset - PROJECTILE_GRAVITY * (0.5 * travel_time ** 2)).normalized()
+	var hit_id := _arrow_path_hit(id, grip, muzzle, target_at, direction)
+	if hit_id != actor.nav.target_id:
+		if actors.has(hit_id):
+			return _mob_find_angle(actor, target, actors[hit_id].motor.global_position)
+		return false
+	actor.yaw = yaw
+	actor.pitch = atan2(direction.y, Motor.horizontal(direction).length())
+	var nav := actor.nav
+	nav.bow_side = 0.0
+	if tick_number >= actor.next_attack:
+		if nav.windup_until == 0:
+			nav.windup_until = tick_number + BOW_WINDUP_TICKS
+		elif tick_number >= nav.windup_until and projectiles.size() < MAX_PROJECTILES:
+			actor.shot_tick = tick_number
+			_fire_projectiles(id, Attack.BOW, muzzle, direction)
+			actor.next_attack = tick_number + RANGED_COOLDOWN_TICKS
+			nav.windup_until = 0
+	nav.heading = Vector3.ZERO
+	actor.motor.coast(pad)
+	return true
+
+
+func _mob_find_angle(actor: Actor, target: Actor, blocker: Vector3) -> bool:
+	var motor := actor.motor
+	var nav := actor.nav
+	nav.windup_until = 0
+	nav.heading = Vector3.ZERO
+	if not motor.grounded:
+		motor.coast(pad)
+		return true
+
+	var offset := Motor.horizontal(target.motor.global_position - motor.global_position)
+	var forward := offset.normalized()
+	var right := forward.cross(Vector3.UP)
+	var room := offset.length() - BOW_STANDOFF
+	var can_approach := room > Motor.SPRINT_SPEED / Motor.GROUND_FRICTION
+	actor.yaw = atan2(-forward.x, -forward.z)
+	# While closing, step away from the blocker and ease out of narrow doorways.
+	# Near the target keep the same side even if the sight ray alternates between mobs.
+	if can_approach or nav.bow_side == 0.0:
+		nav.bow_side = -1.0 if right.dot(blocker - motor.global_position) > 0.0 else 1.0
+	var advance := clampf(room / Motor.WALK_SPEED, 0.0, 0.5)
+	var braking := Motor.WALK_SPEED / Motor.GROUND_FRICTION
+	for side: float in [nav.bow_side, -nav.bow_side]:
+		var direction := (right * side + forward * advance).normalized()
+		var clear := _mob_side_clearance(motor, direction * Motor.BODY_WIDTH, Motor.SOLID_LAYERS)
+		var reversing := not can_approach and side != nav.bow_side
+		if clear < (braking if reversing else 0.2):
+			continue
+		nav.bow_side = side
+		var local := direction.rotated(Vector3.UP, -actor.yaw)
+		motor.tick(Vector2(local.x, local.z) * minf(clear / braking, 1.0), actor.yaw, false, pad)
+		return true
+	# If boxed in, only resume the chase with enough room to brake.
+	if can_approach:
+		return false
+	motor.coast(pad)
+	return true
+
+
+# Check the offset release and the curved flight, including actors missed by
+# the eye ray. Return the first actor on the lane, or zero for cover or a miss.
+func _arrow_path_hit(id: int, grip: Vector3, start: Vector3, target: Vector3, direction: Vector3) -> int:
+	if not grip.is_equal_approx(start):
+		if _arrow_clearance(grip, start) < 1.0:
+			return 0
+		var obstruction := _ray(grip, start, id)
+		if not obstruction.is_empty():
+			return obstruction.collider.get_meta("actor_id", 0)
+	var forward := start.direction_to(target)
+	var velocity := direction * ARROW_SPEED
+	var at := start
+	var sweep_start := start
+	for step in range(1, ARROW_LIFETIME_TICKS + 1):
+		var next_velocity := _projectile_velocity(velocity, ARROW_DRAG)
+		var next := at + (velocity + next_velocity) * (0.5 * Motor.DT)
+		var remaining := (target - next).dot(forward)
+		if remaining <= 0.0 or step % ARROW_CLEARANCE_STEP_TICKS == 0:
+			if remaining <= 0.0:
+				var segment := next - at
+				next += segment * (remaining / segment.dot(forward))
+			var hit := _ray(sweep_start, next, id)
+			# A small margin covers the curve between the sampled points.
+			if _arrow_clearance(sweep_start, hit.get("position", next), ARROW_CLEARANCE_MARGIN) < 1.0:
+				return 0
+			if not hit.is_empty():
+				return hit.collider.get_meta("actor_id", 0)
+			if remaining <= 0.0:
+				break
+			sweep_start = next
+		velocity = next_velocity
+		at = next
+	return 0
+
+
+func _mob_pass(actor: Actor, heading: Vector3, speed: float) -> Vector3:
 	var path := actor.nav.path
 	var corner := actor.nav.corner
 	if corner == 0:
@@ -419,9 +690,10 @@ func _carmick_pass(actor: Actor, heading: Vector3, speed: float) -> Vector3:
 		return heading
 
 	var right := forward.cross(Vector3.UP)
-	# The axis-aligned box takes more space across a diagonal corridor.
-	var spacing := Motor.BODY_WIDTH * (absf(right.x) + absf(right.z))
-	var ahead := speed / Motor.GROUND_FRICTION + spacing
+	var spacing := CrowdDirector.hull_spacing(forward)
+	var braking := speed / Motor.GROUND_FRICTION
+	var ahead := braking + spacing
+	var follow_speed := speed
 	var side := 0.0
 	var found := false
 	for other: Actor in actors.values():
@@ -430,59 +702,60 @@ func _carmick_pass(actor: Actor, heading: Vector3, speed: float) -> Vector3:
 		var delta := other.motor.global_position - actor.motor.global_position
 		var along := delta.dot(forward)
 		var across := delta.dot(right)
-		if absf(delta.y) < Motor.STANDING_HEIGHT * 0.6 and along > -spacing \
-				and along < ahead and absf(across) < spacing + 0.35:
+		if absf(delta.y) >= Motor.STANDING_HEIGHT * 0.6 or along <= 0.0:
+			continue
+		# Brake behind a queue while leaving room to stop when the front slows.
+		# At a merge, order the pair along their combined heading so only one slows.
+		if crowd_director_enabled and actor.nav.melee_slot < 0 \
+				and along < spacing + CrowdDirector.FOLLOW_GAP + braking and absf(across) < spacing + 0.20 \
+				and forward.dot(other.nav.heading) > CrowdDirector.FLOW_ALIGNMENT:
+			if delta.dot(actor.nav.heading + other.nav.heading) > 0.0:
+				var gap := along - spacing - CrowdDirector.FOLLOW_GAP
+				follow_speed = minf(follow_speed, maxf(gap, 0.0) * Motor.GROUND_FRICTION)
+			continue
+		if along < ahead and absf(across) < spacing + 0.35:
 			ahead = along
 			side = across
 			found = true
 	if not found:
-		return heading
+		return heading.limit_length(follow_speed / speed)
 
 	# Keep the side the mob is already on and break a head-on tie to the right.
 	var side_direction := -1.0 if side > 0.12 else 1.0
 	var shift := clampf((spacing + 0.14 + side * side_direction) * 0.5, 0.0, 0.45)
 	var side_axis := right * side_direction
-	var sideways := _carmick_side_clearance(actor.motor, side_axis * shift) * Motor.GROUND_FRICTION
-	var forward_speed := heading.length() * speed
+	var sideways := _mob_side_clearance(actor.motor, side_axis * shift) * Motor.GROUND_FRICTION
+	var forward_speed := minf(heading.length() * speed, follow_speed)
 	if absf(side) < spacing + 0.06:
 		forward_speed = minf(forward_speed, maxf(0.0, ahead - spacing) * Motor.GROUND_FRICTION)
 	return (forward * forward_speed + side_axis * sideways).limit_length(speed) / speed
 
 
-func _carmick_side_clearance(motor: Motor, offset: Vector3) -> float:
+func _mob_side_clearance(motor: Motor, offset: Vector3, mask := Motor.WORLD_LAYER) -> float:
 	if offset.is_zero_approx():
 		return 0.0
 	var space := get_world_3d().direct_space_state
 	mob_side_probe.shape = motor.hull.shape
-	mob_side_probe.collision_mask = Motor.WORLD_LAYER
+	mob_side_probe.collision_mask = mask
+	mob_side_probe.exclude = [motor.solid_body.get_rid()]
 	mob_side_probe.transform = Transform3D(Basis.IDENTITY, motor.global_position + Vector3.UP * 0.02)
 	mob_side_probe.motion = offset
 	var sidestep := offset * space.cast_motion(mob_side_probe)[0]
-	var foot := CarmickBot.feet(motor) + sidestep
+	var foot := Mob.feet(motor) + sidestep
 	var floor_hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(
 		foot + Vector3.UP * 0.15, foot - Vector3.UP * 0.2, Motor.WORLD_LAYER))
 	return sidestep.length() if not floor_hit.is_empty() and floor_hit.normal.y >= Motor.WALKABLE else 0.0
 
 
-func _carmick_visible_target(actor: Actor) -> Actor:
+func _mob_target(actor: Actor) -> Actor:
 	var closest: Actor
-	var nearest := CarmickBot.VIEW_DISTANCE ** 2
-	var eye := actor.motor.eye_position()
-	var forward := aim(actor.yaw, 0.0)
-	for id in actors:
-		var target := actors[id]
+	# The movement fixtures only engage nearby players. Carmick pursues across the map.
+	var nearest := INF if navigation_region else FIXTURE_AGGRO_RANGE ** 2
+	for target in actors.values():
 		if target.kind != Kind.PLAYER or target.health <= 0:
 			continue
-		var target_eye := target.motor.eye_position()
-		var offset := target_eye - eye
-		var distance := offset.length_squared()
-		if distance >= nearest:
-			continue
-		if distance > CarmickBot.NEAR_DISTANCE ** 2 and forward.dot(Motor.horizontal(offset).normalized()) < 0.5:
-			continue
-		var sight := PhysicsRayQueryParameters3D.create(to_global(eye), to_global(target_eye), Motor.WORLD_LAYER)
-		sight.hit_from_inside = true
-		if get_world_3d().direct_space_state.intersect_ray(sight).is_empty():
+		var distance := actor.motor.position.distance_squared_to(target.motor.position)
+		if distance < nearest:
 			closest = target
 			nearest = distance
 	return closest
@@ -492,18 +765,29 @@ func attack(id: int, weapon: int) -> void:
 	if weapon == Attack.NONE or not actors.has(id) or actors[id].health <= 0:
 		return
 	var actor := actors[id]
+	var trace := _attack_trace(id, actor, weapon == Attack.MELEE)
+	if weapon == Attack.MELEE:
+		_swing(id, trace)
+		return
 	actor.weapon = weapon as Attack
 	actor.shot_tick = tick_number
+	var direction := trace.muzzle.direction_to(trace.end)
+	if direction.is_zero_approx():
+		direction = aim(actor.yaw, actor.pitch)
+	_fire_projectiles(id, weapon, trace.muzzle, direction)
+
+
+func _attack_trace(id: int, actor: Actor, melee: bool) -> AttackTrace:
 	var eye := actor.motor.eye_position()
 	var forward := aim(actor.yaw, actor.pitch)
 	var muzzle := Weapon.muzzle_at(eye, actor.yaw, actor.pitch)
-	var end := eye + forward * (2.05 if weapon == Attack.MELEE else 90.0)
+	var end := eye + forward * (MELEE_TRACE_LENGTH if melee else 90.0)
 	var sight := _ray(eye, end, id)
 	if not sight.is_empty():
 		end = sight.position
 
 	# Retract the origin when the target or cover is closer than the barrel.
-	var grip := eye + Basis.from_euler(Vector3(actor.pitch, actor.yaw, 0)) * Vector3(0, Weapon.MUZZLE.y, 0)
+	var grip := _weapon_grip(eye, actor.yaw, actor.pitch)
 	if (end - muzzle).dot(forward) <= 0.0:
 		muzzle = grip
 	else:
@@ -512,17 +796,23 @@ func attack(id: int, weapon: int) -> void:
 			muzzle = grip
 			end = obstruction.position
 
-	if weapon != Attack.MELEE:
-		var direction := muzzle.direction_to(end)
-		_fire_projectiles(id, weapon, muzzle, direction if not direction.is_zero_approx() else forward)
-		return
+	var trace := AttackTrace.new()
+	trace.muzzle = muzzle
+	trace.end = end
+	if melee:
+		trace.hit = _ray(muzzle, end + muzzle.direction_to(end) * 0.02, id)
+		if not trace.hit.is_empty():
+			trace.end = trace.hit.position
+	return trace
 
-	_sound(Cue.SWING, muzzle, id)
-	var hit := _ray(muzzle, end + muzzle.direction_to(end) * 0.02, id)
-	if not hit.is_empty():
-		_impact(hit, weapon, id, hit.position.direction_to(muzzle))
-		end = hit.position
-	traces[next_effect] = [muzzle, end, tick_number + 8, weapon]
+
+func _swing(id: int, trace: AttackTrace) -> void:
+	actors[id].weapon = Attack.MELEE
+	actors[id].shot_tick = tick_number
+	_sound(Cue.SWING, trace.muzzle, id)
+	if not trace.hit.is_empty():
+		_impact(trace.hit, Attack.MELEE, id, trace.end.direction_to(trace.muzzle))
+	traces[next_effect] = [trace.muzzle, trace.end, tick_number + 8, Attack.MELEE]
 	next_effect += 1
 
 
@@ -549,33 +839,55 @@ func _fire_projectiles(source: int, weapon: int, muzzle: Vector3, direction: Vec
 		shot.position = muzzle
 		shot.velocity = flight * speed
 		shot.birth_tick = tick_number
-		shot.expiry_tick = tick_number + (180 if weapon == Attack.BOW else 90)
+		shot.expiry_tick = tick_number + (ARROW_LIFETIME_TICKS if weapon == Attack.BOW else 90)
 		shot.pellet_impacts = pellet_impacts
 		projectiles[next_effect] = shot
 		next_effect += 1
 
 
 func _step_projectile(id: int, shot: Projectile) -> void:
-	var next_velocity := shot.velocity
-	if shot.weapon != Attack.BOW:
-		# Quadratic drag and a mean-velocity sweep. Pellets shed speed
-		# faster than the revolver bullet in this game model.
-		var drag := 0.0015 if shot.weapon == Attack.REVOLVER else 0.009
-		next_velocity /= 1.0 + drag * shot.velocity.length() * Motor.DT
-		next_velocity += PROJECTILE_GRAVITY * Motor.DT
+	var next_velocity := _projectile_velocity(shot.velocity, PROJECTILE_DRAG[shot.weapon])
 	var end := shot.position + (shot.velocity + next_velocity) * (0.5 * Motor.DT)
 	var hit := _ray(shot.position, end, shot.source)
-	if hit.is_empty():
+	var impact_position: Vector3 = hit.get("position", end)
+	var clearance := _arrow_clearance(shot.position, impact_position) if shot.weapon == Attack.BOW else 1.0
+	if clearance < 1.0:
+		impact_position = shot.position.lerp(impact_position, clearance)
+		_sound(Cue.WORLD_HIT, impact_position)
+	elif hit.is_empty():
 		shot.position = end
 		shot.velocity = next_velocity
+		return
 	else:
 		_impact(hit, shot.weapon, shot.source, end.direction_to(shot.position), shot.pellet_impacts)
-		# Keep a short trail for impacts that happen between snapshots.
-		var trace_start := shot.position
-		if trace_start.distance_squared_to(hit.position) < 0.0001:
-			trace_start -= shot.velocity.normalized() * 0.08
-		traces[id] = [trace_start, hit.position, tick_number + 8, shot.weapon]
-		projectiles.erase(id)
+	# Keep a short trail for impacts that happen between snapshots.
+	var trace_start := shot.position
+	if trace_start.distance_squared_to(impact_position) < 0.0001:
+		trace_start -= shot.velocity.normalized() * 0.08
+	traces[id] = [trace_start, impact_position, tick_number + 8, shot.weapon]
+	projectiles.erase(id)
+
+
+static func _projectile_velocity(velocity: Vector3, drag: float) -> Vector3:
+	return velocity / (1.0 + drag * velocity.length() * Motor.DT) + PROJECTILE_GRAVITY * Motor.DT
+
+
+func _arrow_clearance(start: Vector3, end: Vector3, margin := 0.0) -> float:
+	var space := get_world_3d().direct_space_state
+	arrow_probe.transform = Transform3D(Basis.IDENTITY, to_global(start))
+	arrow_probe.margin = margin
+	# Shape casts skip bodies already touching the sphere at the start.
+	arrow_probe.motion = Vector3.ZERO
+	if not space.intersect_shape(arrow_probe, 1).is_empty():
+		return 0.0
+	if start.is_equal_approx(end):
+		return 1.0
+	arrow_probe.motion = to_global(end) - arrow_probe.transform.origin
+	return space.cast_motion(arrow_probe)[0]
+
+
+static func _weapon_grip(eye: Vector3, yaw: float, pitch: float) -> Vector3:
+	return eye + Basis.from_euler(Vector3(pitch, yaw, 0)) * Vector3(0, Weapon.MUZZLE.y, 0)
 
 
 static func aim(yaw: float, pitch: float) -> Vector3:
@@ -626,6 +938,10 @@ func _damage_hit(hit: Dictionary, weapon: int, attacker := 0, damage_from := Vec
 
 func _eliminate(actor: Actor, attacker := 0) -> void:
 	actor.health = 0
+	if actor.nav:
+		actor.nav.windup_until = 0
+		actor.nav.heading = Vector3.ZERO
+		crowd_director.forget(actor.motor.solid_body.get_meta("actor_id"))
 	actor.respawn_at = tick_number + RESPAWN_TICKS
 	var origin := actor.motor.global_position
 	var floor_point := origin - Vector3.UP * Motor.STANDING_HEIGHT * 0.5

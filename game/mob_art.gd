@@ -38,7 +38,8 @@ func equip(is_ranged: bool) -> bool:
 	return true
 
 
-func present(delta: float, speed: float, crouch: float, current_life: int, shot_tick: int, clock: float) -> void:
+func present(delta: float, speed: float, crouch: float, current_life: int, shot_tick: int, clock: float,
+		draw_progress: float) -> void:
 	position.y = -Motor.STANDING_HEIGHT * 0.5
 	scale.y = 1.0 - crouch * Motor.HEIGHT_CHANGE / Motor.STANDING_HEIGHT
 	var idle := &"idle" if ranged else &"sword_idle"
@@ -64,14 +65,17 @@ func present(delta: float, speed: float, crouch: float, current_life: int, shot_
 	if attack_left > 0.0:
 		attack_left -= delta
 		return
+	if draw_progress >= 0.0:
+		if player.assigned_animation != &"draw":
+			player.play(&"draw", 0.0)
+		player.speed_scale = 0.0
+		player.seek(draw_progress * player.get_animation(&"draw").length, true)
+		return
 	var clip := idle
 	var rate := 1.0
 	if speed > 0.35:
 		clip = &"run"
 		rate = clampf(speed / 4.0, 0.55, 1.6)
-	elif ranged and action_tick >= 0 and clock - action_tick < 110.0:
-		clip = &"draw"
-		rate = 1.8
 	if player.assigned_animation != clip:
 		player.play(clip, 0.12)
 	player.speed_scale = rate

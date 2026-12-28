@@ -7,13 +7,15 @@ const ACTIVE_POINTS := 3
 const CAPTURE_TICKS := 180
 const EXTRACTION_TICKS := 300
 const WAVE_TICKS := 3600
-const ENEMIES_PER_SPAWN := 8
+const MELEE_PER_WAVE := 4
+const RANGED_PER_WAVE := 4
 const CAPTURE_RADIUS := 2.0
 const EXTRACTION_HALF_WIDTH := 2.1617
 
 @onready var capture_points := $CapturePoints
 @onready var extraction: Marker3D = $Extraction
-@onready var enemy_spawns := $EnemySpawns
+@export var enemy_spawn_path: NodePath = ^"EnemySpawns/Spawner0"
+@onready var enemy_spawn: Marker3D = get_node(enemy_spawn_path)
 
 var phase := Phase.WAITING
 var captured := 0

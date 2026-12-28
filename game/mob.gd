@@ -1,0 +1,108 @@
+extends RefCounted
+
+const Motor = preload("res://game/motor.gd")
+const ATTACK_GAP := 1.0
+const WINDUP_TICKS := 18
+const COOLDOWN_TICKS := 48
+const CORNER_RADIUS := 0.22
+const REPATH_TICKS := 15
+const PROGRESS_TICKS := 45
+
+var windup_until := 0
+var target_id := 0
+var bow_side := 0.0
+var path := PackedVector3Array()
+var corner := 0
+var next_route := 0
+var route_goal := Vector3.INF
+var progress_at := 0
+var progress_position := Vector3.ZERO
+var motor: Motor
+var heading := Vector3.ZERO
+var yield_priority_until := 0
+var melee_slot := -1
+var melee_goal := Vector3.INF
+var profile_paths := false
+var path_queries := 0
+var path_query_usec := 0
+
+
+static func feet(body: Motor) -> Vector3:
+	return body.global_position - Vector3.UP * Motor.STANDING_HEIGHT * 0.5
+
+
+func track(id: int) -> void:
+	if target_id == id:
+		return
+	if target_id != 0:
+		path.clear()
+		corner = 0
+		next_route = 0
+	target_id = id
+	windup_until = 0
+	bow_side = 0.0
+	melee_slot = -1
+	melee_goal = Vector3.INF
+
+
+func chase(map: RID, at: Vector3, goal: Vector3, now: int, take_path_turn: Callable) -> Vector3:
+	if not map.is_valid():
+		# Test Arena and Alder Landing have collision geometry but no navigation mesh.
+		path = PackedVector3Array([at, goal])
+		corner = 1
+	elif now >= next_route:
+		var stalled := now >= progress_at and at.distance_squared_to(progress_position) < 0.16
+		var needs_path := stalled or corner >= path.size() or route_goal.distance_squared_to(goal) > 0.36
+		if not needs_path or not take_path_turn.is_valid() or take_path_turn.call():
+			if needs_path:
+				var started := Time.get_ticks_usec() if profile_paths else 0
+				var route := _route(map, at, goal)
+				if profile_paths:
+					path_queries += 1
+					path_query_usec += Time.get_ticks_usec() - started
+				# Keep the original segment entry for right of way when replanning
+				# from inside a passage returns the same remaining corners.
+				if corner == 0 or route.size() < 2 or route.slice(1) != path.slice(corner):
+					path = route
+					corner = 0
+				route_goal = goal
+			if now >= progress_at:
+				progress_at = now + PROGRESS_TICKS
+				progress_position = at
+			next_route = now + REPATH_TICKS
+
+	_advance(at)
+	if corner >= path.size():
+		return Vector3.ZERO
+	var offset := Motor.horizontal(path[corner] - at)
+	# Ground friction needs more room to brake as the movement speed increases.
+	var slow_radius := Motor.SPRINT_SPEED / Motor.GROUND_FRICTION
+	var direction := offset.normalized()
+	var distance := offset.length()
+	# Triangulation adds points even along straight stretches. Brake for the turn.
+	for index in range(corner + 1, path.size()):
+		if distance >= slow_radius:
+			break
+		var segment := Motor.horizontal(path[index] - path[index - 1])
+		if segment.length_squared() < 0.0001:
+			continue
+		if direction.dot(segment.normalized()) < 0.99:
+			break
+		distance += segment.length()
+	return direction * minf(1.0, distance / slow_radius)
+
+
+static func _route(map: RID, at: Vector3, goal: Vector3) -> PackedVector3Array:
+	var start := NavigationServer3D.map_get_closest_point(map, at)
+	var end := NavigationServer3D.map_get_closest_point(map, goal)
+	if absf(start.y - at.y) > 0.55 or Motor.horizontal(start - at).length_squared() > 2.25:
+		return PackedVector3Array()
+	if absf(end.y - goal.y) > 0.75 or Motor.horizontal(end - goal).length_squared() > 2.25:
+		return PackedVector3Array()
+	return NavigationServer3D.map_get_path(map, start, end, true)
+
+
+func _advance(at: Vector3) -> void:
+	while corner < path.size() and absf(path[corner].y - at.y) < 0.45 \
+			and Motor.horizontal(path[corner] - at).length_squared() < CORNER_RADIUS ** 2:
+		corner += 1

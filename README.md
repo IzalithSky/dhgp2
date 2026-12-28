@@ -43,9 +43,15 @@ Three capture points are active at a time. Hold a point for three seconds to cap
 
 Edit [Carmick in Blender](art/carmick/carmick.blend) and export it as glTF Binary to `game/maps/carmick.glb`. Export the whole scene with **+Y Up** and keep the `-col` suffix on solid meshes so Godot creates their static collision during import. The Godot scene supplies lighting, and the arena supplies spawn points. [Godot collision import suffixes](https://docs.godotengine.org/en/4.8/tutorials/assets_pipeline/importing_3d_scenes/node_type_customization.html#create-collisions-col-convcol-colonly-convcolonly)
 
-Mobs patrol, remember where they last saw a player, dodge as they approach or recover from attacks, and retreat at critical health. Their patrol and sprint speeds match the player's walk and sprint speeds. The server routes them across a baked navmesh and moves them with the arena's collision motor.
+The west courtyard spawner starts the mission with four melee skeletons and four archers. Every 60 seconds it fills slots vacated by killed mobs. The server routes mobs toward the nearest living player across a baked navmesh at up to 320 u/s.
 
-After changing the collision geometry, open `game/maps/carmick.tscn` in Godot, select the root **Carmick** navigation region, and use **Bake NavigationMesh**. Save the updated `game/maps/carmick_navigation.tres` with the map. The scene also holds patrol markers and navigation links across the rooftop bridge and west spawn curb.
+The crowd director grants one path query per tick. Followers brake to leave a 0.6 m gap in a stopped queue. When two groups approach an empty passage from opposite ends, the closer group enters first. The other group moves aside until the exit clears. If mobs jam, the director gives one mob right of way. A stalled leader gives up its turn.
+
+Melee mobs seek separate attack positions around the player. They wind up for 0.3 seconds when the hitbox gap is at most 1 m and the swing can reach the target. Archers draw for one second within 20 m and release only if the arrow’s path stays clear. They sidestep around other mobs, try to keep 5 m from the target, and move through contested exits before stopping to shoot. Switching targets restarts either attack’s windup.
+
+For debugging, run `DHGP2_DEBUG_MOBS=1 "$GODOT_BIN" --path .` to see translucent mob hitboxes through walls in a debug build. The overlay is local to the game instance.
+
+After changing the collision geometry, open `game/maps/carmick.tscn` in Godot, select the root **Carmick** navigation region, and use **Bake NavigationMesh**. Save the updated `game/maps/carmick_navigation.tres` with the map. The scene holds navigation links across the rooftop bridge and west spawn curb.
 
 ### Alder Landing
 
@@ -152,6 +158,31 @@ The runner uses Bash, `timeout`, `rg`, and isolated Godot user data. It runs God
 - `tests/run.sh render` runs the launch and play checks with rendering under Xvfb. It checks the default window size, rendered menu and arena, and letterboxing after resize. The full suite includes this check when `xvfb-run` and `xauth` are installed. The runner allows Xvfb's specific graphics-driver warning about V-Sync.
 
 ## Performance history
+
+### Crowd pathing lab
+
+The synthetic crowd lab sends alternating melee mobs and archers through a single-file passage. The target in each room takes damage and survives at one health. The passage walls hide the targets until mobs near the marked doorways, where an archer can stop to shoot and obstruct the mobs behind it. The lab uses Carmick movement, pathfinding, and combat. Director-off mode bypasses queue spacing and right-of-way decisions and lets mobs request paths independently.
+
+```sh
+tests/run.sh crowd
+tests/run.sh crowd --one-way
+tests/run.sh crowd --mobs 32 --ticks 900 --runs 3
+tests/run.sh crowd --render --runs 1
+```
+
+The default comparison runs 16 mobs for 720 ticks, three times per mode in alternating order. It reports crossings, target hits by weapon, stalled mob-ticks near the passage, path queries and their cost, arena tick timings, process CPU and heap usage, and frame and viewport timings in rendered runs. CPU and wall time include process startup and shutdown. The render comparison uses a fixed camera on the current display and accepts a renderer override such as `--renderer mobile`. GPU time is reported when the renderer provides it. Run on the desktop for a hardware comparison since Xvfb may use software rendering. The one-way case controls for head-on traffic. Timings are informational.
+
+To watch the same workload and fly around it, launch the scene directly.
+
+```sh
+"$GODOT_BIN" --path . --scene res://tests/crowd_lab.tscn
+```
+
+Blue and yellow identify the two starting groups. Each group spawns one melee mob (**M**) per archer (**A**). The A turns lime while the archer draws. The top right shows the starting counts for each group. The top left shows **DIRECTOR ON** or **DIRECTOR OFF**.
+
+Use WASD and mouse look to fly, Q/E to descend or climb, and Shift to speed up. T switches the director and resets the mobs from the same positions. F switches between opposing and one-way traffic. R resets the run, Space pauses the mobs, Tab releases or captures the mouse, and Esc exits. Pass `-- --mobs 32` to change the crowd size or `-- --direct` to start with the director off.
+
+### Arena profiles
 
 The full suite records a performance profile after functional checks. Timings have no pass or fail thresholds. A collection problem prints a diagnostic and leaves the full suite's result unchanged. Profiling uses Git and Python 3 with its standard library.
 

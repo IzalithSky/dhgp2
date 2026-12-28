@@ -3,6 +3,7 @@ extends "res://tests/checks.gd"
 const Motor = preload("res://game/motor.gd")
 const View = preload("res://game/session_view.gd")
 const Arena = preload("res://game/arena.gd")
+const CrowdLab = preload("res://tests/crowd_lab_arena.gd")
 const Map = preload("res://game/test_map.gd")
 const Main = preload("res://ui/main.tscn")
 const Command = preload("res://game/command.gd")
@@ -32,10 +33,50 @@ func _run() -> void:
 	_spawn_presentation()
 	_camera_effects()
 	await _combat()
+	await _mob_windups()
 	await _carmick_mission()
 	await _carmick_navigation()
+	await _crowd_queues()
+	await _crowd_linked_blockers()
+	await _opposing_crowds()
+	await _crowd_doorway_combat()
+	await _crowd_blocked_archer()
+	await _carmick_ranged()
 	await _menus()
 	finish("movement, combat, menus and persisted bindings")
+
+
+func _mob_windups() -> void:
+	await frames(1)
+	var arena := Arena.new()
+	root.add_child(arena)
+	var start := Vector3(14, 0.87, 6)
+	arena.add_actor(1, Arena.Kind.PLAYER, start + Vector3.FORWARD * 1.5)
+	arena.add_actor(-1, Arena.Kind.MELEE_AI, start)
+	var mob := arena.actors[-1]
+	await frames(2)
+	for i in Arena.Mob.WINDUP_TICKS:
+		arena.tick()
+	check(mob.nav.windup_until == arena.tick_number + 1, "the first player is one tick from a melee hit")
+	arena.add_actor(2, Arena.Kind.PLAYER, start + Vector3.RIGHT * 1.3)
+	arena.tick()
+	check(mob.shot_tick < 0 and mob.nav.windup_until == arena.tick_number + Arena.Mob.WINDUP_TICKS,
+		"a melee mob cannot transfer a nearly finished swing to a nearer player")
+	arena.remove_actor(2)
+	var cover := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(0.12, 0.12, 0.12)
+	shape.shape = box
+	cover.add_child(shape)
+	cover.position = mob.motor.eye_position() + Vector3(0.18, -0.22, -0.53)
+	arena.add_child(cover)
+	await frames(2)
+	var sight := arena._ray(mob.motor.eye_position(), arena.actors[1].motor.eye_position(), -1)
+	arena.tick()
+	check(not sight.is_empty() and sight.collider == arena.actors[1].motor.solid_body and mob.nav.windup_until == 0,
+		"cover that blocks the swing but leaves the eye line clear prevents a melee windup")
+	arena.free()
 
 
 func _carmick_mission() -> void:
@@ -50,22 +91,32 @@ func _carmick_mission() -> void:
 		"Carmick waits for players before starting objectives and the first wave")
 	arena.add_actor(1, Arena.Kind.PLAYER, Arena.CARMICK_SPAWNS[0])
 	arena.tick()
-	check(mission.capture_points.get_child_count() == 16 and mission.enemy_spawns.get_child_count() == 3
+	check(mission.capture_points.get_child_count() == 16 and mission.enemy_spawn.name == &"Spawner0"
 		and mission.active.size() == rules.ACTIVE_POINTS, "Carmick starts three of the sixteen original capture points")
-	var first_wave_size := arena.actors.size()
-	check(arena.actors.has(-1) and arena.actors.has(-9) and arena.actors.has(-17)
-		and first_wave_size <= 1 + 3 * rules.ENEMIES_PER_SPAWN, "the wave uses all three spawners with a fixed enemy cap")
-	if not arena.actors.has(-1) or mission.active.is_empty():
+	check(arena.actors.size() == 9, "Carmick's first wave contains eight enemies")
+	for slot in 4:
+		var melee := arena.actors.get(-1 - slot) as Arena.Actor
+		var ranged := arena.actors.get(-5 - slot) as Arena.Actor
+		check(melee != null and melee.kind == Arena.Kind.MELEE_AI and melee.health > 0
+			and ranged != null and ranged.kind == Arena.Kind.RANGED_AI and ranged.health > 0
+			and Motor.horizontal(melee.spawn - mission.enemy_spawn.global_position).length() < 4.2
+			and Motor.horizontal(ranged.spawn - mission.enemy_spawn.global_position).length() < 4.2,
+			"the active spawner produces four melee chasers and four ranged mobs")
+	if not arena.actors.has(-1) or not arena.actors.has(-5) or not arena.actors.has(-2) or mission.active.is_empty():
 		arena.free()
 		return
 	var enemy := arena.actors[-1]
+	var archer := arena.actors[-5]
+	var survivor := arena.actors[-2]
+	var survivor_life := survivor.life
 	arena._eliminate(enemy)
+	arena._eliminate(archer)
 	arena.tick_number = mission.next_wave - 2
 	arena.tick()
-	check(enemy.health == 0, "Carmick enemies wait for the next wave")
+	check(enemy.health == 0 and archer.health == 0, "both Carmick enemies wait for the next wave")
 	arena.tick()
-	check(enemy.health > 0 and arena.actors.size() <= 1 + 3 * rules.ENEMIES_PER_SPAWN,
-		"the wave replenishes enemies without accumulating unlimited actors")
+	check(enemy.health > 0 and archer.health > 0 and arena.actors.size() == 9 and survivor.life == survivor_life,
+		"the next cycle replenishes vacant melee and ranged slots and keeps survivors")
 	for id in arena.actors.keys():
 		if id < 0:
 			arena.remove_actor(id)
@@ -123,16 +174,14 @@ func _carmick_navigation() -> void:
 	var arena := Arena.new()
 	arena.map_id = Arena.MapId.CARMICK
 	root.add_child(arena)
-	var region := arena.carmick_region
+	var region := arena.navigation_region
 	var map := region.get_navigation_map()
 	for i in 90:
 		await physics_frame
 		if NavigationServer3D.map_get_closest_point_owner(map, Arena.CARMICK_SPAWNS[0]) == region.get_rid():
 			break
-	for site: Marker3D in arena.mission.enemy_spawns.get_children():
-		check(not Arena.CarmickBot._route(map, site.position, arena.patrol_points[1], true).is_empty(),
-			"Carmick's %s connects to the courtyard on the baked mesh" % site.name)
 
+	arena.mission.phase = Arena.CarmickMission.Phase.EXTRACTION
 	var curb_start := Vector3(-33.06, 2.37, 3.53)
 	var curb_top := Vector3(-33.06, 2.81, 6.13)
 	for route in [
@@ -143,17 +192,18 @@ func _carmick_navigation() -> void:
 		[curb_start, curb_top, "over the west spawn curb", 150],
 	]:
 		arena.add_actor(-1, Arena.Kind.MELEE_AI, route[0])
+		arena.add_actor(1, Arena.Kind.PLAYER, route[1])
 		var mob := arena.actors[-1]
-		var destination: Vector3 = route[1]
-		arena.patrol_points[0] = destination - Vector3.UP * Motor.STANDING_HEIGHT * 0.5
-		var reached := false
+		var route_target := arena.actors[1]
 		for i in route[3]:
 			arena.tick()
-			var height_error := absf(mob.motor.position.y - destination.y)
-			if mob.motor.grounded and height_error < Motor.STEP_HEIGHT and mob.motor.position.distance_to(destination) < 0.65:
-				reached = true
+			if route_target.health < Arena.MAX_HEALTH:
 				break
-		check(reached, "a Carmick mob follows the navigation route %s using the motor" % route[2])
+		check(route_target.health == Arena.MAX_HEALTH - Arena.DAMAGE[Arena.Attack.MELEE]
+			and absf(mob.motor.position.y - route_target.motor.position.y) < Arena.MOB_STEP_HEIGHT,
+			"a Carmick chaser follows the player %s and lands a melee hit (mob %s, target %s, health %s)" % [
+				route[2], mob.motor.position, route_target.motor.position, route_target.health])
+		arena.remove_actor(1)
 		arena.remove_actor(-1)
 
 	arena.add_actor(1, Arena.Kind.PLAYER, curb_start)
@@ -164,77 +214,433 @@ func _carmick_navigation() -> void:
 		and absf(player_motor.position.y - curb_start.y) < 0.03, "the west curb still stops a walking player")
 	arena.remove_actor(1)
 
-	var corridor_north := Vector3(-39.25, 2.82, -2.8)
-	var corridor_south := Vector3(-39.25, 2.82, 4.3)
-	arena.patrol_points[0] = corridor_south - Vector3.UP * Motor.STANDING_HEIGHT * 0.5
-	arena.patrol_points[1] = corridor_north - Vector3.UP * Motor.STANDING_HEIGHT * 0.5
-	arena.add_actor(-1, Arena.Kind.MELEE_AI, corridor_north)
-	arena.add_actor(-2, Arena.Kind.RANGED_AI, corridor_south)
-	var passed := false
-	for i in 150:
-		arena.tick()
-		if arena.actors[-1].motor.position.z > corridor_south.z - 1.0 \
-				and arena.actors[-2].motor.position.z < corridor_north.z + 1.0:
-			passed = true
-			break
-	check(passed, "opposing Carmick mobs pass each other and complete their routes through a narrow corridor")
-	arena.remove_actor(-1)
-	arena.remove_actor(-2)
+	_crowd_director(arena, map)
 
 	var start := Vector3(-67, 2.37, 20)
-	arena.patrol_points[0] = Vector3(-67, 1.5, -10)
 	arena.add_actor(-1, Arena.Kind.MELEE_AI, start)
-	arena.add_actor(1, Arena.Kind.PLAYER, Vector3(-67, 2.37, 28))
+	arena.add_actor(1, Arena.Kind.PLAYER, Vector3(-67, 2.37, 44))
 	var enemy := arena.actors[-1]
 	var player := arena.actors[1]
-	var moves = Arena.CarmickBot.Move
-	arena.mission.phase = Arena.CarmickMission.Phase.EXTRACTION
-	arena.tick()
-	check(enemy.nav.target_id == 0 and enemy.nav.move == moves.PATROL,
-		"a distant player behind a Carmick mob stays outside its view cone")
-	var patrol_speed := 0.0
-	for i in 30:
-		arena.tick()
-		patrol_speed = maxf(patrol_speed, Motor.horizontal(enemy.motor.velocity).length())
-	check(absf(patrol_speed - Motor.WALK_SPEED) < 0.02,
-		"Carmick patrol reaches player walk speed")
-	enemy.motor.reset(start)
-	player.motor.reset(Vector3(-67, 2.37, -5))
-	arena.tick()
-	check(enemy.nav.target_id == 1 and enemy.nav.move == moves.CHASE and not enemy.nav.path.is_empty(),
-		"a Carmick mob sees a player in front and computes a chase route")
+	enemy.health = 1
 	var chase_speed := 0.0
 	for i in 30:
 		arena.tick()
 		chase_speed = maxf(chase_speed, Motor.horizontal(enemy.motor.velocity).length())
-	check(absf(chase_speed - Motor.SPRINT_SPEED) < 0.02,
-		"Carmick chase reaches player sprint speed")
-	enemy.motor.reset(start)
-	player.motor.reset(Vector3(-67, 2.37, 15))
-	arena.tick()
-	check(enemy.nav.move == moves.APPROACH and not enemy.nav.path.is_empty()
-		and absf(enemy.nav.path[-1].x - start.x) > 0.5, "a nearby Carmick mob plans a dodging approach")
-	var last_seen := enemy.nav.last_seen
-	player.motor.reset(Vector3(-67, 2.37, 54))
-	arena.tick()
-	check(enemy.nav.move == moves.CHASE and enemy.nav.last_seen == last_seen,
-		"a Carmick mob pursues the last seen position after losing the player")
+	check(absf(chase_speed - Motor.SPRINT_SPEED) < 0.02 and enemy.motor.position.z > start.z + 2.0,
+		"a wounded Carmick chaser pursues a player behind it at the original sprint speed")
 
-	enemy.motor.reset(start)
-	player.motor.reset(Vector3(-67, 2.37, 18.7))
-	for i in Arena.CarmickBot.WINDUP_TICKS + 1:
+	for direction in [Vector3.FORWARD, Vector3(1.0, 0.0, -1.0).normalized()]:
+		var hull_spacing := Motor.BODY_WIDTH * (absf(direction.x) + absf(direction.z))
+		enemy.motor.reset(start)
+		player.motor.reset(start + direction * (hull_spacing + 1.01))
 		arena.tick()
-	check(player.health == Arena.MAX_HEALTH - Arena.DAMAGE[Arena.Attack.MELEE],
-		"a Carmick melee mob attacks after the windup")
+		check(enemy.nav.windup_until == 0, "a Carmick chaser keeps moving when the hitboxes are over 1 m apart")
+		enemy.motor.reset(start)
+		player.motor.reset(start + direction * (hull_spacing + 0.99))
+		arena.tick()
+		check(enemy.nav.windup_until > arena.tick_number, "a Carmick chaser winds up within 1 m of the hitbox")
+
+	for i in Arena.Mob.WINDUP_TICKS - 1:
+		arena.tick()
+	check(player.health == Arena.MAX_HEALTH, "a Carmick chaser waits for its melee windup")
 	arena.tick()
-	check(enemy.nav.move == moves.DODGE and not enemy.nav.path.is_empty(),
-		"a Carmick mob picks a dodge route while its attack cools down")
-	enemy.health = Arena.CarmickBot.FLEE_HEALTH
-	var distance := enemy.motor.position.distance_to(player.motor.position)
-	for i in 60:
+	var hit := Arena.MAX_HEALTH - Arena.DAMAGE[Arena.Attack.MELEE]
+	check(player.health == hit and enemy.weapon == Arena.Attack.MELEE and arena.projectiles.is_empty(),
+		"a Carmick chaser deals melee damage at a 0.99 m diagonal hitbox gap")
+	for i in Arena.Mob.COOLDOWN_TICKS - 1:
 		arena.tick()
-	check(enemy.nav.move == moves.FLEE and enemy.motor.position.distance_to(player.motor.position) > distance + 2.0,
-		"a wounded Carmick mob retreats along the navmesh")
+	check(player.health == hit and enemy.motor.position.distance_to(start) < 0.04,
+		"a Carmick chaser holds position between swings")
+	arena.free()
+
+
+func _crowd_director(arena: Arena, map: RID) -> void:
+	var north := Vector3(-39.25, 2.82, -2.8)
+	var south := Vector3(-39.25, 2.82, 4.3)
+	arena.add_actor(1, Arena.Kind.PLAYER, Vector3(-67, 2.37, 44))
+	arena.add_actor(-1, Arena.Kind.MELEE_AI, north)
+	arena.add_actor(-2, Arena.Kind.MELEE_AI, south)
+	var first := arena.actors[-1]
+	var second := arena.actors[-2]
+	var director := Arena.CrowdDirector.new()
+	director.begin_tick(1)
+	check(director.take_path_turn(1, -1) and not director.take_path_turn(1, -2),
+		"the Carmick director grants only one path query per tick")
+	director.begin_tick(2)
+	check(not director.take_path_turn(2, -1) and director.take_path_turn(2, -2),
+		"queued path requests get priority next tick")
+	director.forget(-1)
+	director.begin_tick(3)
+	check(director.take_path_turn(3, -2), "a removed mob cannot block the next path request")
+	second.motor.reset(north + Vector3.BACK * 0.8)
+	first.nav.heading = Vector3.BACK
+	second.nav.heading = Vector3.FORWARD
+	var bots: Dictionary[int, Arena.Mob] = {-1: first.nav, -2: second.nav}
+	director.update(bots, 1)
+	var initial_leader: int = director.groups[-1].leader
+	director.update(bots, 1 + Arena.CrowdDirector.STALL_TICKS)
+	check(director.groups[-1].leader != initial_leader, "a stalled leader gives up right of way")
+	director.forget(director.groups[-1].leader)
+	check(director.groups.is_empty(), "removing the leader releases the yielding mobs immediately")
+	first.nav.heading = Vector3.ZERO
+	second.nav.heading = Vector3.ZERO
+	first.nav.yield_priority_until = 0
+	second.nav.yield_priority_until = 0
+	second.motor.reset(south)
+	first.nav.path = Arena.Mob._route(map, Arena.Mob.feet(first.motor), Arena.Mob.feet(second.motor))
+	second.nav.path = first.nav.path.duplicate()
+	second.nav.path.reverse()
+	first.nav.next_route = arena.tick_number + 300
+	second.nav.next_route = first.nav.next_route
+	var coordinated := false
+	var first_passed := false
+	var second_passed := false
+	for i in 240:
+		arena.tick()
+		coordinated = coordinated or arena.crowd_director.groups.has(-1)
+		first_passed = first_passed or first.motor.position.z > south.z - 1.0
+		second_passed = second_passed or second.motor.position.z < north.z + 1.0
+		if first_passed and second_passed:
+			break
+	check(coordinated and first_passed and second_passed,
+		"opposing Carmick mobs yield and pass in the unmarked corridor (%s and %s, coordinated %s)" % [
+			first.motor.position, second.motor.position, coordinated])
+	arena.remove_actor(-1)
+	arena.remove_actor(-2)
+	arena.remove_actor(1)
+
+	var center := Vector3(-67, 2.37, 20)
+	arena.add_actor(1, Arena.Kind.PLAYER, center)
+	arena.add_actor(-1, Arena.Kind.MELEE_AI, center + Vector3.BACK * 3.0)
+	arena.add_actor(-2, Arena.Kind.MELEE_AI, center + Vector3.BACK * 4.0)
+	first = arena.actors[-1]
+	second = arena.actors[-2]
+	for i in 170:
+		arena.tick()
+		if first.shot_tick >= 0 and second.shot_tick >= 0:
+			break
+	check(first.shot_tick >= 0 and second.shot_tick >= 0 and first.nav.melee_slot != second.nav.melee_slot,
+		"two Carmick melee mobs approach from separate positions and both swing")
+	arena.remove_actor(-1)
+	arena.remove_actor(-2)
+	arena.remove_actor(1)
+
+
+func _start_crowd_lab() -> CrowdLab:
+	var viewport := SubViewport.new()
+	viewport.own_world_3d = true
+	root.add_child(viewport)
+	var lab := CrowdLab.new()
+	viewport.add_child(lab)
+	var map := lab.navigation_region.get_navigation_map()
+	for attempt in 90:
+		await physics_frame
+		if NavigationServer3D.map_get_iteration_id(map) > 0 \
+				and NavigationServer3D.map_get_closest_point_owner(map, Vector3.ZERO) == lab.navigation_region.get_rid():
+			break
+	return lab
+
+
+func _crowd_queues() -> void:
+	for one_way: bool in [true, false]:
+		var lab := await _start_crowd_lab()
+		lab.populate(8, one_way)
+		var spawns := {-1: 0, 1: 0}
+		for id in lab.directions:
+			var mob := lab.actors[id]
+			var side := -1 if mob.spawn.x < 0.0 else 1
+			var slot: int = spawns[side]
+			var expected := Arena.Kind.MELEE_AI if slot % 2 == 0 else Arena.Kind.RANGED_AI
+			check(mob.kind == expected, "each starting room alternates melee mobs and archers")
+			spawns[side] += 1
+		var expected_left := 8 if one_way else 4
+		check(spawns[-1] == expected_left and spawns[1] == 8 - expected_left,
+			"each active group spawns an equal number of melee mobs and archers")
+		# Leave the exits clear in the queue test. The doorway fixture tests combat.
+		lab.actors[1].motor.reset(Vector3(-30, 0.87, 0))
+		lab.actors[2].motor.reset(Vector3(30, 0.87, 0))
+		var crossed := {}
+		var queued_before_entry := false
+		var min_gap := INF
+		for tick in 900:
+			lab.tick()
+			for id in lab.directions:
+				var at := lab.actors[id].motor.position
+				var forward := at.x * lab.directions[id]
+				if forward > CrowdLab.EXIT_X + Motor.BODY_WIDTH:
+					crossed[id] = true
+				if lab.crowd_director.waiting.has(id) and forward < -CrowdLab.EXIT_X - Motor.BODY_WIDTH:
+					queued_before_entry = true
+				if one_way and id < -1 and not crossed.has(id):
+					var ahead := lab.actors[id + 1].motor.position
+					min_gap = minf(min_gap, ahead.x - at.x - Motor.BODY_WIDTH)
+			if crossed.size() == lab.directions.size():
+				break
+		if one_way:
+			check(min_gap > 0.25, "single-file followers leave braking room through the passage (gap %s)" % min_gap)
+		else:
+			check(queued_before_entry, "oncoming mobs yield before entering the shared path segment")
+		check(crossed.size() == lab.directions.size(),
+			"the entire queue gets through after traffic clears (one-way %s, crossed %s)" % [one_way, crossed.size()])
+		lab.get_parent().free()
+
+
+func _crowd_linked_blockers() -> void:
+	var lab := await _start_crowd_lab()
+	var start := Vector3(-18, 0.87, 0)
+	# The first mob is blocked by the second, which faces a third mob
+	# around a corner. Only the second is in the first mob's lane.
+	lab.add_actor(-1, Arena.Kind.MELEE_AI, start)
+	lab.add_actor(-2, Arena.Kind.MELEE_AI, start + Vector3.RIGHT * 0.8)
+	lab.add_actor(-3, Arena.Kind.MELEE_AI, start + Vector3(0.8, 0, 0.8))
+	lab.add_actor(1, Arena.Kind.PLAYER, start + Vector3(0.8, 0, 2.2))
+	var bots: Dictionary[int, Arena.Mob] = {}
+	for id in [-1, -2, -3]:
+		lab.targets[id] = 1
+		bots[id] = lab.actors[id].nav
+	bots[-1].heading = Vector3.RIGHT
+	bots[-2].heading = Vector3.BACK
+	lab.crowd_director.update(bots, 0)
+	var group := lab.crowd_director.groups.get(-3) as Arena.CrowdDirector.Group
+	lab.tick()
+	check(group != null and group.leader == -1 and bots[-3].windup_until > lab.tick_number,
+		"a mob outside the leader's lane can attack while the direct blocker yields")
+	lab.get_parent().free()
+
+
+func _opposing_crowds() -> void:
+	var lab := await _start_crowd_lab()
+	lab.populate(16, false)
+	var crossed := {}
+	var contested := false
+	for tick in 1200:
+		lab.tick()
+		contested = contested or not lab.crowd_director.exiting.is_empty()
+		for id in lab.directions:
+			var mob := lab.actors[id]
+			var forward := mob.motor.position.x * lab.directions[id]
+			if tick == 30:
+				check(forward > mob.spawn.x * lab.directions[id],
+					"each lab route approaches the doorway without detouring to the back wall")
+			if forward > CrowdLab.EXIT_X + Motor.BODY_WIDTH:
+				crossed[id] = true
+		if crossed.size() == lab.directions.size():
+			break
+	check(contested and crossed.size() == lab.directions.size(),
+		"both groups clear the passage with live archers at the exits (%d crossed)" % crossed.size())
+	lab.get_parent().free()
+
+
+func _crowd_doorway_combat() -> void:
+	var lab := await _start_crowd_lab()
+	lab.populate(8, true)
+	var space := lab.get_world_3d().direct_space_state
+	var eye_height := lab.actors[2].motor.eye_position().y
+	for side: int in [-1, 1]:
+		var dummy := lab.actors[1 if side < 0 else 2].motor
+		var opening := Vector3(side * CrowdLab.EXIT_X, eye_height, 0)
+		var corridor := opening - Vector3.RIGHT * side * CrowdLab.DOORWAY_DEPTH
+		var eye_offset := CrowdLab.THROAT_HALF_WIDTH - Motor.BODY_WIDTH * 0.5
+		for offset: float in [-eye_offset, 0.0, eye_offset]:
+			var blocked_ray := PhysicsRayQueryParameters3D.create(corridor + Vector3.BACK * offset,
+				dummy.eye_position(), Motor.WORLD_LAYER)
+			check(not space.intersect_ray(blocked_ray).is_empty(), "the passage wall hides the target from the corridor")
+		var open_ray := PhysicsRayQueryParameters3D.create(opening, dummy.eye_position(), Motor.WORLD_LAYER)
+		check(space.intersect_ray(open_ray).is_empty(), "the room target is visible from the doorway")
+	var archer_in_doorway := false
+	var closest_archer := INF
+	var target := lab.actors[2]
+	for tick in 720:
+		lab.tick()
+		for id in lab.directions:
+			var mob := lab.actors[id]
+			if mob.kind != Arena.Kind.RANGED_AI:
+				continue
+			var at := mob.motor.position
+			closest_archer = minf(closest_archer, at.distance_to(target.motor.position))
+			if mob.nav.windup_until <= lab.tick_number:
+				continue
+			if absf(at.z) <= CrowdLab.THROAT_HALF_WIDTH and absf(at.x - CrowdLab.EXIT_X) <= Motor.BODY_WIDTH:
+				archer_in_doorway = true
+	check(archer_in_doorway, "a mob starts drawing its bow while its hull is still in the doorway")
+	check(closest_archer >= Arena.BOW_STANDOFF - 0.5,
+		"archers stay back as melee mobs crowd the target (closest %s m)" % closest_archer)
+	check(lab.target_hits.get(Arena.Attack.MELEE, 0) > 0 and lab.target_hits.get(Arena.Attack.BOW, 0) > 0,
+		"melee mobs and archers both land hits in the crowd lab")
+	check(target.health == 1 and target.life == 1 and target.death.is_empty(),
+		"the lab target takes damage and stays alive without respawning")
+	lab.get_parent().free()
+
+
+func _crowd_blocked_archer() -> void:
+	var offset_lab := await _start_crowd_lab()
+	var origin := Vector3(-18, 0.87, 4)
+	offset_lab.add_actor(1, Arena.Kind.PLAYER, origin + Vector3.FORWARD * 8.0)
+	offset_lab.add_actor(-1, Arena.Kind.RANGED_AI, origin)
+	offset_lab.targets[-1] = 1
+	for tick in Arena.BOW_WINDUP_TICKS:
+		offset_lab.tick()
+	offset_lab.add_actor(-2, Arena.Kind.MELEE_AI, origin + Vector3(0.48, 0, -2))
+	var bow := offset_lab.actors[-1]
+	check(bow.nav.windup_until == offset_lab.tick_number + 1, "the bow is one tick from release")
+	var sight := offset_lab._ray(bow.motor.eye_position(), offset_lab.actors[1].motor.eye_position(), -1)
+	offset_lab.tick()
+	check(not sight.is_empty() and sight.collider == offset_lab.actors[1].motor.solid_body
+		and bow.nav.windup_until == 0 and bow.shot_tick < 0 and offset_lab.projectiles.is_empty(),
+		"a mob in the offset arrow path cancels release even with clear eye contact")
+	offset_lab.get_parent().free()
+
+	for director: bool in [false, true]:
+		var lab := await _start_crowd_lab()
+		lab.crowd_director_enabled = director
+		var start := Vector3(-18, 0.87, 0)
+		lab.add_actor(1, Arena.Kind.PLAYER, start + Vector3.RIGHT * 8.0)
+		lab.add_actor(-1, Arena.Kind.RANGED_AI, start)
+		lab.targets[-1] = 1
+		var archer := lab.actors[-1]
+		for tick in 20:
+			lab.tick()
+		check(archer.nav.windup_until > lab.tick_number, "an archer starts drawing on a clear lane")
+		# Leave the blocker without a target so it stays in the original line of fire.
+		lab.add_actor(-2, Arena.Kind.MELEE_AI, start + Vector3.RIGHT * 4.0)
+		lab.tick()
+		var interrupted := lab.tick_number
+		check(archer.nav.windup_until == 0, "a mob stepping into the arrow lane interrupts the draw")
+		var closest := INF
+		for tick in 180:
+			lab.tick()
+			closest = minf(closest, archer.motor.position.distance_to(lab.actors[1].motor.position))
+			if lab.target_hits.has(Arena.Attack.BOW):
+				break
+		check(closest >= Arena.BOW_STANDOFF - 0.5 and absf(archer.motor.position.z) > Motor.BODY_WIDTH,
+			"an obstructed archer moves sideways and keeps its distance (director %s)" % director)
+		check(archer.shot_tick > interrupted + Arena.BOW_WINDUP_TICKS
+			and lab.target_hits.has(Arena.Attack.BOW) and lab.actors[-2].health == Arena.MAX_HEALTH,
+			"the archer draws again and shoots past the blocker (director %s)" % director)
+		lab.get_parent().free()
+
+
+func _carmick_ranged() -> void:
+	var arena := Arena.new()
+	arena.map_id = Arena.MapId.CARMICK
+	root.add_child(arena)
+	arena.mission.phase = Arena.CarmickMission.Phase.EXTRACTION
+	var start := Vector3(-67, 2.37, 20)
+	arena.add_actor(-1, Arena.Kind.RANGED_AI, start)
+	arena.add_actor(1, Arena.Kind.PLAYER, start + Vector3.FORWARD * 8.0)
+	var archer := arena.actors[-1]
+	var player := arena.actors[1]
+	var corner := StaticBody3D.new()
+	corner.collision_layer = Motor.WORLD_LAYER
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(0.2, 0.6, 0.08)
+	shape.shape = box
+	corner.add_child(shape)
+	corner.position = start + Vector3(0.44, 0.39, -0.72)
+	arena.add_child(corner)
+	var region := arena.navigation_region
+	var map := region.get_navigation_map()
+	for i in 90:
+		await physics_frame
+		if NavigationServer3D.map_get_closest_point_owner(map, start) == region.get_rid():
+			break
+
+	var eye := archer.motor.eye_position()
+	var target_eye := player.motor.eye_position()
+	var muzzle := Weapon.muzzle_at(eye, 0.0, 0.0)
+	var sight := arena._ray(eye, target_eye, -1)
+	var shot_ray := arena._ray(muzzle, target_eye, -1)
+	check(not sight.is_empty() and sight.collider == player.motor.solid_body
+		and not shot_ray.is_empty() and shot_ray.collider == player.motor.solid_body,
+		"the corner fixture leaves the eye and muzzle rays clear")
+	arena.tick()
+	check(archer.nav.windup_until == 0, "a Carmick archer keeps its bow lowered while the arrow would clip the corner")
+	for i in 30:
+		arena.tick()
+		if archer.nav.windup_until > 0:
+			break
+	check(archer.nav.windup_until == arena.tick_number + Arena.BOW_WINDUP_TICKS
+		and archer.motor.position.z < start.z - 0.05, "the archer draws after moving past the corner")
+	for i in Arena.BOW_WINDUP_TICKS - 1:
+		arena.tick()
+	check(archer.shot_tick < 0 and arena.projectiles.is_empty(), "the bow cannot release early")
+	arena.tick()
+	check(archer.shot_tick == arena.tick_number, "the archer releases after one second of drawing")
+	var fired_at := archer.shot_tick
+	for i in 30:
+		arena.tick()
+	check(player.health == Arena.MAX_HEALTH - Arena.DAMAGE[Arena.Attack.BOW]
+		and archer.shot_tick == fired_at and Motor.horizontal(archer.motor.velocity).length() < 0.01,
+		"the archer hits the player and holds its position during cooldown (health %s, velocity %s, shot %s)" % [
+			player.health, archer.motor.velocity, archer.shot_tick])
+
+	archer.motor.reset(start)
+	archer.yaw = 0.0
+	archer.pitch = 0.0
+	arena.attack(-1, Arena.Attack.BOW)
+	var arrow_id: int = arena.projectiles.keys()[0]
+	for i in 5:
+		if not arena.projectiles.has(arrow_id):
+			break
+		arena._step_projectile(arrow_id, arena.projectiles[arrow_id])
+	check(not arena.projectiles.has(arrow_id) and arena.traces.has(arrow_id)
+		and (arena.traces[arrow_id][1] as Vector3).distance_to(corner.position) < 0.35,
+		"the flying arrow hits the corner even though its center ray misses")
+
+	corner.free()
+	archer.motor.reset(start)
+	archer.next_attack = arena.tick_number
+	player.health = Arena.MAX_HEALTH
+	player.motor.reset(start + Vector3.BACK * 20.4)
+	arena.tick()
+	check(archer.nav.windup_until == 0, "a Carmick archer holds fire past 20 m")
+	archer.motor.reset(start)
+	player.motor.reset(start + Vector3.BACK * 19.95)
+	var overhang := StaticBody3D.new()
+	overhang.collision_layer = Motor.WORLD_LAYER
+	var overhang_shape := CollisionShape3D.new()
+	var overhang_box := BoxShape3D.new()
+	overhang_box.size = Vector3(1.0, 0.12, 0.5)
+	overhang_shape.shape = overhang_box
+	overhang.add_child(overhang_shape)
+	overhang.position = start + Vector3(0.0, 0.78, 9.95)
+	arena.add_child(overhang)
+	await frames(2)
+	var long_sight := arena._ray(archer.motor.eye_position(), player.motor.eye_position(), -1)
+	check(not long_sight.is_empty() and long_sight.collider == player.motor.solid_body,
+		"the distant target is visible below the overhang")
+	arena.tick()
+	check(archer.nav.windup_until == 0, "a Carmick archer holds fire when the arrow's arc would clip the overhang")
+	overhang.free()
+	arena.tick()
+	var first_draw_until := archer.nav.windup_until
+	check(first_draw_until == arena.tick_number + Arena.BOW_WINDUP_TICKS,
+		"the archer starts drawing when the overhang clears")
+	for i in 12:
+		arena.tick()
+	player.motor.reset(start + Vector3.BACK * 20.4)
+	arena.tick()
+	check(archer.nav.windup_until == 0, "leaving the archer's range cancels its draw")
+	archer.motor.reset(start)
+	player.motor.reset(start + Vector3.BACK * 19.95)
+	arena.tick()
+	check(archer.nav.windup_until > first_draw_until, "the archer needs a fresh windup after reacquiring the player")
+	for i in Arena.BOW_WINDUP_TICKS:
+		arena.tick()
+	var long_arrow := arena.projectiles.values().front() as Arena.Projectile if not arena.projectiles.is_empty() else null
+	check(long_arrow != null and is_equal_approx(long_arrow.velocity.length(), Arena.ARROW_SPEED),
+		"a Carmick archer launches an arrow at its configured speed within 20 m")
+	if long_arrow:
+		var initial_velocity := long_arrow.velocity
+		for i in 12:
+			arena.tick()
+		check(long_arrow.velocity.length() < initial_velocity.length() and long_arrow.velocity.y < initial_velocity.y,
+			"the arrow slows in flight and bends downward")
+		for i in 25:
+			arena.tick()
+		check(player.health == Arena.MAX_HEALTH - Arena.DAMAGE[Arena.Attack.BOW],
+			"a Carmick archer accounts for drop and hits a stationary target near 20 m")
 	arena.free()
 
 
@@ -500,13 +906,13 @@ func _spawn_presentation() -> void:
 	var old := Vector3(5, 0.85, 5)
 	var spawn := Vector3(-7, 0.85, -5)
 	var death := [[old, Vector3.ZERO, Vector3.UP, 0], 0.0, 0.0, 0, Arena.Attack.REVOLVER, 1, -1,
-		[28, 0.0, 0.0], Vector3.ZERO, 28]
+		[28, 0.0, 0.0], Vector3.ZERO, 28, Arena.Kind.MELEE_AI, -1]
 	var before := death.duplicate()
 	before[3] = Arena.MAX_HEALTH
 	before[7] = []
 	before[9] = -1
 	var respawn := [[spawn, Vector3.ZERO, Vector3.UP, 0], 0.0, 0.0, Arena.MAX_HEALTH, Arena.Attack.REVOLVER, 2, -1,
-		[], Vector3.ZERO, -1]
+		[], Vector3.ZERO, -1, Arena.Kind.PLAYER, -1]
 	# The player's death snapshot is missing while the mob's death is received.
 	view.push(60, 1, roster, {2: before, -1: death}, {}, {})
 	view.push(63, 1, roster, {2: respawn, -1: respawn}, {}, {})
@@ -626,6 +1032,10 @@ func _combat() -> void:
 	check(melee.health == 78, "player melee deals full damage to AI")
 	melee.next_attack = 0
 	ranged.next_attack = world.tick_number + 200
+	for i in Arena.Mob.WINDUP_TICKS:
+		world.tick()
+	check(shooter.health == 100 and melee.nav.windup_until == world.tick_number + 1,
+		"the test arena melee waits for the same windup as Carmick")
 	world.tick()
 	check(shooter.health == 78, "melee AI attacks in reach for full damage")
 	melee.motor.reset(Vector3(14, 0.87, 1))
@@ -634,6 +1044,10 @@ func _combat() -> void:
 		world.tick()
 	check(melee.motor.position.z > 1.5, "melee AI approaches a player outside its reach")
 	ranged.next_attack = 0
+	for i in Arena.BOW_WINDUP_TICKS:
+		world.tick()
+	check(ranged.shot_tick < 0 and ranged.nav.windup_until == world.tick_number + 1,
+		"the test arena archer draws for a full second")
 	for i in range(25):
 		world.tick()
 	check(shooter.health == 42, "ranged AI projectile damages a player at distance")

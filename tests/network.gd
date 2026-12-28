@@ -270,14 +270,32 @@ func _run() -> void:
 	if joined_host:
 		check(server.arena.has_node("Carmick/FortGeometry") and second.arena.has_node("Carmick/FortGeometry"),
 			"the joining client loads the host's Carmick geometry")
-		check(second.mission_state.get("points", {}).size() == 3 and second.view.actors.has(-1),
-			"Carmick's active capture points and wave actors replicate to the joining client")
-		var patroller := server.arena.actors[-17]
-		var patrol_replicated := await _until(func():
-			return second.latest_rows.has(-17) and second.latest_rows[-17][0][0].distance_to(patroller.spawn) > 1.0,
+		var melee_ids := second.latest_rows.keys().filter(func(id: int):
+			return id < 0 and second.latest_rows[id][10] == Arena.Kind.MELEE_AI)
+		var ranged_ids := second.latest_rows.keys().filter(func(id: int):
+			return id < 0 and second.latest_rows[id][10] == Arena.Kind.RANGED_AI)
+		check(second.mission_state.get("points", {}).size() == 3 and melee_ids.size() == 4 and ranged_ids.size() == 4,
+			"Carmick's capture points and eight melee and ranged mobs replicate to the joining client")
+		var has_melee_art := not OS.has_environment("DHGP2_PLACEHOLDERS") \
+			and ResourceLoader.exists("res://local_assets/synty/melee.scn", "PackedScene")
+		for id in melee_ids:
+			var chaser: Node3D = second.view.actors.get(id)
+			var model = second.view.mobs.get(id)
+			check(chaser != null and chaser.get_node("Hull").visible == (not has_melee_art)
+				and (model != null and not model.ranged if has_melee_art else model == null)
+				and second.latest_rows[id][4] == Arena.Attack.MELEE,
+				"each replicated Carmick chaser uses the melee skeleton or its placeholder")
+		for id in ranged_ids:
+			check(second.view.actors.has(id) and second.latest_rows[id][4] == Arena.Attack.BOW,
+				"each replicated Carmick archer carries a bow")
+		var chase_replicated := await _until(func():
+			for id in melee_ids:
+				if second.latest_rows[id][0][0].distance_to(server.arena.actors[id].spawn) > 1.0:
+					return true
+			return false,
 			90)
-		check(patrol_replicated and second.arena.actors.is_empty(),
-			"a joining client receives the server-driven Carmick patrol")
+		check(chase_replicated and second.arena.actors.is_empty(),
+			"a joining client receives the server-driven Carmick chase")
 		await _check_large_snapshot(server, second)
 		for id in server.arena.actors.keys():
 			if id < 0:
@@ -302,6 +320,7 @@ func _run() -> void:
 			and second.predicted.grounded and second.predicted.position.distance_to(climber.position) < 0.08,
 			"the host and predicting client reach the top of Carmick's stairs (%s and %s)" % [
 				climber.position, second.predicted.position])
+		await _check_carmick_bow_draw(server, second)
 		await _check_carmick_result(server, second, host_ui, two)
 	two.session.stop()
 	server.stop()
@@ -323,7 +342,7 @@ func _check_large_snapshot(server: Session, client: Session) -> void:
 		shots[1000 + id] = [at, Vector3.ZERO, tick, Vector3.FORWARD, false]
 	var state := [server.latest_rows, shots, {}, [], server.arena.mission.state()]
 	check(var_to_bytes(state).compress(FileAccess.COMPRESSION_DEFLATE).size() > Session.SNAPSHOT_PART_BYTES,
-		"the wave and projectile snapshot exceeds one packet")
+		"the projectile snapshot exceeds one packet")
 	server.set_physics_process(false)
 	var applied := false
 	# A missed unreliable packet can discard a whole snapshot. The next one can still arrive.
@@ -335,6 +354,20 @@ func _check_large_snapshot(server: Session, client: Session) -> void:
 			break
 	check(applied and client.view.projectiles.has(1095), "the client reassembles all parts of a large snapshot")
 	server.set_physics_process(true)
+
+
+func _check_carmick_bow_draw(server: Session, client: Session) -> void:
+	var start := Vector3(-67, 2.37, 20)
+	server.arena.actors[client.own].motor.reset(start + Vector3.FORWARD * 8.0)
+	server.arena.add_actor(-4, Arena.Kind.RANGED_AI, start)
+	var drawing := await _until(func():
+		if not client.latest_rows.has(-4) or client.latest_rows[-4][11] <= client.server_tick:
+			return false
+		var model = client.view.mobs.get(-4)
+		return model == null or (model.player.current_animation == &"draw" and model.player.current_animation_position > 0.0),
+		45)
+	check(drawing and server.arena.actors[-4].shot_tick < 0, "the client shows the bow draw before the server fires")
+	server.arena.remove_actor(-4)
 
 
 func _check_carmick_result(server: Session, client: Session, host_ui: Node, client_ui: Node) -> void:

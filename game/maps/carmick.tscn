@@ -39,26 +39,6 @@ end_position = Vector3(-33.06, 2.0158, 5.35)
 
 [node name="SpawnerController" parent="." instance=ExtResource("4")]
 
-[node name="PatrolPoints" type="Node3D" parent="."]
-
-[node name="NorthCourtyard" type="Marker3D" parent="PatrolPoints"]
-position = Vector3(-31.26, 1.5, -14.37)
-
-[node name="InnerCourtyard" type="Marker3D" parent="PatrolPoints"]
-position = Vector3(-21.06, 1.5, 3.03)
-
-[node name="EastYard" type="Marker3D" parent="PatrolPoints"]
-position = Vector3(12.34, 1.5, 25.43)
-
-[node name="SouthYard" type="Marker3D" parent="PatrolPoints"]
-position = Vector3(-6.26, 1.5, 34.43)
-
-[node name="WestYard" type="Marker3D" parent="PatrolPoints"]
-position = Vector3(-44.86, 1.5, 9.23)
-
-[node name="WestRampart" type="Marker3D" parent="PatrolPoints"]
-position = Vector3(-54.06, 8.14, -10.97)
-
 [node name="Environment" type="WorldEnvironment" parent="."]
 environment = SubResource("Environment_carmick")
 

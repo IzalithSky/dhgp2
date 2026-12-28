@@ -95,6 +95,10 @@ case "${1:-all}" in
     network) network ;;
     alder) alder ;;
     render) render ;;
+    crowd)
+        shift
+        python3 tests/crowd_benchmark.py "$@"
+        ;;
     perf)
         if (( $# > 2 )) || [[ -n "${2:-}" && "$2" != --headless ]]; then
             printf 'Usage: %s perf [--headless]\n' "$0" >&2
@@ -116,5 +120,5 @@ case "${1:-all}" in
         # does not change the outcome of the functional suite.
         performance || printf 'Performance collection incomplete. See diagnostics above.\n' >&2
         ;;
-    *) printf 'Usage: %s [launch|core|location|network|alder|render|all|perf [--headless]|perf-history|perf-report [BASE [TARGET]]]\n' "$0" >&2; exit 2 ;;
+    *) printf 'Usage: %s [launch|core|location|network|alder|render|crowd|all|perf [--headless]|perf-history|perf-report [BASE [TARGET]]]\n' "$0" >&2; exit 2 ;;
 esac

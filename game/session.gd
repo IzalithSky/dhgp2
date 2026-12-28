@@ -321,8 +321,9 @@ func _publish() -> void:
 	var rows := {}
 	for id in arena.actors:
 		var actor := arena.actors[id]
+		var draw_until := actor.nav.windup_until if actor.kind == Arena.Kind.RANGED_AI and actor.nav else -1
 		rows[id] = [actor.motor.save_state(), actor.yaw, actor.pitch, actor.health, actor.weapon, actor.life,
-			actor.shot_tick, actor.death, actor.damage_from, actor.damage_tick, actor.kind]
+			actor.shot_tick, actor.death, actor.damage_from, actor.damage_tick, actor.kind, draw_until]
 	var shots := {}
 	for id in arena.projectiles:
 		var shot := arena.projectiles[id]
