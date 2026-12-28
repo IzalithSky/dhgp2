@@ -25,6 +25,7 @@ const SHOTGUN_SPEED := 265.0
 const ARROW_SPEED := 28.0
 const PROJECTILE_GRAVITY := Vector3(0, -9.81, 0)
 const MAX_HEALTH := 100
+const MOB_STEP_HEIGHT := 0.55
 const RESPAWN_TICKS := 120
 const MAX_PROJECTILES := 256
 const SNAPSHOT_INTERVAL := 3
@@ -151,6 +152,8 @@ func add_actor(id: int, kind: int, spawn: Vector3) -> void:
 	elif kind == Kind.MELEE_AI:
 		actor.weapon = Attack.MELEE
 	actor.motor = Motor.new()
+	if kind != Kind.PLAYER:
+		actor.motor.step_height = MOB_STEP_HEIGHT
 	add_child(actor.motor)
 	actor.motor.solid_body.set_meta("actor_id", id)
 	actors[id] = actor

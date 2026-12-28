@@ -32,6 +32,7 @@ const PITCH_LIMIT := 1.55
 
 var grounded := false
 var ground_normal := Vector3.UP
+var step_height := STEP_HEIGHT
 var on_pad := false
 var crouched := false
 var hull: CollisionShape3D
@@ -222,7 +223,7 @@ func tick(axis: Vector2, yaw: float, jump: bool, pad: AABB, speed := WALK_SPEED,
 		var snap_distance := 0.025
 		if can_step:
 			# Follow a tread down, allowing for tiny upward velocities from flat mesh normals.
-			snap_distance = STEP_HEIGHT if velocity.y <= 0.01 else 0.12
+			snap_distance = step_height if velocity.y <= 0.01 else 0.12
 		_find_floor(snap_distance)
 	var post_slide := horizontal(velocity)
 	# Walkable landings cannot turn fall speed into horizontal gain.
@@ -241,10 +242,10 @@ func tick(axis: Vector2, yaw: float, jump: bool, pad: AABB, speed := WALK_SPEED,
 func _step(start: Transform3D, motion: Vector3) -> bool:
 	var blocked := transform
 	transform = start
-	if move_and_collide(Vector3.UP * STEP_HEIGHT):
+	if move_and_collide(Vector3.UP * step_height):
 		transform = blocked
 		return false
-	if move_and_collide(horizontal(motion)) or not _find_floor(STEP_HEIGHT + 0.04, true):
+	if move_and_collide(horizontal(motion)) or not _find_floor(step_height + 0.04, true):
 		transform = blocked
 		return false
 	return true

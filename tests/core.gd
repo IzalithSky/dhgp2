@@ -133,21 +133,36 @@ func _carmick_navigation() -> void:
 		check(not Arena.CarmickBot._route(map, site.position, arena.patrol_points[1], true).is_empty(),
 			"Carmick's %s connects to the courtyard on the baked mesh" % site.name)
 
+	var curb_start := Vector3(-33.06, 2.37, 3.53)
+	var curb_top := Vector3(-33.06, 2.81, 6.13)
 	for route in [
 		[Vector3(-21, 2.37, 12), Vector3(-26, 2.78, 12), "around the courtyard wall", 1850],
 		[Vector3(8.5, 2.37, -5), Vector3(8.5, 9.23, 8.3), "up the stairs", 470],
 		[Vector3(-26, 19.4, 3.0258), Vector3(-15.5, 19.4, 3.0258), "across the rooftop bridge", 350],
+		[Vector3(-22.5, 2.37, 6.5), Vector3(-25.9, 2.79, 6.5), "over the courtyard curb", 150],
+		[curb_start, curb_top, "over the west spawn curb", 150],
 	]:
 		arena.add_actor(-1, Arena.Kind.MELEE_AI, route[0])
 		var mob := arena.actors[-1]
-		arena.patrol_points[0] = route[1] - Vector3.UP * Motor.STANDING_HEIGHT * 0.5
+		var destination: Vector3 = route[1]
+		arena.patrol_points[0] = destination - Vector3.UP * Motor.STANDING_HEIGHT * 0.5
+		var reached := false
 		for i in route[3]:
 			arena.tick()
-			if mob.motor.position.distance_to(route[1]) < 0.65:
+			var height_error := absf(mob.motor.position.y - destination.y)
+			if mob.motor.grounded and height_error < Motor.STEP_HEIGHT and mob.motor.position.distance_to(destination) < 0.65:
+				reached = true
 				break
-		check(mob.motor.position.distance_to(route[1]) < 0.65 and mob.motor.grounded,
-			"a Carmick mob follows the baked route %s using the motor" % route[2])
+		check(reached, "a Carmick mob follows the navigation route %s using the motor" % route[2])
 		arena.remove_actor(-1)
+
+	arena.add_actor(1, Arena.Kind.PLAYER, curb_start)
+	var player_motor := arena.actors[1].motor
+	for sequence in range(1, 91):
+		player_motor.apply_command(Command.make(sequence, Vector2.DOWN, 0.0, 0.0, false, 0), arena.pad)
+	check(player_motor.grounded and player_motor.position.z > curb_start.z + 0.25
+		and absf(player_motor.position.y - curb_start.y) < 0.03, "the west curb still stops a walking player")
+	arena.remove_actor(1)
 
 	var corridor_north := Vector3(-39.25, 2.82, -2.8)
 	var corridor_south := Vector3(-39.25, 2.82, 4.3)

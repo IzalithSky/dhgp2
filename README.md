@@ -45,7 +45,7 @@ Edit [Carmick in Blender](art/carmick/carmick.blend) and export it as glTF Binar
 
 Mobs patrol, remember where they last saw a player, dodge as they approach or recover from attacks, and retreat at critical health. Their patrol and sprint speeds match the player's walk and sprint speeds. The server routes them across a baked navmesh and moves them with the arena's collision motor.
 
-After changing the collision geometry, open `game/maps/carmick.tscn` in Godot, select the root **Carmick** navigation region, and use **Bake NavigationMesh**. Save the updated `game/maps/carmick_navigation.tres` with the map. The scene also holds the patrol markers and the navigation link across the rooftop bridge.
+After changing the collision geometry, open `game/maps/carmick.tscn` in Godot, select the root **Carmick** navigation region, and use **Bake NavigationMesh**. Save the updated `game/maps/carmick_navigation.tres` with the map. The scene also holds patrol markers and navigation links across the rooftop bridge and west spawn curb.
 
 ### Alder Landing
 
