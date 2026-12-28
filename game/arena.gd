@@ -6,6 +6,7 @@ const Weapon = preload("res://game/weapon.gd")
 const Command = preload("res://game/command.gd")
 const AlderLanding = preload("res://game/maps/alder_landing.gd")
 const CarmickMission = preload("res://game/maps/carmick_mission.gd")
+const CarmickBot = preload("res://game/maps/carmick_bot.gd")
 
 enum Kind { PLAYER, MELEE_AI, RANGED_AI }
 enum Attack { NONE, REVOLVER, SHOTGUN, MELEE, BOW }
@@ -57,6 +58,7 @@ class Actor:
 	var yaw := 0.0
 	var pitch := 0.0
 	var weapon := Attack.REVOLVER
+	var nav: CarmickBot
 
 
 class PelletImpacts:
@@ -85,6 +87,9 @@ var spawn_probe := PhysicsShapeQueryParameters3D.new()
 var map_id := MapId.TEST
 var pad := Map.PAD
 var mission: CarmickMission
+var carmick_region: NavigationRegion3D
+var patrol_points: Array[Vector3] = []
+var mob_side_probe := PhysicsShapeQueryParameters3D.new()
 
 
 static func player_spawns(id: MapId) -> Array:
@@ -112,8 +117,11 @@ func _ready() -> void:
 	spawn_probe.collision_mask = Motor.ACTOR_LAYER
 	match map_id:
 		MapId.CARMICK:
-			add_child(preload("res://game/maps/carmick.tscn").instantiate())
-			mission = get_node("Carmick/SpawnerController")
+			carmick_region = preload("res://game/maps/carmick.tscn").instantiate()
+			add_child(carmick_region)
+			mission = carmick_region.get_node("SpawnerController")
+			for point: Marker3D in carmick_region.get_node("PatrolPoints").get_children():
+				patrol_points.append(point.global_position)
 		MapId.ALDER_LANDING:
 			add_child(preload("res://game/maps/alder_landing.tscn").instantiate())
 		_:
@@ -164,6 +172,9 @@ func _try_spawn(actor: Actor) -> bool:
 	actor.life += 1
 	actor.death = []
 	actor.shot_tick = -1
+	if mission and actor.kind != Kind.PLAYER:
+		actor.nav = CarmickBot.new(actor.motor.solid_body.get_meta("actor_id"), tick_number, patrol_points.size())
+		actor.next_attack = tick_number
 	return true
 
 
@@ -216,7 +227,10 @@ func tick() -> void:
 		if actor.kind == Kind.PLAYER:
 			_player_tick(id, actor)
 		elif actor.health > 0:
-			_bot_tick(id, actor)
+			if actor.nav:
+				_carmick_bot_tick(id, actor)
+			else:
+				_bot_tick(id, actor)
 		if actor.health > 0 and actor.motor.position.y < Map.FALL_LIMIT:
 			_eliminate(actor)
 
@@ -251,7 +265,7 @@ func _spawn_carmick_wave() -> void:
 		# Offset the original single spawn point so solid hulls can enter the map together.
 		var center := to_local(site.global_position)
 		var candidates: Array[Vector3] = [center]
-		for radius in [1.3, 2.7]:
+		for radius in [1.3, 2.7, 4.1]:
 			for angle in range(8):
 				candidates.append(center + Vector3(radius, 0, 0).rotated(Vector3.UP, angle * TAU / 8.0))
 		for index in CarmickMission.ENEMIES_PER_SPAWN:
@@ -273,7 +287,8 @@ func _spawn_carmick_wave() -> void:
 func _carmick_spawn_position(near: Vector3) -> Vector3:
 	var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(
 		to_global(near + Vector3.UP * 0.45), to_global(near - Vector3.UP * 0.8), Motor.WORLD_LAYER))
-	if hit.is_empty() or hit.normal.y < Motor.WALKABLE:
+	# Keep the wave on the marker's walking level when a ring crosses a floor edge.
+	if hit.is_empty() or hit.normal.y < Motor.WALKABLE or absf(hit.position.y - to_global(near).y) > Motor.STEP_HEIGHT:
 		return Vector3.INF
 	return to_local(hit.position) + Vector3.UP * (Motor.STANDING_HEIGHT * 0.5 + 0.045)
 
@@ -344,7 +359,130 @@ func _bot_tick(id: int, actor: Actor) -> void:
 		elif tick_number >= actor.next_attack:
 			attack(id, Attack.MELEE if actor.kind == Kind.MELEE_AI else Attack.BOW)
 			actor.next_attack = tick_number + (48 if actor.kind == Kind.MELEE_AI else 82)
-	actor.motor.tick(axis, actor.yaw, false, pad, 4.0)
+	actor.motor.tick(axis, actor.yaw, false, pad, Motor.SPRINT_SPEED)
+
+
+func _carmick_bot_tick(id: int, actor: Actor) -> void:
+	var map := carmick_region.get_navigation_map()
+	if NavigationServer3D.map_get_iteration_id(map) == 0:
+		actor.motor.coast(pad)
+		return
+	var nav := actor.nav
+	var target := _carmick_visible_target(actor)
+	if not actors.has(nav.target_id) or actors[nav.target_id].health <= 0 or tick_number >= nav.forget_at:
+		nav.target_id = 0
+	if target:
+		nav.remember(target.motor.solid_body.get_meta("actor_id"), CarmickBot.feet(target.motor), tick_number)
+
+	var at := CarmickBot.feet(actor.motor)
+	var distance := at.distance_to(nav.last_seen)
+	var attack_range := 1.65 if actor.kind == Kind.MELEE_AI else 13.0
+	var approach_range := 10.0 if actor.kind == Kind.MELEE_AI else 19.0
+	var action := CarmickBot.Move.PATROL
+	if nav.target_id != 0:
+		if actor.health <= CarmickBot.FLEE_HEALTH and distance < CarmickBot.FLEE_RANGE:
+			action = CarmickBot.Move.FLEE
+		elif target and distance <= attack_range:
+			action = CarmickBot.Move.DODGE if tick_number < actor.next_attack else CarmickBot.Move.ATTACK
+		elif target and distance < approach_range:
+			action = CarmickBot.Move.APPROACH
+		else:
+			action = CarmickBot.Move.CHASE
+
+	var speed := Motor.WALK_SPEED if action == CarmickBot.Move.PATROL else Motor.SPRINT_SPEED
+	var heading := nav.navigate(map, at, tick_number, action, nav.last_seen, patrol_points, speed)
+	if not heading.is_zero_approx() and actor.motor.grounded:
+		heading = _carmick_pass(actor, heading, speed)
+	var facing := heading
+	if target and action != CarmickBot.Move.FLEE:
+		facing = target.motor.eye_position() - actor.motor.eye_position()
+	if facing.length_squared() > 0.0001:
+		actor.yaw = atan2(-facing.x, -facing.z)
+		actor.pitch = atan2(facing.y, Motor.horizontal(facing).length())
+	if action == CarmickBot.Move.ATTACK and tick_number >= nav.windup_until:
+		attack(id, Attack.MELEE if actor.kind == Kind.MELEE_AI else Attack.BOW)
+		actor.next_attack = tick_number + (48 if actor.kind == Kind.MELEE_AI else 82)
+	var local := heading.rotated(Vector3.UP, -actor.yaw)
+	actor.motor.tick(Vector2(local.x, local.z), actor.yaw, false, pad, speed)
+
+
+func _carmick_pass(actor: Actor, heading: Vector3, speed: float) -> Vector3:
+	var path := actor.nav.path
+	var corner := actor.nav.corner
+	if corner == 0:
+		return heading
+	var forward := Motor.horizontal(path[corner] - path[corner - 1]).normalized()
+	if forward.dot(heading.normalized()) < 0.7:
+		return heading
+
+	var right := forward.cross(Vector3.UP)
+	# The axis-aligned box takes more space across a diagonal corridor.
+	var spacing := Motor.BODY_WIDTH * (absf(right.x) + absf(right.z))
+	var ahead := speed / Motor.GROUND_FRICTION + spacing
+	var side := 0.0
+	var found := false
+	for other: Actor in actors.values():
+		if other == actor or other.kind == Kind.PLAYER or other.health <= 0:
+			continue
+		var delta := other.motor.global_position - actor.motor.global_position
+		var along := delta.dot(forward)
+		var across := delta.dot(right)
+		if absf(delta.y) < Motor.STANDING_HEIGHT * 0.6 and along > -spacing \
+				and along < ahead and absf(across) < spacing + 0.35:
+			ahead = along
+			side = across
+			found = true
+	if not found:
+		return heading
+
+	# Keep the side the mob is already on and break a head-on tie to the right.
+	var side_direction := -1.0 if side > 0.12 else 1.0
+	var shift := clampf((spacing + 0.14 + side * side_direction) * 0.5, 0.0, 0.45)
+	var side_axis := right * side_direction
+	var sideways := _carmick_side_clearance(actor.motor, side_axis * shift) * Motor.GROUND_FRICTION
+	var forward_speed := heading.length() * speed
+	if absf(side) < spacing + 0.06:
+		forward_speed = minf(forward_speed, maxf(0.0, ahead - spacing) * Motor.GROUND_FRICTION)
+	return (forward * forward_speed + side_axis * sideways).limit_length(speed) / speed
+
+
+func _carmick_side_clearance(motor: Motor, offset: Vector3) -> float:
+	if offset.is_zero_approx():
+		return 0.0
+	var space := get_world_3d().direct_space_state
+	mob_side_probe.shape = motor.hull.shape
+	mob_side_probe.collision_mask = Motor.WORLD_LAYER
+	mob_side_probe.transform = Transform3D(Basis.IDENTITY, motor.global_position + Vector3.UP * 0.02)
+	mob_side_probe.motion = offset
+	var sidestep := offset * space.cast_motion(mob_side_probe)[0]
+	var foot := CarmickBot.feet(motor) + sidestep
+	var floor_hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(
+		foot + Vector3.UP * 0.15, foot - Vector3.UP * 0.2, Motor.WORLD_LAYER))
+	return sidestep.length() if not floor_hit.is_empty() and floor_hit.normal.y >= Motor.WALKABLE else 0.0
+
+
+func _carmick_visible_target(actor: Actor) -> Actor:
+	var closest: Actor
+	var nearest := CarmickBot.VIEW_DISTANCE ** 2
+	var eye := actor.motor.eye_position()
+	var forward := aim(actor.yaw, 0.0)
+	for id in actors:
+		var target := actors[id]
+		if target.kind != Kind.PLAYER or target.health <= 0:
+			continue
+		var target_eye := target.motor.eye_position()
+		var offset := target_eye - eye
+		var distance := offset.length_squared()
+		if distance >= nearest:
+			continue
+		if distance > CarmickBot.NEAR_DISTANCE ** 2 and forward.dot(Motor.horizontal(offset).normalized()) < 0.5:
+			continue
+		var sight := PhysicsRayQueryParameters3D.create(to_global(eye), to_global(target_eye), Motor.WORLD_LAYER)
+		sight.hit_from_inside = true
+		if get_world_3d().direct_space_state.intersect_ray(sight).is_empty():
+			closest = target
+			nearest = distance
+	return closest
 
 
 func attack(id: int, weapon: int) -> void:

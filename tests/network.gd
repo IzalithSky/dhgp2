@@ -272,6 +272,12 @@ func _run() -> void:
 			"the joining client loads the host's Carmick geometry")
 		check(second.mission_state.get("points", {}).size() == 3 and second.view.actors.has(-1),
 			"Carmick's active capture points and wave actors replicate to the joining client")
+		var patroller := server.arena.actors[-17]
+		var patrol_replicated := await _until(func():
+			return second.latest_rows.has(-17) and second.latest_rows[-17][0][0].distance_to(patroller.spawn) > 1.0,
+			90)
+		check(patrol_replicated and second.arena.actors.is_empty(),
+			"a joining client receives the server-driven Carmick patrol")
 		await _check_large_snapshot(server, second)
 		for id in server.arena.actors.keys():
 			if id < 0:

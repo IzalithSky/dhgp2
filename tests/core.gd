@@ -33,6 +33,7 @@ func _run() -> void:
 	_camera_effects()
 	await _combat()
 	await _carmick_mission()
+	await _carmick_navigation()
 	await _menus()
 	finish("movement, combat, menus and persisted bindings")
 
@@ -115,6 +116,110 @@ func _carmick_mission() -> void:
 	arena._eliminate(arena.actors[2])
 	arena.tick()
 	check(arena.mission.phase == rules.Phase.DEFEAT, "losing the full team ends the mission")
+	arena.free()
+
+
+func _carmick_navigation() -> void:
+	var arena := Arena.new()
+	arena.map_id = Arena.MapId.CARMICK
+	root.add_child(arena)
+	var region := arena.carmick_region
+	var map := region.get_navigation_map()
+	for i in 90:
+		await physics_frame
+		if NavigationServer3D.map_get_closest_point_owner(map, Arena.CARMICK_SPAWNS[0]) == region.get_rid():
+			break
+	for site: Marker3D in arena.mission.enemy_spawns.get_children():
+		check(not Arena.CarmickBot._route(map, site.position, arena.patrol_points[1], true).is_empty(),
+			"Carmick's %s connects to the courtyard on the baked mesh" % site.name)
+
+	for route in [
+		[Vector3(-21, 2.37, 12), Vector3(-26, 2.78, 12), "around the courtyard wall", 1850],
+		[Vector3(8.5, 2.37, -5), Vector3(8.5, 9.23, 8.3), "up the stairs", 470],
+		[Vector3(-26, 19.4, 3.0258), Vector3(-15.5, 19.4, 3.0258), "across the rooftop bridge", 350],
+	]:
+		arena.add_actor(-1, Arena.Kind.MELEE_AI, route[0])
+		var mob := arena.actors[-1]
+		arena.patrol_points[0] = route[1] - Vector3.UP * Motor.STANDING_HEIGHT * 0.5
+		for i in route[3]:
+			arena.tick()
+			if mob.motor.position.distance_to(route[1]) < 0.65:
+				break
+		check(mob.motor.position.distance_to(route[1]) < 0.65 and mob.motor.grounded,
+			"a Carmick mob follows the baked route %s using the motor" % route[2])
+		arena.remove_actor(-1)
+
+	var corridor_north := Vector3(-39.25, 2.82, -2.8)
+	var corridor_south := Vector3(-39.25, 2.82, 4.3)
+	arena.patrol_points[0] = corridor_south - Vector3.UP * Motor.STANDING_HEIGHT * 0.5
+	arena.patrol_points[1] = corridor_north - Vector3.UP * Motor.STANDING_HEIGHT * 0.5
+	arena.add_actor(-1, Arena.Kind.MELEE_AI, corridor_north)
+	arena.add_actor(-2, Arena.Kind.RANGED_AI, corridor_south)
+	var passed := false
+	for i in 150:
+		arena.tick()
+		if arena.actors[-1].motor.position.z > corridor_south.z - 1.0 \
+				and arena.actors[-2].motor.position.z < corridor_north.z + 1.0:
+			passed = true
+			break
+	check(passed, "opposing Carmick mobs pass each other and complete their routes through a narrow corridor")
+	arena.remove_actor(-1)
+	arena.remove_actor(-2)
+
+	var start := Vector3(-67, 2.37, 20)
+	arena.patrol_points[0] = Vector3(-67, 1.5, -10)
+	arena.add_actor(-1, Arena.Kind.MELEE_AI, start)
+	arena.add_actor(1, Arena.Kind.PLAYER, Vector3(-67, 2.37, 28))
+	var enemy := arena.actors[-1]
+	var player := arena.actors[1]
+	var moves = Arena.CarmickBot.Move
+	arena.mission.phase = Arena.CarmickMission.Phase.EXTRACTION
+	arena.tick()
+	check(enemy.nav.target_id == 0 and enemy.nav.move == moves.PATROL,
+		"a distant player behind a Carmick mob stays outside its view cone")
+	var patrol_speed := 0.0
+	for i in 30:
+		arena.tick()
+		patrol_speed = maxf(patrol_speed, Motor.horizontal(enemy.motor.velocity).length())
+	check(absf(patrol_speed - Motor.WALK_SPEED) < 0.02,
+		"Carmick patrol reaches player walk speed")
+	enemy.motor.reset(start)
+	player.motor.reset(Vector3(-67, 2.37, -5))
+	arena.tick()
+	check(enemy.nav.target_id == 1 and enemy.nav.move == moves.CHASE and not enemy.nav.path.is_empty(),
+		"a Carmick mob sees a player in front and computes a chase route")
+	var chase_speed := 0.0
+	for i in 30:
+		arena.tick()
+		chase_speed = maxf(chase_speed, Motor.horizontal(enemy.motor.velocity).length())
+	check(absf(chase_speed - Motor.SPRINT_SPEED) < 0.02,
+		"Carmick chase reaches player sprint speed")
+	enemy.motor.reset(start)
+	player.motor.reset(Vector3(-67, 2.37, 15))
+	arena.tick()
+	check(enemy.nav.move == moves.APPROACH and not enemy.nav.path.is_empty()
+		and absf(enemy.nav.path[-1].x - start.x) > 0.5, "a nearby Carmick mob plans a dodging approach")
+	var last_seen := enemy.nav.last_seen
+	player.motor.reset(Vector3(-67, 2.37, 54))
+	arena.tick()
+	check(enemy.nav.move == moves.CHASE and enemy.nav.last_seen == last_seen,
+		"a Carmick mob pursues the last seen position after losing the player")
+
+	enemy.motor.reset(start)
+	player.motor.reset(Vector3(-67, 2.37, 18.7))
+	for i in Arena.CarmickBot.WINDUP_TICKS + 1:
+		arena.tick()
+	check(player.health == Arena.MAX_HEALTH - Arena.DAMAGE[Arena.Attack.MELEE],
+		"a Carmick melee mob attacks after the windup")
+	arena.tick()
+	check(enemy.nav.move == moves.DODGE and not enemy.nav.path.is_empty(),
+		"a Carmick mob picks a dodge route while its attack cools down")
+	enemy.health = Arena.CarmickBot.FLEE_HEALTH
+	var distance := enemy.motor.position.distance_to(player.motor.position)
+	for i in 60:
+		arena.tick()
+	check(enemy.nav.move == moves.FLEE and enemy.motor.position.distance_to(player.motor.position) > distance + 2.0,
+		"a wounded Carmick mob retreats along the navmesh")
 	arena.free()
 
 

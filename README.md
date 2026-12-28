@@ -43,6 +43,10 @@ Three capture points are active at a time. Hold a point for three seconds to cap
 
 Edit [Carmick in Blender](art/carmick/carmick.blend) and export it as glTF Binary to `game/maps/carmick.glb`. Export the whole scene with **+Y Up** and keep the `-col` suffix on solid meshes so Godot creates their static collision during import. The Godot scene supplies lighting, and the arena supplies spawn points. [Godot collision import suffixes](https://docs.godotengine.org/en/4.8/tutorials/assets_pipeline/importing_3d_scenes/node_type_customization.html#create-collisions-col-convcol-colonly-convcolonly)
 
+Mobs patrol, remember where they last saw a player, dodge as they approach or recover from attacks, and retreat at critical health. Their patrol and sprint speeds match the player's walk and sprint speeds. The server routes them across a baked navmesh and moves them with the arena's collision motor.
+
+After changing the collision geometry, open `game/maps/carmick.tscn` in Godot, select the root **Carmick** navigation region, and use **Bake NavigationMesh**. Save the updated `game/maps/carmick_navigation.tres` with the map. The scene also holds the patrol markers and the navigation link across the rooftop bridge.
+
 ### Alder Landing
 
 A late-19th-century swamp settlement with a ferry landing and trading post, a sawmill with an upper platform, and a chapel beside the cemetery. The three reusable building compounds sit directly on the original swamp terrain. Each has a walkable interior. The map clears original scenery and its collision where it intersects a compound footprint.

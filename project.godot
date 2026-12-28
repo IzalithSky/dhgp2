@@ -20,6 +20,11 @@ window/size/viewport_width=1280
 window/size/viewport_height=720
 window/stretch/mode="canvas_items"
 
+[navigation]
+
+3d/default_cell_size=0.125
+3d/default_cell_height=0.0625
+
 [physics]
 
 3d/physics_engine="Jolt Physics"
