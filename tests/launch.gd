@@ -260,10 +260,27 @@ func _check_carmick(game: Node) -> void:
 		"the stair camera settles at eye height after stopping")
 	await _check_carmick_bridges(arena, player)
 	await _check_carmick_perimeter(player)
+	var defeated_at := Time.get_ticks_msec()
 	arena._eliminate(arena.actors[1])
 	await frames(8)
-	check(game.page == "result" and game.find_child("Retry", true, false) != null,
-		"dying in Carmick shows the result menu with a Singleplayer retry")
+	_send_key(KEY_ESCAPE, true)
+	_send_key(KEY_ESCAPE, false)
+	await frames(36)
+	var floor_y: float = arena.actors[1].death[1]
+	check(arena.mission.phase == Arena.CarmickMission.Phase.DEFEAT and game.page == ""
+		and absf(game.camera.position.y - floor_y - 0.24) < 0.035
+		and absf(game.camera.rotation.z - deg_to_rad(40)) < 0.05
+		and not game.weapon_layer.visible and not game.hud_crosshair.visible,
+		"Carmick plays the death camera with the arena visible during defeat")
+	await frames(100)
+	check(game.page == "", "the defeat screen stays hidden well after the camera settles")
+	for i in 100:
+		if game.page == "result":
+			break
+		await physics_frame
+	check(game.page == "result" and Time.get_ticks_msec() - defeated_at >= 2950
+		and game.find_child("Retry", true, false) != null,
+		"Carmick opens Game Over with a Singleplayer retry after three seconds")
 	game.session.stop()
 
 

@@ -35,6 +35,7 @@ const WALKTHROUGHS := {
 	},
 }
 const DEATH_CAMERA_SECONDS := 0.45
+const DEFEAT_SCREEN_DELAY := 3.0
 const DEAD_EYE_HEIGHT := 8.0 * Motor.QUAKE_UNIT
 
 var session: Session
@@ -81,6 +82,7 @@ var jump_edge := false
 var death_camera_time := -1.0
 var death_camera_from := Vector3.ZERO
 var death_angles_from := Vector3.ZERO
+var defeat_elapsed := 0.0
 
 
 func _ready() -> void:
@@ -520,7 +522,11 @@ func _exit_game() -> void:
 
 func _escape() -> void:
 	match page:
-		"": _show("pause")
+		"":
+			if session.mission_finished() or (session.mode == Session.Mode.SINGLEPLAYER
+					and session.arena.mission and session.local_health() <= 0):
+				return
+			_show("pause")
 		"pause": _show("")
 		"singleplayer", "host", "join": _show("main")
 		"bindings", "settings": _back()
@@ -613,6 +619,7 @@ func _entered() -> void:
 	weapon = 1
 	zoom_weight = 0.0
 	death_camera_time = -1.0
+	defeat_elapsed = 0.0
 	damage_flash.hide()
 	_show("")
 
@@ -716,17 +723,25 @@ func _zoom_sensitivity() -> float:
 
 
 func _process(delta: float) -> void:
-	if not camera or session.own == 0 or get_tree().paused:
+	if not camera or session.own == 0 or page == "result":
 		return
+	var objectives := session.mission_state
+	var defeated: bool = objectives.get("phase") == Arena.CarmickMission.Phase.DEFEAT
 	if session.mission_finished():
-		if page != "result":
+		if defeated:
+			if page != "":
+				_show("")
+			defeat_elapsed += delta
+		if not defeated or defeat_elapsed >= DEFEAT_SCREEN_DELAY:
 			weapon_layer.hide()
 			view_weapon.hide()
 			_show("result")
+			return
+	if get_tree().paused:
 		return
-	var objectives := session.mission_state
-	hud_objectives.get_parent().visible = not objectives.is_empty()
-	if not objectives.is_empty():
+	var objectives_visible := not objectives.is_empty() and not defeated
+	hud_objectives.get_parent().visible = objectives_visible
+	if objectives_visible:
 		if objectives["phase"] == Arena.CarmickMission.Phase.EXTRACTION:
 			hud_objectives.text = "Hold the extraction zone for 5 seconds"
 		else:

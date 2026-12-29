@@ -339,6 +339,7 @@ func _run() -> void:
 				climber.position, second.predicted.position])
 		await _check_carmick_bow_draw(server, second)
 		await _check_carmick_result(server, second, host_ui, two)
+		await _check_carmick_defeat(server, second, host_ui, two)
 	two.session.stop()
 	server.stop()
 	for viewport in viewports:
@@ -407,6 +408,36 @@ func _check_carmick_result(server: Session, client: Session, host_ui: Node, clie
 	var won := await _until(func(): return host_ui.page == "result" and client_ui.page == "result", 60)
 	check(won and client.mission_state.get("phase") == rules.Phase.VICTORY,
 		"the host and client both show the authoritative victory")
+
+
+func _check_carmick_defeat(server: Session, client: Session, host_ui: Node, client_ui: Node) -> void:
+	client.stop()
+	server.stop()
+	var port := _port()
+	var joined := port > 0 and server.start_server(Session.Mode.HOST, port, Arena.MapId.CARMICK) == OK \
+		and client.join("127.0.0.1", port) == OK
+	if joined:
+		joined = await _until(func(): return client.own != 0 and client.latest_rows.has(client.own), 150)
+	check(joined, "start a fresh Carmick session to check defeat")
+	if not joined:
+		return
+	var arena := server.arena
+	for id in arena.actors.keys():
+		if id < 0:
+			arena.remove_actor(id)
+	arena._eliminate(arena.actors[server.own])
+	await frames(40)
+	check(host_ui.page == "" and not server.mission_finished(), "the host's death camera plays while a teammate survives")
+	client_ui._show("pause")
+	arena._eliminate(arena.actors[client.own])
+	await frames(45)
+	check(client.mission_state.get("phase") == Arena.CarmickMission.Phase.DEFEAT
+		and client_ui.page == "" and client_ui.camera.rotation.z > deg_to_rad(38),
+		"the last death closes the game menu and plays the client's death camera")
+	await frames(100)
+	check(host_ui.page == "" and client_ui.page == "", "both death views stay visible during the defeat delay")
+	var finished := await _until(func(): return host_ui.page == "result" and client_ui.page == "result", 100)
+	check(finished, "the host and client show Game Over after the team wipe delay")
 
 
 func _endpoint(name: String) -> Node:
