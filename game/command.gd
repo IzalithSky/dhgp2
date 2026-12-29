@@ -9,10 +9,11 @@ const JUMP_PRESSED := 2
 const CROUCH_HELD := 4
 const SPRINT_HELD := 8
 const WEAPON_SHIFT := 4
-const WEAPON_MASK := 3
+const WEAPON_MASK := 7
+const MAX_PLAYER_WEAPON := 4
 const MAX_BUTTONS := SPRINT_HELD | (WEAPON_MASK << WEAPON_SHIFT) | CROUCH_HELD | JUMP_PRESSED | JUMP_HELD
 
-# A pair of button bits reports the held weapon. The last field stays zero
+# Three button bits report the held weapon. The last field stays zero
 # except on a fire edge, which carries the weapon selected at click time.
 static func make(seq: int, axis: Vector2, yaw: float, pitch: float, jump: bool, attack: int,
 		jump_press := false, crouch := false, selected_weapon := 0, sprint := false) -> PackedFloat32Array:
@@ -32,4 +33,5 @@ static func valid(command: PackedFloat32Array) -> bool:
 		and absf(command[1]) <= 1.0 and absf(command[2]) <= 1.0 \
 		and absf(command[3]) <= 3.142 and absf(command[4]) <= 1.551 \
 		and command[5] >= 0 and command[5] <= MAX_BUTTONS and command[5] == int(command[5]) \
-		and command[ATTACK] in [0.0, 1.0, 2.0, 3.0]
+		and ((int(command[5]) >> WEAPON_SHIFT) & WEAPON_MASK) <= MAX_PLAYER_WEAPON \
+		and command[ATTACK] >= 0 and command[ATTACK] <= MAX_PLAYER_WEAPON and command[ATTACK] == int(command[ATTACK])

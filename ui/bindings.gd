@@ -6,12 +6,14 @@ const DEFAULTS := {
 	"forward": [KEY_W, 0], "back": [KEY_S, 0], "left": [KEY_A, 0], "right": [KEY_D, 0],
 	"jump": [KEY_SPACE, -MOUSE_BUTTON_WHEEL_DOWN], "attack": [-MOUSE_BUTTON_LEFT, 0],
 	"hitscan": [KEY_1, 0], "projectile": [KEY_2, 0], "melee": [KEY_3, 0],
+	"crossbow": [KEY_4, 0],
 	"crouch": [KEY_CTRL, 0], "sprint": [KEY_SHIFT, 0], "zoom": [-MOUSE_BUTTON_RIGHT, 0], "menu": [KEY_ESCAPE, 0],
 }
 const LABELS := {
 	"forward": "Move forward", "back": "Move backward", "left": "Strafe left",
 	"right": "Strafe right", "jump": "Jump", "crouch": "Crouch", "sprint": "Hold to sprint", "attack": "Attack",
 	"hitscan": "Select revolver", "projectile": "Select shotgun", "melee": "Select melee",
+	"crossbow": "Select crossbow",
 	"zoom": "Hold to zoom", "menu": "Game menu",
 }
 

@@ -327,7 +327,7 @@ func _publish() -> void:
 	var shots := {}
 	for id in arena.projectiles:
 		var shot := arena.projectiles[id]
-		shots[id] = [shot.position, shot.origin, shot.birth_tick, shot.velocity.normalized(), shot.weapon == Arena.Attack.BOW]
+		shots[id] = [shot.position, shot.origin, shot.birth_tick, shot.velocity.normalized(), shot.weapon]
 	var objectives := arena.mission.state() if arena.mission else {}
 	if mode == Mode.HOST or mode == Mode.DEDICATED:
 		_send_snapshot([rows, shots, arena.traces, arena.sound_events, objectives])

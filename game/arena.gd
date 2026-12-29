@@ -10,7 +10,7 @@ const Mob = preload("res://game/mob.gd")
 const CrowdDirector = preload("res://game/crowd_director.gd")
 
 enum Kind { PLAYER, MELEE_AI, RANGED_AI }
-enum Attack { NONE, REVOLVER, SHOTGUN, MELEE, BOW }
+enum Attack { NONE, REVOLVER, SHOTGUN, MELEE, CROSSBOW, BOW }
 enum Cue { REVOLVER, SHOTGUN, SWING, BOW, BODY_HIT, WORLD_HIT }
 enum MapId { TEST, CARMICK, ALDER_LANDING }
 
@@ -18,11 +18,13 @@ const CARMICK_SPAWNS := [
 	Vector3(-21, 2.37, 12), Vector3(-18.5, 2.37, 12), Vector3(-21, 2.37, 8), Vector3(-18.5, 2.37, 8),
 	Vector3(-21, 2.37, 4), Vector3(-18.5, 2.37, 4), Vector3(-21, 2.37, 0), Vector3(-18.5, 2.37, 0),
 ]
-const DAMAGE := [0, 28, 6, 22, 36]
+const DAMAGE := [0, 28, 6, 22, 32, 36]
 const PELLET_COUNT := 6
 const PELLET_ANGLE := deg_to_rad(2.2)
 const REVOLVER_SPEED := 225.0
 const SHOTGUN_SPEED := 265.0
+const CROSSBOW_SPEED := 28.0
+const CROSSBOW_RADIUS := 0.04
 const ARROW_SPEED := 43.0
 const ARROW_RADIUS := 0.12
 const ARROW_DRAG := 0.008
@@ -38,7 +40,8 @@ const MELEE_SLOT_RADIUS := 1.4
 const RANGED_COOLDOWN_TICKS := 82
 const MELEE_TRACE_LENGTH := 2.05
 const PROJECTILE_GRAVITY := Vector3(0, -9.81, 0)
-const PROJECTILE_DRAG := [0.0, 0.0015, 0.009, 0.0, ARROW_DRAG]
+const PROJECTILE_DRAG := [0.0, 0.0015, 0.009, 0.0, 0.012, ARROW_DRAG]
+const PROJECTILE_SPEED := [0.0, REVOLVER_SPEED, SHOTGUN_SPEED, 0.0, CROSSBOW_SPEED, ARROW_SPEED]
 const MAX_HEALTH := 100
 const MOB_STEP_HEIGHT := 0.55
 const RESPAWN_TICKS := 120
@@ -47,7 +50,7 @@ const SNAPSHOT_INTERVAL := 3
 const RECOVERY_COMMANDS := 3
 const ATTACK_CUES := {
 	Attack.REVOLVER: Cue.REVOLVER, Attack.SHOTGUN: Cue.SHOTGUN,
-	Attack.BOW: Cue.BOW,
+	Attack.CROSSBOW: Cue.BOW, Attack.BOW: Cue.BOW,
 }
 const SOUND_HISTORY_TICKS := 12
 const MAX_SOUND_EVENTS := 96
@@ -115,6 +118,7 @@ var crowd_director_enabled := true
 var profile_mob_paths := false
 var mob_side_probe := PhysicsShapeQueryParameters3D.new()
 var arrow_probe := PhysicsShapeQueryParameters3D.new()
+var crossbow_ball := SphereShape3D.new()
 
 
 static func player_spawns(id: MapId) -> Array:
@@ -145,6 +149,7 @@ func _ready() -> void:
 	arrow_shape.radius = ARROW_RADIUS
 	arrow_probe.shape = arrow_shape
 	arrow_probe.collision_mask = Motor.WORLD_LAYER
+	crossbow_ball.radius = CROSSBOW_RADIUS
 	if map_id != MapId.TEST or navigation_region:
 		pad = AABB()
 
@@ -542,7 +547,7 @@ func _mob_melee(id: int, actor: Actor, target: Actor) -> bool:
 	actor.yaw = atan2(-facing.x, -facing.z)
 	actor.pitch = atan2(facing.y, Motor.horizontal(facing).length())
 	# Use the same grip, muzzle and cover checks as the actual swing.
-	var trace := _attack_trace(id, actor, true)
+	var trace := _attack_trace(id, actor, Attack.MELEE)
 	if trace.hit.is_empty() or trace.hit.collider != target.motor.solid_body:
 		return false
 	if tick_number >= actor.next_attack:
@@ -765,7 +770,7 @@ func attack(id: int, weapon: int) -> void:
 	if weapon == Attack.NONE or not actors.has(id) or actors[id].health <= 0:
 		return
 	var actor := actors[id]
-	var trace := _attack_trace(id, actor, weapon == Attack.MELEE)
+	var trace := _attack_trace(id, actor, weapon)
 	if weapon == Attack.MELEE:
 		_swing(id, trace)
 		return
@@ -777,10 +782,11 @@ func attack(id: int, weapon: int) -> void:
 	_fire_projectiles(id, weapon, trace.muzzle, direction)
 
 
-func _attack_trace(id: int, actor: Actor, melee: bool) -> AttackTrace:
+func _attack_trace(id: int, actor: Actor, weapon: int) -> AttackTrace:
+	var melee := weapon == Attack.MELEE
 	var eye := actor.motor.eye_position()
 	var forward := aim(actor.yaw, actor.pitch)
-	var muzzle := Weapon.muzzle_at(eye, actor.yaw, actor.pitch)
+	var muzzle := Weapon.muzzle_at(eye, actor.yaw, actor.pitch, weapon)
 	var end := eye + forward * (MELEE_TRACE_LENGTH if melee else 90.0)
 	var sight := _ray(eye, end, id)
 	if not sight.is_empty():
@@ -791,10 +797,10 @@ func _attack_trace(id: int, actor: Actor, melee: bool) -> AttackTrace:
 	if (end - muzzle).dot(forward) <= 0.0:
 		muzzle = grip
 	else:
-		var obstruction := _ray(grip, muzzle, id)
+		var obstruction := _sweep_ball(grip, muzzle, id) if weapon == Attack.CROSSBOW else _ray(grip, muzzle, id)
 		if not obstruction.is_empty():
 			muzzle = grip
-			end = obstruction.position
+			end = obstruction.get("center", obstruction.position)
 
 	var trace := AttackTrace.new()
 	trace.muzzle = muzzle
@@ -822,7 +828,7 @@ func _fire_projectiles(source: int, weapon: int, muzzle: Vector3, direction: Vec
 		return
 	_sound(ATTACK_CUES[weapon], muzzle, source)
 	var pellet_impacts := PelletImpacts.new() if count > 1 else null
-	var speed := REVOLVER_SPEED if weapon == Attack.REVOLVER else (SHOTGUN_SPEED if weapon == Attack.SHOTGUN else ARROW_SPEED)
+	var speed: float = PROJECTILE_SPEED[weapon]
 	var right := direction.cross(Vector3.UP if absf(direction.y) < 0.99 else Vector3.RIGHT).normalized()
 	var up := right.cross(direction)
 	# A centered pellet and a ring give the game a repeatable spread.
@@ -848,8 +854,8 @@ func _fire_projectiles(source: int, weapon: int, muzzle: Vector3, direction: Vec
 func _step_projectile(id: int, shot: Projectile) -> void:
 	var next_velocity := _projectile_velocity(shot.velocity, PROJECTILE_DRAG[shot.weapon])
 	var end := shot.position + (shot.velocity + next_velocity) * (0.5 * Motor.DT)
-	var hit := _ray(shot.position, end, shot.source)
-	var impact_position: Vector3 = hit.get("position", end)
+	var hit := _sweep_ball(shot.position, end, shot.source) if shot.weapon == Attack.CROSSBOW else _ray(shot.position, end, shot.source)
+	var impact_position: Vector3 = hit.get("center", hit.get("position", end))
 	var clearance := _arrow_clearance(shot.position, impact_position) if shot.weapon == Attack.BOW else 1.0
 	if clearance < 1.0:
 		impact_position = shot.position.lerp(impact_position, clearance)
@@ -870,6 +876,31 @@ func _step_projectile(id: int, shot: Projectile) -> void:
 
 static func _projectile_velocity(velocity: Vector3, drag: float) -> Vector3:
 	return velocity / (1.0 + drag * velocity.length() * Motor.DT) + PROJECTILE_GRAVITY * Motor.DT
+
+
+func _sweep_ball(start: Vector3, end: Vector3, source: int) -> Dictionary:
+	var space := get_world_3d().direct_space_state
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = crossbow_ball
+	query.collision_mask = Motor.SOLID_LAYERS
+	if actors.has(source):
+		query.exclude = [actors[source].motor.solid_body.get_rid()]
+	query.transform = Transform3D(Basis.IDENTITY, to_global(start))
+	# Shape casts skip bodies the ball already overlaps.
+	var contact := space.get_rest_info(query)
+	var center := start
+	if contact.is_empty():
+		query.motion = to_global(end) - query.transform.origin
+		var fractions := space.cast_motion(query)
+		if fractions[0] >= 1.0:
+			return {}
+		center = start.lerp(end, fractions[0])
+		query.transform.origin = to_global(start.lerp(end, fractions[1]))
+		query.motion = Vector3.ZERO
+		query.margin = 0.001
+		contact = space.get_rest_info(query)
+	return {"center": center, "position": to_local(contact.get("point", to_global(center))),
+		"collider": instance_from_id(contact.get("collider_id", 0))}
 
 
 func _arrow_clearance(start: Vector3, end: Vector3, margin := 0.0) -> float:
@@ -920,7 +951,7 @@ func _impact(hit: Dictionary, weapon: int, attacker: int, damage_from: Vector3, 
 
 
 func _damage_hit(hit: Dictionary, weapon: int, attacker := 0, damage_from := Vector3.ZERO) -> int:
-	if not hit.collider.has_meta("actor_id"):
+	if not hit.collider or not hit.collider.has_meta("actor_id"):
 		return 0
 	var id: int = hit.collider.get_meta("actor_id")
 	if not actors.has(id):

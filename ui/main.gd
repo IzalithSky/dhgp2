@@ -14,7 +14,7 @@ const MAP_CONFIG := "user://map.cfg"
 const INK := Color("#e5eef6")
 const MUTED := Color("#a9bfce")
 const ACCENT := Color("#ffbd7e")
-const WEAPONS := ["", "Revolver", "Shotgun", "Melee"]
+const WEAPONS := ["", "Revolver", "Shotgun", "Melee", "Crossbow"]
 const MAP_TITLES := {
 	Arena.MapId.TEST: "Test Arena",
 	Arena.MapId.CARMICK: "Fort Carmick",
@@ -626,8 +626,9 @@ func _ended(reason: String) -> void:
 
 
 func _refresh_help() -> void:
-	hud_help.text = "%s / %s / %s   attacks    %s   zoom    %s   crouch    %s   sprint    Esc   menu" % [
+	hud_help.text = "%s / %s / %s / %s   attacks    %s   zoom    %s   crouch    %s   sprint    Esc   menu" % [
 		bindings.description("hitscan"), bindings.description("projectile"), bindings.description("melee"),
+		bindings.description("crossbow"),
 		bindings.description("zoom"), bindings.description("crouch"), bindings.description("sprint")]
 
 
@@ -675,6 +676,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		weapon = 2
 	elif event.is_action_pressed("melee"):
 		weapon = 3
+	elif event.is_action_pressed("crossbow"):
+		weapon = Arena.Attack.CROSSBOW
 	elif event.is_action_pressed("jump"):
 		jump_edge = true
 	elif event.is_action_pressed("attack") and attacks.size() < 10:

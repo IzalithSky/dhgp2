@@ -828,9 +828,9 @@ func _command_stream() -> void:
 	world.tick()
 
 	var before := actor.pending.size()
-	world.submit(3, Command.make(61, Vector2.ZERO, 0, 0, false, 4))
+	world.submit(3, Command.make(61, Vector2.ZERO, 0, 0, false, Arena.Attack.BOW))
 	world.submit(3, Command.make(61, Vector2.ZERO, NAN, 0, false, 0))
-	world.submit(3, Command.make(61, Vector2.ZERO, 0, 0, false, 0, false, false, 4))
+	world.submit(3, Command.make(61, Vector2.ZERO, 0, 0, false, 0, false, false, Arena.Attack.BOW))
 	world.submit(3, Command.make(1000000, Vector2.ZERO, 0, 0, false, 1))
 	check(actor.pending.size() == before, "invalid fire, angles, selection and future sequence are rejected")
 
@@ -998,10 +998,34 @@ func _combat() -> void:
 	check(target.health == 36 and world.projectiles.is_empty() and world.next_effect == 2 + Arena.PELLET_COUNT,
 		"the close shotgun volley deals its total damage once")
 
+	# The ball can clip the target's side, outside a center-line trace.
+	target.motor.reset(Vector3(13.62, 0.87, 4))
+	await frames(2)
+	var crossbow := Command.make(3, Vector2.ZERO, 0, 0, false, Arena.Attack.CROSSBOW,
+		false, false, Arena.Attack.CROSSBOW)
+	var bow_effect := world.next_effect
+	world.submit(1, crossbow)
+	world.submit(1, crossbow)
+	world.tick()
+	var ball: Arena.Projectile = world.projectiles.get(bow_effect)
+	var edge := Vector3(13.985, 1.2, 5)
+	check(ball != null and ball.weapon == Arena.Attack.CROSSBOW and shooter.weapon == Arena.Attack.CROSSBOW
+		and ball.origin.is_equal_approx(Weapon.muzzle_at(shooter.motor.eye_position(), 0.0, 0.0, Arena.Attack.CROSSBOW))
+		and world.projectiles.size() == 1 and target.health == 36,
+		"one crossbow press spawns a single authoritative ball before dealing damage")
+	check(world._ray(edge, edge + Vector3.FORWARD * 2.0, 1).is_empty()
+		and world._sweep_ball(edge, edge + Vector3.FORWARD * 2.0, 1).get("collider") == target.motor.solid_body,
+		"the crossbow collision sweep catches a graze beyond the center line")
+	target.motor.reset(Vector3(14, 0.87, 4))
+	for i in range(8):
+		world.tick()
+	check(target.health == 36 - Arena.DAMAGE[Arena.Attack.CROSSBOW] and world.projectiles.is_empty()
+		and world.next_effect == bow_effect + 1, "the crossbow ball deals damage once and is consumed")
+
 	# The crosshair just grazes the left-hand target, closer than the offset barrel.
 	target.motor.reset(Vector3(13.67, 0.87, 5.28))
 	target.health = Arena.MAX_HEALTH
-	for weapon in [Arena.Attack.REVOLVER, Arena.Attack.SHOTGUN, Arena.Attack.MELEE]:
+	for weapon in [Arena.Attack.REVOLVER, Arena.Attack.SHOTGUN, Arena.Attack.MELEE, Arena.Attack.CROSSBOW]:
 		var previous_health := target.health
 		var effect := world.next_effect
 		world.attack(1, weapon)
@@ -1016,7 +1040,7 @@ func _combat() -> void:
 	shooter.motor.reset(Vector3(19, 0.87, -15.95))
 	target.motor.reset(Vector3(19, 0.87, -18.0))
 	var protected_health := target.health
-	for weapon in [Arena.Attack.REVOLVER, Arena.Attack.SHOTGUN, Arena.Attack.MELEE]:
+	for weapon in [Arena.Attack.REVOLVER, Arena.Attack.SHOTGUN, Arena.Attack.MELEE, Arena.Attack.CROSSBOW]:
 		world.attack(1, weapon)
 		for i in range(5):
 			world.tick()

@@ -1,12 +1,16 @@
 extends Node3D
 
 const CombatArt = preload("res://game/combat_art.gd")
+const CROSSBOW_MODEL = preload("res://game/models/crossbow.glb")
 
 const MUZZLE := Vector3(0.24, -0.22, -0.70)
+const CROSSBOW_MUZZLE := Vector3(0.12, -0.18, -1.0)
 const PROJECTILE_COLOR := Color("#b9ff46")
 const TRACER_COLOR := Color("#ffd17c")
 const COLORS := [Color("#713eb7"), Color("#a451cb"), Color("#b38ac9")]
 const ASSETS := ["western_revolver", "western_shotgun", "sword"]
+const CROSSBOW := 4
+const BOW := 5
 
 var receiver: StandardMaterial3D
 var tip: MeshInstance3D
@@ -62,14 +66,19 @@ func select(weapon: int) -> void:
 	if selected == weapon:
 		return
 	selected = weapon
-	if weapon < 1 or weapon > ASSETS.size() + 1:
+	if weapon < 1 or weapon > BOW:
 		return
+	muzzle.position = muzzle_offset(weapon)
 	if not models.has(weapon):
-		var model := CombatArt.instantiate(ASSETS[weapon - 1]) if weapon <= ASSETS.size() else null
+		var model: Node3D
+		if weapon == CROSSBOW:
+			model = CROSSBOW_MODEL.instantiate()
+		elif weapon <= ASSETS.size():
+			model = CombatArt.instantiate(ASSETS[weapon - 1])
 		models[weapon] = model
 		if model:
 			visual.add_child(model)
-			model.position = MUZZLE
+			model.position = muzzle.position
 			if weapon == 2 and get_parent() is Camera3D:
 				# Lift the receiver into frame with the barrel tip at the muzzle.
 				model.rotation = Vector3(-0.21, -0.055, 0.0)
@@ -91,6 +100,17 @@ func select(weapon: int) -> void:
 
 
 func play_attack(weapon: int) -> void:
+	if weapon == CROSSBOW:
+		if not models.has(weapon):
+			select(weapon)
+		var animation := models[weapon].get_node("AnimationPlayer") as AnimationPlayer
+		animation.stop()
+		animation.play(&"Fire")
+		animation.advance(0.0)
+		flash.hide()
+		visual.transform = Transform3D.IDENTITY
+		set_process(false)
+		return
 	attack_weapon = weapon
 	attack_time = 0.0
 	flash.visible = weapon == 1 or weapon == 2
@@ -123,8 +143,12 @@ func _process(delta: float) -> void:
 		visual.transform = Transform3D(rotation_basis, pivot - rotation_basis * pivot + kick)
 
 
-static func muzzle_at(eye: Vector3, yaw: float, pitch: float) -> Vector3:
-	return eye + Basis.from_euler(Vector3(pitch, yaw, 0)) * MUZZLE
+static func muzzle_offset(weapon: int) -> Vector3:
+	return CROSSBOW_MUZZLE if weapon == CROSSBOW else MUZZLE
+
+
+static func muzzle_at(eye: Vector3, yaw: float, pitch: float, weapon := 0) -> Vector3:
+	return eye + Basis.from_euler(Vector3(pitch, yaw, 0)) * muzzle_offset(weapon)
 
 
 func _box(at: Vector3, size: Vector3, material: StandardMaterial3D) -> MeshInstance3D:

@@ -87,6 +87,7 @@ func _run() -> void:
 	check(status.is_visible_in_tree() and status.text.ends_with(" FPS")
 		and status.text.trim_suffix(" FPS").rsplit(" ", false, 1)[-1].is_valid_int(),
 		"gameplay HUD shows a numeric FPS counter")
+	await _check_crossbow(game)
 
 	var standing_eye: float = game.session.camera_position().y
 	_send_key(KEY_CTRL, true)
@@ -313,7 +314,7 @@ func _check_weapon_overlay(game: Node) -> void:
 	wall.material_override = paint
 	wall.position.z = -0.12
 	game.camera.add_child(wall)
-	for slot in [KEY_1, KEY_2]:
+	for slot in [KEY_1, KEY_4, KEY_2]:
 		_send_key(slot, true)
 		_send_key(slot, false)
 		await frames(2)
@@ -449,6 +450,41 @@ func _check_combat_art(game: Node) -> void:
 	for shot in view.projectiles.values():
 		arrow_seen = arrow_seen or str(shot.name).begins_with("Arrow")
 	check(arrow_seen, "the ranged mob projectile displays the Synty arrow")
+
+
+func _check_crossbow(game: Node) -> void:
+	_send_key(KEY_4, true)
+	_send_key(KEY_4, false)
+	var model: Node3D
+	for i in range(12):
+		await physics_frame
+		model = game.view_weapon.models.get(Arena.Attack.CROSSBOW)
+		if model and game.view_weapon.selected == Arena.Attack.CROSSBOW:
+			break
+	check(game.weapon == Arena.Attack.CROSSBOW and model != null and model.visible,
+		"slot four equips the bundled crossbow")
+	if not model:
+		return
+	var animation := model.get_node_or_null("AnimationPlayer") as AnimationPlayer
+	check(animation != null and animation.has_animation(&"Fire"), "the Blender release animation imports")
+	if not animation or not animation.has_animation(&"Fire"):
+		return
+	var release_seen := [false]
+	animation.animation_started.connect(func(clip: StringName): release_seen[0] = clip == &"Fire", CONNECT_ONE_SHOT)
+	var sphere_seen := [false]
+	var observe := func(node: Node):
+		if node is MeshInstance3D and node.mesh is SphereMesh:
+			sphere_seen[0] = sphere_seen[0] or is_equal_approx(node.mesh.radius, Arena.CROSSBOW_RADIUS)
+	game.session.view.child_entered_tree.connect(observe)
+	_send_mouse(MOUSE_BUTTON_LEFT, true)
+	_send_mouse(MOUSE_BUTTON_LEFT, false)
+	await process_frame
+	await frames(5)
+	game.session.view.child_entered_tree.disconnect(observe)
+	check(release_seen[0], "clicking plays the crossbow release and reset")
+	check(sphere_seen[0], "the crossbow renders an apple-sized sphere")
+	_send_key(KEY_1, true)
+	_send_key(KEY_1, false)
 
 
 func _send_mouse(button_index: MouseButton, pressed: bool) -> void:

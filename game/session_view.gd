@@ -252,7 +252,8 @@ func push(tick: int, own: int, roster: Dictionary, rows: Dictionary, shots: Dict
 		projectile_samples[id] = [tick, shots[id]]
 		if not projectiles.has(id):
 			var shot: Array = shots[id]
-			var model := CombatArt.instantiate("arrow") if shot[4] else null
+			var is_arrow: bool = shot[4] == Arena.Attack.BOW
+			var model := CombatArt.instantiate("arrow") if is_arrow else null
 			if model:
 				add_child(model)
 				model.hide()
@@ -260,11 +261,13 @@ func push(tick: int, own: int, roster: Dictionary, rows: Dictionary, shots: Dict
 				if not direction.is_zero_approx():
 					model.basis = Basis.looking_at(direction, Vector3.FORWARD if absf(direction.y) > 0.99 else Vector3.UP)
 				projectiles[id] = model
-			elif shot[4]:
+			elif is_arrow:
 				var sphere := SphereMesh.new()
 				sphere.radius = Arena.ARROW_RADIUS
 				sphere.height = Arena.ARROW_RADIUS * 2.0
 				projectiles[id] = _mesh(sphere, Weapon.PROJECTILE_COLOR, null, true)
+			elif shot[4] == Arena.Attack.CROSSBOW:
+				projectiles[id] = _crossbow_ball()
 			else:
 				var streak := BoxMesh.new()
 				streak.size = Vector3(0.015, 0.015, 0.24)
@@ -279,6 +282,14 @@ func push(tick: int, own: int, roster: Dictionary, rows: Dictionary, shots: Dict
 		var beam: Array = beams[id]
 		var start: Vector3 = beam[0]
 		var end: Vector3 = beam[1]
+		if beam[3] == Arena.Attack.CROSSBOW:
+			# A point-blank shot may hit before its first in-flight snapshot.
+			var ball: MeshInstance3D
+			if not projectiles.has(id):
+				ball = _crossbow_ball()
+				ball.position = end
+			traces[id] = ball
+			continue
 		if start.distance_squared_to(end) < 0.0001:
 			continue
 		var line := BoxMesh.new()
@@ -421,8 +432,20 @@ func _present_corpse(id: int, actor: Node3D, crouch: float, progress: float) -> 
 func _prune(nodes: Dictionary, present: Dictionary) -> void:
 	for id in nodes.keys():
 		if not present.has(id):
-			nodes[id].queue_free()
+			if nodes[id]:
+				nodes[id].queue_free()
 			nodes.erase(id)
+
+
+func _crossbow_ball() -> MeshInstance3D:
+	var sphere := SphereMesh.new()
+	sphere.radius = Arena.CROSSBOW_RADIUS
+	sphere.height = Arena.CROSSBOW_RADIUS * 2.0
+	sphere.radial_segments = 16
+	sphere.rings = 8
+	var ball := _mesh(sphere, Color("#a3a3a3"))
+	ball.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return ball
 
 
 func _mesh(mesh: Mesh, tint: Color, parent: Node3D = null, unlit := false) -> MeshInstance3D:

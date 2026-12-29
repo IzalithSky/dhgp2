@@ -27,13 +27,15 @@ Choose **Test Arena**, **Fort Carmick**, or **Alder Landing** in **Singleplayer*
 "$GODOT_BIN" --headless --path . -- --server --port 27020
 ```
 
-In the arena, use WASD and the mouse to move and look. Hold Shift to sprint, Space to keep jumping, and Ctrl to crouch. Scroll down for a single jump. Use 1 for the revolver, 2 for the shotgun, and 3 for melee. Left click fires or swings. Hold right mouse to zoom. Settings saves the default and held horizontal FOV locally, with defaults of 90° and 22.5°. The bottom-left HUD shows FPS and horizontal speed in Quake units per second. Default walking is 150 u/s, crouch-walking is about 63 u/s, and sprinting is 320 u/s. Strafe jumps and bunnyhopping are capped at 368 u/s. The launch pad can send you faster.
+In the arena, use WASD and the mouse to move and look. Hold Shift to sprint, Space to keep jumping, and Ctrl to crouch. Scroll down for a single jump. Use 1 for the revolver, 2 for the shotgun, 3 for melee, and 4 for the bullet-shooting crossbow. Left click fires or swings. Hold right mouse to zoom. Settings saves the default and held horizontal FOV locally, with defaults of 90° and 22.5°. The bottom-left HUD shows FPS and horizontal speed in Quake units per second. Default walking is 150 u/s, crouch-walking is about 63 u/s, and sprinting is 320 u/s. Strafe jumps and bunnyhopping are capped at 368 u/s. The launch pad can send you faster.
 
 Escape opens or closes the game menu during play, goes back or cancels in submenus, and exits from the main menu. The game menu and its submenus pause Singleplayer. Multiplayer continues while the menus are open. Settings also saves separate jump and landing camera strengths. Set either to 0% to disable its effect. Key Bindings saves two slots per action and accepts mouse buttons and scroll. During binding capture, Escape cancels and Backspace clears the selected slot.
 
 The white pad ahead of spawn launches you down the center lane. The combat area is on the right and the movement fixtures are on the left and across the far side of the arena. The low tunnel marked **Crouch** checks clearance when you stand back up. The placeholder palette uses grey for the level, blue for players, orange and red for enemies, purple for weapons, and lime for projectiles.
 
 The arenas include ambient wind, footsteps, and positional combat audio. See the [audio credits and mix notes](art/audio/README.md) for source licenses and volume tuning.
+
+The crossbow fires one 8 cm grey ball per press. Edit the [crossbow in Blender](art/crossbow/crossbow.blend) and export it to `game/models/crossbow.glb` as glTF Binary with **+Y Up**. Under **Animation**, use **Scene** mode and turn off **Split by Object** so Godot receives the single **Fire** clip.
 
 ### Fort Carmick
 

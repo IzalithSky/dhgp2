@@ -172,6 +172,23 @@ func _run() -> void:
 	server.arena.actors[second_id].motor.reset(Vector3(14, 0.87, -1))
 	heading = 0.0
 	await frames(20)
+	var ball_id := server.arena.next_effect
+	fire = Arena.Attack.CROSSBOW
+	var saw_ball := await _until(func():
+		return _sees_crossbow_ball(first, ball_id) and _sees_crossbow_ball(second, ball_id), 32)
+	var saw_release := await _until(func():
+		var held := second.view.weapons.get(first_id) as Node3D
+		if not held or held.selected != Arena.Attack.CROSSBOW:
+			return false
+		var model: Node3D = held.models[Arena.Attack.CROSSBOW]
+		return model.get_node("AnimationPlayer").current_animation == &"Fire", 24)
+	await frames(22)
+	_health(server, first, second, second_id, Arena.MAX_HEALTH - Arena.DAMAGE[Arena.Attack.CROSSBOW])
+	check(saw_ball and saw_release and server.arena.next_effect == ball_id + 1,
+		"one crossbow press replicates a grey ball and the remote release through loss")
+	server.arena.actors[second_id].health = Arena.MAX_HEALTH
+	await frames(18)
+
 	var effect := server.arena.next_effect
 	var shooter_audio := [0, 0]
 	var victim_audio := [0, 0]
@@ -339,7 +356,7 @@ func _check_large_snapshot(server: Session, client: Session) -> void:
 	var tick := server.arena.tick_number + 1
 	for id in 96:
 		var at := Vector3(rng.randf(), rng.randf(), rng.randf()) * 40.0
-		shots[1000 + id] = [at, Vector3.ZERO, tick, Vector3.FORWARD, false]
+		shots[1000 + id] = [at, Vector3.ZERO, tick, Vector3.FORWARD, Arena.Attack.REVOLVER]
 	var state := [server.latest_rows, shots, {}, [], server.arena.mission.state()]
 	check(var_to_bytes(state).compress(FileAccess.COMPRESSION_DEFLATE).size() > Session.SNAPSHOT_PART_BYTES,
 		"the projectile snapshot exceeds one packet")
@@ -448,6 +465,11 @@ func _converged(server: Session, first: Session, second: Session, id: int) -> vo
 	var remote: Vector3 = second.view.actors[id].position if second.view.actors.has(id) else Vector3.INF
 	check(remote.distance_to(at) < 0.12, "remote interpolated position %s converges to server %s" % [remote, at])
 	check(first.ack > 0 and first.sequence - first.ack < 30, "client acknowledges current command stream")
+
+
+func _sees_crossbow_ball(client: Session, id: int) -> bool:
+	var ball := client.view.projectiles.get(id) as MeshInstance3D
+	return ball != null and ball.mesh is SphereMesh and is_equal_approx(ball.mesh.radius, Arena.CROSSBOW_RADIUS)
 
 
 func _health(server: Session, first: Session, second: Session, id: int, amount: int) -> void:
