@@ -22,6 +22,7 @@ var receiver_mesh: MeshInstance3D
 var models: Dictionary[int, Node3D] = {}
 var attack_time := 0.0
 var attack_weapon := 0
+var reloading := false
 var flash: MeshInstance3D
 
 
@@ -68,6 +69,8 @@ func select(weapon: int) -> void:
 	selected = weapon
 	if weapon < 1 or weapon > BOW:
 		return
+	reloading = false
+	_reset_pose()
 	muzzle.position = muzzle_offset(weapon)
 	if not models.has(weapon):
 		var model: Node3D
@@ -99,7 +102,24 @@ func select(weapon: int) -> void:
 		barrel.size = Vector3(0.048, 0.022, 0.20)
 
 
+func set_reloading(active: bool) -> void:
+	if reloading == active:
+		return
+	reloading = active
+	_reset_pose()
+	if reloading:
+		visual.position.y = -0.55 if get_parent() is Camera3D else -0.35
+
+
+func _reset_pose() -> void:
+	set_process(false)
+	flash.hide()
+	visual.transform = Transform3D.IDENTITY
+
+
 func play_attack(weapon: int) -> void:
+	if reloading:
+		return
 	if weapon == CROSSBOW:
 		if not models.has(weapon):
 			select(weapon)
@@ -107,9 +127,7 @@ func play_attack(weapon: int) -> void:
 		animation.stop()
 		animation.play(&"Fire")
 		animation.advance(0.0)
-		flash.hide()
-		visual.transform = Transform3D.IDENTITY
-		set_process(false)
+		_reset_pose()
 		return
 	attack_weapon = weapon
 	attack_time = 0.0

@@ -6,13 +6,19 @@ const Motor = preload("res://game/motor.gd")
 const Command = preload("res://game/command.gd")
 const Link = preload("res://tests/udp_link.gd")
 const ArenaAudio = preload("res://game/arena_audio.gd")
+const Inventory = preload("res://game/inventory.gd")
 
 var axis := Vector2.ZERO
 var heading := 0.0
+var input_pitch := 0.0
 var jump := false
 var crouch := false
 var sprint := false
 var fire := 0
+var reload_press := false
+var unload_press := false
+var interact_press := false
+var inventory_action := Vector2i.ZERO
 var viewports: Array[SubViewport] = []
 var main_scene: PackedScene
 
@@ -186,6 +192,47 @@ func _run() -> void:
 	_health(server, first, second, second_id, Arena.MAX_HEALTH - Arena.DAMAGE[Arena.Attack.CROSSBOW])
 	check(saw_ball and saw_release and server.arena.next_effect == ball_id + 1,
 		"one crossbow press replicates a grey ball and the remote release through loss")
+	var crossbow := Arena.Attack.CROSSBOW
+	check(first.local_ammo(crossbow) == 0 and server.arena.actors[first_id].ammo[crossbow] == 0,
+		"the empty count reaches the shooter through packet loss")
+	one.weapon = crossbow
+	reload_press = true
+	var saw_reload := await _until(func():
+		return (first.local_reload_weapon() == crossbow and one.view_weapon.reloading
+			and second.view.weapons[first_id].reloading), 35)
+	check(saw_reload and first.local_ammo(crossbow) == 0,
+		"both clients lower the crossbow while an authoritative reload is in progress")
+	var reload_finished := await _until(func():
+		return (first.local_ammo(crossbow) == 1 and not one.view_weapon.reloading
+			and not second.view.weapons[first_id].reloading), 95)
+	check(reload_finished and server.arena.actors[first_id].ammo[crossbow] == 1,
+		"both clients raise the crossbow and the shooter's ammo count reaches one")
+	var ammo := Inventory.Ammo.BALL
+	var target_reserve: int = Inventory.STARTER_AMMO[ammo]
+	unload_press = true
+	var unloaded := await _until(func():
+		return first.local_ammo(crossbow) == 0 and Inventory.count(first.local_inventory(), ammo) == target_reserve, 35)
+	check(unloaded, "unloading sends the round back to the inventory through packet loss")
+	if unloaded:
+		var dropped := server.arena.next_pickup
+		for box: Vector3i in first.local_inventory().values():
+			if box.x == ammo:
+				inventory_action = Vector2i(box.z, Inventory.DROP)
+				break
+		var appeared := await _until(func():
+			return (first.view.pickup_models.has(dropped) and second.view.pickup_models.has(dropped)
+				and Inventory.count(first.local_inventory(), ammo) == 0), 35)
+		check(appeared and server.arena.next_pickup == dropped + 1,
+			"one drop command creates one shared box and removes the inventory stack")
+		input_pitch = -0.78
+		interact_press = true
+		var collected := await _until(func():
+			return (not first.view.pickup_models.has(dropped) and not second.view.pickup_models.has(dropped)
+				and Inventory.count(first.local_inventory(), ammo) == target_reserve), 35)
+		check(collected and not server.arena.pickups.has(dropped),
+			"collecting the shared box restores the stack and removes it for both clients")
+		input_pitch = 0.0
+	one.weapon = Arena.Attack.REVOLVER
 	server.arena.actors[second_id].health = Arena.MAX_HEALTH
 	await frames(18)
 
@@ -221,6 +268,7 @@ func _run() -> void:
 		"a confirmed mob hit shows a red overlay on the lossy client without flashing its screen")
 	await frames(18)
 	check(mob_mesh.material_overlay == null, "the mob reverts to its normal appearance while still injured")
+	_health(server, first, second, -1, 50)
 	fire = Arena.Attack.SHOTGUN
 	var saw_projectile := [false, false]
 	for i in range(45):
@@ -358,7 +406,7 @@ func _check_large_snapshot(server: Session, client: Session) -> void:
 	for id in 96:
 		var at := Vector3(rng.randf(), rng.randf(), rng.randf()) * 40.0
 		shots[1000 + id] = [at, Vector3.ZERO, tick, Vector3.FORWARD, Arena.Attack.REVOLVER]
-	var state := [server.latest_rows, shots, {}, [], server.arena.mission.state()]
+	var state := [server.latest_rows, shots, {}, [], server.arena.mission.state(), server.arena.pickups]
 	check(var_to_bytes(state).compress(FileAccess.COMPRESSION_DEFLATE).size() > Session.SNAPSHOT_PART_BYTES,
 		"the projectile snapshot exceeds one packet")
 	server.set_physics_process(false)
@@ -485,8 +533,13 @@ func _until(predicate: Callable, ticks: int) -> bool:
 
 
 func _input_command(seq: int) -> PackedFloat32Array:
-	var result := Command.make(seq, axis, heading, 0.0, jump, fire, false, crouch, 0, sprint)
+	var result := Command.make(seq, axis, heading, input_pitch, jump, fire, false, crouch, 0, sprint,
+		reload_press, unload_press, interact_press, inventory_action)
 	fire = 0
+	reload_press = false
+	unload_press = false
+	interact_press = false
+	inventory_action = Vector2i.ZERO
 	return result
 
 

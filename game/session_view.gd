@@ -6,6 +6,7 @@ const Arena = preload("res://game/arena.gd")
 const CombatArt = preload("res://game/combat_art.gd")
 const MobArt = preload("res://game/mob_art.gd")
 const ArenaAudio = preload("res://game/arena_audio.gd")
+const AmmoArt = preload("res://game/ammo_art.gd")
 
 const TICKS_PER_SECOND := 60.0
 const INTERPOLATION_TICKS := 6.0
@@ -28,6 +29,7 @@ var projectiles := {}
 var projectile_samples := {}
 var projectile_ends := {}
 var traces := {}
+var pickup_models: Dictionary[int, Node3D] = {}
 var audio: ArenaAudio
 var local_position := Vector3.ZERO
 var local_velocity := Vector3.ZERO
@@ -238,7 +240,7 @@ func push(tick: int, own: int, roster: Dictionary, rows: Dictionary, shots: Dict
 		var speed := Motor.horizontal(row[0][1]).length()
 		var grounded := bool(int(row[0][3]) & Motor.GROUNDED_STATE)
 		poses[id] = [row[0][0], row[1], row[2], crouch, row[3] > 0, row[5], row[4], row[6], speed, row[7],
-			row[9], grounded, kind != Arena.Kind.PLAYER, row[11]]
+			row[9], grounded, kind != Arena.Kind.PLAYER, row[11], row[13], row[14]]
 	for id in actors:
 		if not poses.has(id):
 			weapons.erase(id)
@@ -374,12 +376,13 @@ func _process(delta: float) -> void:
 			if held:
 				held.show()
 				held.select(a[6])
+				held.set_reloading(a[14] > 0 and a[14] > clock)
 				held.rotation.x = lerpf(a[2], b[2], weight)
 				held.position.y = Motor.EYE.y - crouch * Motor.EYE_DROP
 				if a[7] >= 0 and a[7] != seen_shot.get(id, -1) and a[7] <= clock:
 					seen_shot[id] = a[7]
-					if clock - a[7] < 12.0:
-						held.play_attack(a[6])
+					if clock - a[7] < 12.0 and a[15] == a[6]:
+						held.play_attack(a[15])
 			var hull := actor.get_node("Hull") as MeshInstance3D
 			hull.rotation = Vector3.ZERO
 			hull.scale.y = 1.0 - crouch * Motor.HEIGHT_CHANGE / Motor.STANDING_HEIGHT
@@ -435,6 +438,31 @@ func _prune(nodes: Dictionary, present: Dictionary) -> void:
 			if nodes[id]:
 				nodes[id].queue_free()
 			nodes.erase(id)
+
+
+func show_pickups(items: Dictionary) -> void:
+	_prune(pickup_models, items)
+	for id in items:
+		if pickup_models.has(id):
+			continue
+		var pickup: Array = items[id]
+		var color: Color = AmmoArt.COLORS[pickup[1]]
+		var model := Node3D.new()
+		add_child(model)
+		model.global_position = pickup[0]
+		pickup_models[id] = model
+		var box := BoxMesh.new()
+		box.size = Vector3(0.42, 0.19, 0.26)
+		_mesh(box, color.darkened(0.60), model)
+		var lid := BoxMesh.new()
+		lid.size = Vector3(0.44, 0.035, 0.28)
+		_mesh(lid, color, model).position.y = 0.08
+		var icon := Sprite3D.new()
+		icon.texture = AmmoArt.ICONS[pickup[1]]
+		icon.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		icon.pixel_size = 0.003
+		icon.position.y = 0.21
+		model.add_child(icon)
 
 
 func _crossbow_ball() -> MeshInstance3D:

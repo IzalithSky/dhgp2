@@ -33,6 +33,7 @@ var snapshot_part := 0
 var snapshot_bytes := PackedByteArray()
 var pending_snapshot: Array = []
 var latest_rows := {}
+var latest_pickups := {}
 var connect_time := 0.0
 var leave_time := 0.0
 var mission_state := {}
@@ -117,6 +118,7 @@ func stop(reason := "") -> void:
 	history.clear()
 	pending_snapshot.clear()
 	latest_rows.clear()
+	latest_pickups.clear()
 	mission_state.clear()
 	ended.emit(reason)
 
@@ -223,6 +225,8 @@ func snapshot(tick: int, acknowledged: int, raw_size: int, part: int, last: bool
 	view.push(tick, own, roster, payload[0], payload[1], payload[2])
 	view.audio.receive(payload[3], own)
 	_show_objectives(payload[4])
+	latest_pickups = payload[5]
+	view.show_pickups(latest_pickups)
 
 
 func _physics_process(delta: float) -> void:
@@ -323,19 +327,23 @@ func _publish() -> void:
 		var actor := arena.actors[id]
 		var draw_until := actor.nav.windup_until if actor.kind == Arena.Kind.RANGED_AI and actor.nav else -1
 		rows[id] = [actor.motor.save_state(), actor.yaw, actor.pitch, actor.health, actor.weapon, actor.life,
-			actor.shot_tick, actor.death, actor.damage_from, actor.damage_tick, actor.kind, draw_until]
+			actor.shot_tick, actor.death, actor.damage_from, actor.damage_tick, actor.kind, draw_until,
+			actor.ammo.duplicate(), actor.reload_until, actor.shot_weapon]
+		if actor.inventory:
+			rows[id].append(actor.inventory.stacks.duplicate())
 	var shots := {}
 	for id in arena.projectiles:
 		var shot := arena.projectiles[id]
 		shots[id] = [shot.position, shot.origin, shot.birth_tick, shot.velocity.normalized(), shot.weapon]
 	var objectives := arena.mission.state() if arena.mission else {}
 	if mode == Mode.HOST or mode == Mode.DEDICATED:
-		_send_snapshot([rows, shots, arena.traces, arena.sound_events, objectives])
+		_send_snapshot([rows, shots, arena.traces, arena.sound_events, objectives, arena.pickups])
 	if view:
 		latest_rows = rows
 		view.push(arena.tick_number, own, roster, rows, shots, arena.traces)
 		view.audio.receive(arena.sound_events, own)
 		_show_objectives(objectives)
+		view.show_pickups(arena.pickups)
 
 
 func _send_snapshot(state: Array) -> void:
@@ -387,6 +395,41 @@ func local_death() -> Array:
 
 func local_speed() -> float:
 	return Motor.horizontal(_local_motor().velocity).length()
+
+
+func local_ammo(weapon: int) -> int:
+	if mode == Mode.CLIENT:
+		return latest_rows[own][12][weapon] if latest_rows.has(own) else Arena.AMMO_CAPACITY[weapon]
+	return arena.actors[own].ammo[weapon]
+
+
+func local_inventory() -> Dictionary:
+	if mode == Mode.CLIENT:
+		return latest_rows[own][15] if latest_rows.has(own) else {}
+	return arena.actors[own].inventory.stacks
+
+
+func aimed_pickup(yaw: float, pitch: float) -> Array:
+	var items: Dictionary = latest_pickups if mode == Mode.CLIENT else arena.pickups
+	var id := Arena.pickup_target(items, camera_position(), Arena.aim(yaw, pitch),
+		arena.get_world_3d().direct_space_state)
+	return items.get(id, [])
+
+
+func local_reload_weapon() -> int:
+	if mode == Mode.CLIENT:
+		var row: Array = latest_rows.get(own, [])
+		return row[4] if not row.is_empty() and row[13] > 0 else Arena.Attack.NONE
+	var actor := arena.actors[own]
+	return actor.weapon if actor.reload_until > 0 else Arena.Attack.NONE
+
+
+func local_shot() -> Vector2i:
+	if mode == Mode.CLIENT:
+		var row: Array = latest_rows.get(own, [])
+		return Vector2i(row[6], row[14]) if not row.is_empty() else Vector2i(-1, Arena.Attack.NONE)
+	var actor := arena.actors[own]
+	return Vector2i(actor.shot_tick, actor.shot_weapon)
 
 
 func _local_motor() -> Motor:

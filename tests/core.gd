@@ -8,6 +8,7 @@ const Map = preload("res://game/test_map.gd")
 const Main = preload("res://ui/main.tscn")
 const Command = preload("res://game/command.gd")
 const Weapon = preload("res://game/weapon.gd")
+const Inventory = preload("res://game/inventory.gd")
 const ViewSettings = preload("res://ui/view_settings.gd")
 const Bindings = preload("res://ui/bindings.gd")
 
@@ -33,6 +34,10 @@ func _run() -> void:
 	_spawn_presentation()
 	_camera_effects()
 	await _combat()
+	_mob_damage()
+	_inventory_grid()
+	await _reloads()
+	await _ground_ammo()
 	await _mob_windups()
 	await _carmick_mission()
 	await _carmick_navigation()
@@ -831,8 +836,10 @@ func _command_stream() -> void:
 	world.submit(3, Command.make(61, Vector2.ZERO, 0, 0, false, Arena.Attack.BOW))
 	world.submit(3, Command.make(61, Vector2.ZERO, NAN, 0, false, 0))
 	world.submit(3, Command.make(61, Vector2.ZERO, 0, 0, false, 0, false, false, Arena.Attack.BOW))
+	world.submit(3, Command.make(61, Vector2.ZERO, 0, 0, false, 0, false, false, 0, false,
+		false, false, false, Vector2i(1, Inventory.CELLS)))
 	world.submit(3, Command.make(1000000, Vector2.ZERO, 0, 0, false, 1))
-	check(actor.pending.size() == before, "invalid fire, angles, selection and future sequence are rejected")
+	check(actor.pending.size() == before, "invalid fire, angles, selection, inventory cell and future sequence are rejected")
 
 	for seq in range(61, 91):
 		world.submit(3, Command.make(seq, Vector2.UP, 0, 0, false, 1 if seq == 61 else 0))
@@ -906,13 +913,13 @@ func _spawn_presentation() -> void:
 	var old := Vector3(5, 0.85, 5)
 	var spawn := Vector3(-7, 0.85, -5)
 	var death := [[old, Vector3.ZERO, Vector3.UP, 0], 0.0, 0.0, 0, Arena.Attack.REVOLVER, 1, -1,
-		[28, 0.0, 0.0], Vector3.ZERO, 28, Arena.Kind.MELEE_AI, -1]
+		[28, 0.0, 0.0], Vector3.ZERO, 28, Arena.Kind.MELEE_AI, -1, PackedInt32Array(), 0, Arena.Attack.NONE]
 	var before := death.duplicate()
 	before[3] = Arena.MAX_HEALTH
 	before[7] = []
 	before[9] = -1
 	var respawn := [[spawn, Vector3.ZERO, Vector3.UP, 0], 0.0, 0.0, Arena.MAX_HEALTH, Arena.Attack.REVOLVER, 2, -1,
-		[], Vector3.ZERO, -1, Arena.Kind.PLAYER, -1]
+		[], Vector3.ZERO, -1, Arena.Kind.PLAYER, -1, PackedInt32Array(), 0, Arena.Attack.NONE]
 	# The player's death snapshot is missing while the mob's death is received.
 	view.push(60, 1, roster, {2: before, -1: death}, {}, {})
 	view.push(63, 1, roster, {2: respawn, -1: respawn}, {}, {})
@@ -988,6 +995,8 @@ func _combat() -> void:
 	world.tick()
 	check(world.projectiles.size() == Arena.PELLET_COUNT and target.health == 72,
 		"one shotgun press spawns a full volley before damage")
+	check(shooter.ammo[Arena.Attack.SHOTGUN] == Arena.AMMO_CAPACITY[Arena.Attack.SHOTGUN] - 1,
+		"the entire shotgun volley spends one shell")
 	var directions := {}
 	for pellet in world.projectiles.values():
 		check(is_equal_approx(pellet.velocity.length(), 265.0), "shotgun pellet uses its period muzzle speed")
@@ -1025,6 +1034,7 @@ func _combat() -> void:
 	# The crosshair just grazes the left-hand target, closer than the offset barrel.
 	target.motor.reset(Vector3(13.67, 0.87, 5.28))
 	target.health = Arena.MAX_HEALTH
+	shooter.ammo = PackedInt32Array(Arena.AMMO_CAPACITY)
 	for weapon in [Arena.Attack.REVOLVER, Arena.Attack.SHOTGUN, Arena.Attack.MELEE, Arena.Attack.CROSSBOW]:
 		var previous_health := target.health
 		var effect := world.next_effect
@@ -1040,6 +1050,7 @@ func _combat() -> void:
 	shooter.motor.reset(Vector3(19, 0.87, -15.95))
 	target.motor.reset(Vector3(19, 0.87, -18.0))
 	var protected_health := target.health
+	shooter.ammo = PackedInt32Array(Arena.AMMO_CAPACITY)
 	for weapon in [Arena.Attack.REVOLVER, Arena.Attack.SHOTGUN, Arena.Attack.MELEE, Arena.Attack.CROSSBOW]:
 		world.attack(1, weapon)
 		for i in range(5):
@@ -1083,6 +1094,158 @@ func _combat() -> void:
 	world.queue_free()
 
 
+func _mob_damage() -> void:
+	var arena := Arena.new()
+	root.add_child(arena)
+	var cases := {
+		Arena.Attack.REVOLVER: 2,
+		Arena.Attack.SHOTGUN: 4,
+		Arena.Attack.CROSSBOW: 1,
+	}
+	var id := -1
+	for kind in [Arena.Kind.MELEE_AI, Arena.Kind.RANGED_AI]:
+		for weapon in cases:
+			arena.add_actor(id, kind, Vector3(12 + id * 2, 0.87, 5))
+			var mob := arena.actors[id]
+			var hit := {"collider": mob.motor.solid_body, "position": mob.motor.position}
+			var pellets := Arena.PelletImpacts.new() if weapon == Arena.Attack.SHOTGUN else null
+			for index in cases[weapon]:
+				arena._impact(hit, weapon, 0, Vector3.BACK, pellets)
+				var lethal: bool = index + 1 == cases[weapon]
+				check((mob.health == 0) == lethal and (not mob.death.is_empty()) == lethal,
+					"mob kind %d, weapon %d, hit %d has the expected outcome" % [kind, weapon, index + 1])
+			id -= 1
+	arena.queue_free()
+
+
+func _inventory_grid() -> void:
+	var inventory := Inventory.new()
+	var shell := Inventory.Ammo.SHELL
+	var cartridge := Inventory.Ammo.CARTRIDGE
+	check(inventory.add(shell, 28) == 28 and inventory.stacks[0].y == 24 and inventory.stacks[2].y == 4,
+		"shells stack to the limit and the remainder occupies another two-cell box")
+	check(Inventory.anchor_at(inventory.stacks, 1) == 0 and Inventory.anchor_at(inventory.stacks, 3) == 2,
+		"both cells of each box refer to the same anchor")
+	inventory.move_box(2, 9)
+	check(inventory.stacks.has(2) and not inventory.stacks.has(9), "a box cannot wrap across rows")
+	inventory.add(cartridge, 1)
+	inventory.move_box(2, 3)
+	check(inventory.stacks.has(2) and not inventory.stacks.has(3), "a box cannot overlap another ammo type")
+	var stack_id := inventory.stacks[2].z
+	inventory.move_box(2, 11)
+	check(Inventory.slot_of(inventory.stacks, stack_id) == 11, "moving a box preserves its stack ID")
+	inventory.take(shell, 6)
+	inventory.move_box(11, 1)
+	check(not inventory.stacks.has(11) and inventory.stacks[0].y == 22,
+		"placing matching ammo on either cell combines their counts")
+
+
+func _reloads() -> void:
+	var arena := Arena.new()
+	root.add_child(arena)
+	arena.add_actor(1, Arena.Kind.PLAYER, Vector3(14, 0.87, 6))
+	await frames(2)
+	var actor := arena.actors[1]
+	var revolver := Arena.Attack.REVOLVER
+	var crossbow := Arena.Attack.CROSSBOW
+	var melee := Arena.Attack.MELEE
+	var send := func(seq: int, selected: int, fire: int, reload_press: bool, unload_press := false):
+		var input := Command.make(seq, Vector2.ZERO, 0.0, 0.0, false, fire, false, false,
+			selected, false, reload_press, unload_press)
+		arena.submit(1, input)
+		arena.submit(1, input)
+		arena.tick()
+
+	send.call(1, revolver, Arena.Attack.NONE, true)
+	check(actor.reload_until == 0, "reloading a full weapon leaves it ready")
+	send.call(2, crossbow, crossbow, false)
+	var effect := arena.next_effect
+	var shot_tick := actor.shot_tick
+	send.call(3, crossbow, crossbow, false)
+	check(effect == 2 and arena.next_effect == effect and actor.shot_tick == shot_tick
+		and actor.ammo[crossbow] == 0 and actor.ammo[revolver] == Arena.AMMO_CAPACITY[revolver],
+		"the one-shot crossbow stays empty after a dry press and other weapons retain their ammo")
+
+	send.call(4, crossbow, crossbow, true)
+	var deadline := actor.reload_until
+	check(deadline == arena.tick_number + Arena.RELOAD_TICKS[crossbow] and arena.next_effect == effect,
+		"reload starts a full tick duration and blocks fire on the same tick")
+	send.call(5, crossbow, crossbow, true)
+	while arena.tick_number < deadline - 1:
+		arena.tick()
+	check(actor.reload_until == deadline and actor.ammo[crossbow] == 0 and arena.next_effect == effect,
+		"another press neither fires nor extends a reload")
+	send.call(6, crossbow, crossbow, false)
+	check(actor.reload_until == 0 and arena.next_effect == effect + 1 and actor.ammo[crossbow] == 0,
+		"the weapon can fire on its reload completion tick")
+
+	send.call(7, crossbow, Arena.Attack.NONE, true)
+	send.call(8, melee, melee, true)
+	check(actor.reload_until == 0 and actor.ammo[crossbow] == 0 and arena.next_effect == effect + 2,
+		"switching cancels the unfinished reload and melee still swings")
+	send.call(9, crossbow, Arena.Attack.NONE, true)
+	check(actor.reload_until > arena.tick_number, "switching back allows another reload")
+	var life := actor.life
+	arena._eliminate(actor)
+	check(actor.reload_until == 0, "death clears the active reload")
+	for i in Arena.RESPAWN_TICKS:
+		arena.tick()
+	check(actor.life == life + 1 and actor.ammo == PackedInt32Array(Arena.AMMO_CAPACITY),
+		"respawning restores every weapon's loaded ammo")
+	actor.inventory.stacks.clear()
+	var shell := Inventory.Ammo.SHELL
+	actor.inventory.add(shell, Inventory.STACK_LIMIT[shell] * (Inventory.CELLS >> 1))
+	send.call(10, crossbow, Arena.Attack.NONE, false, true)
+	check(actor.ammo[crossbow] == 1 and Inventory.count(actor.inventory.stacks, Inventory.Ammo.BALL) == 0,
+		"an unload with no room keeps the rounds in the weapon")
+	actor.inventory.stacks.clear()
+	actor.ammo[revolver] = 0
+	send.call(11, revolver, Arena.Attack.NONE, true)
+	check(actor.reload_until == 0, "a gun cannot start a reload with no compatible rounds")
+	var cartridge := Inventory.Ammo.CARTRIDGE
+	actor.inventory.add(cartridge, 2)
+	send.call(12, revolver, Arena.Attack.NONE, true)
+	for i in Arena.RELOAD_TICKS[revolver]:
+		arena.tick()
+	check(actor.ammo[revolver] == 2 and Inventory.count(actor.inventory.stacks, cartridge) == 0,
+		"a reload uses the remaining inventory ammo even when it cannot fill the weapon")
+	arena.queue_free()
+
+
+func _ground_ammo() -> void:
+	var arena := Arena.new()
+	root.add_child(arena)
+	arena.add_actor(1, Arena.Kind.PLAYER, Vector3(19, 0.87, -15.95))
+	await frames(2)
+	arena.tick()
+	check(arena.pickups.size() == 6, "the Test Arena places two sets of ammo boxes")
+	arena.pickups.clear()
+	var actor := arena.actors[1]
+	var ammo := Inventory.Ammo.BALL
+	var blocked := Vector3(19, 0.1, -17.8)
+	var box_id := arena.next_pickup
+	arena._add_pickup(blocked, ammo, 4)
+	var pitch := actor.motor.eye_position().direction_to(blocked).angle_to(Vector3.FORWARD)
+	arena.submit(1, Command.make(1, Vector2.ZERO, 0.0, -pitch, false, 0, false, false, 0, false, false, false, true))
+	arena.tick()
+	check(arena.pickups.get(box_id, [null, null, 0])[2] == 4, "cover blocks interaction with an aimed ammo box in reach")
+
+	var open := Vector3(14, 0.1, 4)
+	actor.motor.reset(Vector3(14, 0.87, 6))
+	arena.pickups[box_id] = [open, ammo, 4]
+	actor.inventory.stacks.clear()
+	actor.inventory.add(ammo, Inventory.STACK_LIMIT[ammo] - 2)
+	var shell := Inventory.Ammo.SHELL
+	actor.inventory.add(shell, Inventory.STACK_LIMIT[shell] * ((Inventory.CELLS >> 1) - 1))
+	pitch = actor.motor.eye_position().direction_to(open).angle_to(Vector3.FORWARD)
+	arena.submit(1, Command.make(2, Vector2.ZERO, 0.0, -pitch, false, 0, false, false, 0, false, false, false, true))
+	arena.tick()
+	check(Inventory.count(actor.inventory.stacks, ammo) == Inventory.STACK_LIMIT[ammo]
+		and arena.pickups.get(box_id, [null, null, 0])[2] == 2,
+		"a partial pickup fills its stack and leaves the overflow on the ground")
+	arena.queue_free()
+
+
 func _menus() -> void:
 	var legacy := ConfigFile.new()
 	legacy.set_value("bindings", "jump", KEY_SPACE)
@@ -1095,6 +1258,7 @@ func _menus() -> void:
 	root.add_child(ui)
 	check(ui.find_child("Exit", true, false) != null, "main menu has Exit Game")
 	check(ui.bindings.values.jump == [KEY_SPACE, -MOUSE_BUTTON_WHEEL_DOWN], "older bindings gain the default alternate")
+	check(ui.bindings.values.reload == [KEY_R, 0], "older bindings gain the default reload key")
 	_press(ui, "KeyBindings")
 	_press(ui, "forward2")
 	var key := InputEventKey.new()

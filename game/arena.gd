@@ -4,6 +4,7 @@ const Motor = preload("res://game/motor.gd")
 const Map = preload("res://game/test_map.gd")
 const Weapon = preload("res://game/weapon.gd")
 const Command = preload("res://game/command.gd")
+const Inventory = preload("res://game/inventory.gd")
 const AlderLanding = preload("res://game/maps/alder_landing.gd")
 const CarmickMission = preload("res://game/maps/carmick_mission.gd")
 const Mob = preload("res://game/mob.gd")
@@ -19,6 +20,15 @@ const CARMICK_SPAWNS := [
 	Vector3(-21, 2.37, 4), Vector3(-18.5, 2.37, 4), Vector3(-21, 2.37, 0), Vector3(-18.5, 2.37, 0),
 ]
 const DAMAGE := [0, 28, 6, 22, 32, 36]
+const MOB_DAMAGE := {Attack.REVOLVER: 50, Attack.SHOTGUN: 25, Attack.CROSSBOW: 100}
+const AMMO_CAPACITY := [0, 6, 2, 0, 1, 0]
+const AMMO_TYPE := [Inventory.Ammo.NONE, Inventory.Ammo.CARTRIDGE, Inventory.Ammo.SHELL,
+	Inventory.Ammo.NONE, Inventory.Ammo.BALL, Inventory.Ammo.NONE]
+const RELOAD_TICKS := [0, 90, 108, 0, 60, 0]
+const PICKUP_REACH := 3.0
+const PICKUP_AIM := 0.89
+const PICKUP_HEIGHT := 0.10
+const MAX_PICKUPS := 256
 const PELLET_COUNT := 6
 const PELLET_ANGLE := deg_to_rad(2.2)
 const REVOLVER_SPEED := 225.0
@@ -74,9 +84,13 @@ class Actor:
 	var death: Array = []
 	var next_attack := 0
 	var shot_tick := -1
+	var shot_weapon := Attack.NONE
 	var yaw := 0.0
 	var pitch := 0.0
 	var weapon := Attack.REVOLVER
+	var ammo := PackedInt32Array()
+	var inventory: Inventory
+	var reload_until := 0
 	var nav: Mob
 
 
@@ -103,6 +117,9 @@ class Projectile:
 
 var actors: Dictionary[int, Actor] = {}
 var projectiles: Dictionary[int, Projectile] = {}
+var pickups: Dictionary[int, Array] = {}
+var next_pickup := 1
+var supplies_placed := false
 var traces := {}
 var tick_number := 0
 var next_effect := 1
@@ -182,7 +199,9 @@ func add_actor(id: int, kind: int, spawn: Vector3) -> void:
 	actor.spawn = spawn
 	actor.kind = kind
 	actor.last_command_tick = tick_number
-	if kind == Kind.RANGED_AI:
+	if kind == Kind.PLAYER:
+		actor.inventory = Inventory.new()
+	elif kind == Kind.RANGED_AI:
 		actor.weapon = Attack.BOW
 	elif kind == Kind.MELEE_AI:
 		actor.weapon = Attack.MELEE
@@ -210,7 +229,12 @@ func _try_spawn(actor: Actor) -> bool:
 	actor.life += 1
 	actor.death = []
 	actor.shot_tick = -1
-	if actor.kind != Kind.PLAYER:
+	actor.shot_weapon = Attack.NONE
+	actor.reload_until = 0
+	if actor.kind == Kind.PLAYER:
+		actor.ammo = PackedInt32Array(AMMO_CAPACITY)
+		actor.inventory.reset()
+	else:
 		actor.nav = Mob.new()
 		actor.nav.motor = actor.motor
 		actor.nav.profile_paths = profile_mob_paths
@@ -257,6 +281,9 @@ func submit(id: int, batch: PackedFloat32Array) -> void:
 
 func tick() -> void:
 	tick_number += 1
+	if not supplies_placed:
+		supplies_placed = true
+		_place_supplies()
 	while not sound_events.is_empty() and tick_number - sound_events.front()[1] >= SOUND_HISTORY_TICKS:
 		sound_events.pop_front()
 	if mission and mission.phase >= CarmickMission.Phase.VICTORY:
@@ -340,6 +367,11 @@ func _carmick_spawn_position(near: Vector3) -> Vector3:
 
 
 func _player_tick(id: int, actor: Actor) -> void:
+	if actor.reload_until > 0 and tick_number >= actor.reload_until:
+		var weapon := actor.weapon
+		var needed: int = AMMO_CAPACITY[weapon] - actor.ammo[weapon]
+		actor.ammo[weapon] += actor.inventory.take(AMMO_TYPE[weapon], needed)
+		actor.reload_until = 0
 	var seq := actor.ack + 1
 	if actor.newest - actor.ack > Command.HISTORY:
 		# One simulation step per tick means a burst would otherwise add
@@ -350,7 +382,8 @@ func _player_tick(id: int, actor: Actor) -> void:
 			if key >= seq or key <= actor.newest - Command.HISTORY:
 				continue
 			var queued: PackedFloat32Array = actor.pending[key]
-			if queued[Command.ATTACK] != Attack.NONE or int(queued[5]) & Command.JUMP_PRESSED:
+			if queued[Command.ATTACK] != Attack.NONE or queued[Command.ITEM] > 0 \
+					or int(queued[5]) & Command.PRESSED_ACTIONS:
 				seq = key
 		for stale in actor.pending.keys():
 			if stale < seq:
@@ -373,10 +406,136 @@ func _player_tick(id: int, actor: Actor) -> void:
 		actor.yaw = command[3]
 		actor.pitch = command[4]
 		actor.motor.apply_command(command, pad)
-		var selected := (int(command[5]) >> Command.WEAPON_SHIFT) & Command.WEAPON_MASK
+		var buttons := int(command[5])
+		var selected := (buttons >> Command.WEAPON_SHIFT) & Command.WEAPON_MASK
 		if selected != Attack.NONE:
-			actor.weapon = selected as Attack
+			_select_weapon(actor, selected)
+		if buttons & Command.INTERACT_PRESSED:
+			_collect_ammo(actor)
+		if command[Command.ITEM] > 0:
+			_inventory_action(actor, int(command[Command.ITEM]), int(command[Command.DESTINATION]))
+		if buttons & Command.UNLOAD_PRESSED:
+			_unload(actor)
+		elif buttons & Command.RELOAD_PRESSED:
+			_begin_reload(actor)
 		attack(id, int(command[Command.ATTACK]))
+
+
+func _select_weapon(actor: Actor, weapon: int) -> void:
+	if actor.weapon != weapon:
+		actor.weapon = weapon as Attack
+		actor.reload_until = 0
+
+
+func _begin_reload(actor: Actor) -> void:
+	var weapon := actor.weapon
+	if actor.reload_until == 0 and actor.ammo[weapon] < AMMO_CAPACITY[weapon] \
+			and Inventory.count(actor.inventory.stacks, AMMO_TYPE[weapon]) > 0:
+		actor.reload_until = tick_number + RELOAD_TICKS[weapon]
+
+
+func _unload(actor: Actor) -> void:
+	var weapon := actor.weapon
+	var rounds := actor.ammo[weapon]
+	var ammo: int = AMMO_TYPE[weapon]
+	if rounds == 0 or Inventory.room_for(actor.inventory.stacks, ammo) < rounds:
+		return
+	actor.inventory.add(ammo, rounds)
+	actor.ammo[weapon] = 0
+	actor.reload_until = 0
+
+
+func _place_supplies() -> void:
+	var sites := Map.AMMO_SITES if map_id == MapId.TEST else player_spawns(map_id)
+	for site: Vector3 in sites:
+		for ammo in range(Inventory.Ammo.CARTRIDGE, Inventory.NAMES.size()):
+			var offset := Vector3(float(ammo - Inventory.Ammo.SHELL) * 1.05, 0, 0)
+			var ground := _ammo_floor(to_global(site + offset), 2.3)
+			if ground != Vector3.INF:
+				_add_pickup(ground, ammo, Inventory.STACK_LIMIT[ammo])
+
+
+func _ammo_floor(from: Vector3, depth: float) -> Vector3:
+	var ray := PhysicsRayQueryParameters3D.create(from, from + Vector3.DOWN * depth, Motor.WORLD_LAYER)
+	var hit := get_world_3d().direct_space_state.intersect_ray(ray)
+	if hit.is_empty() or hit.normal.y < Motor.WALKABLE:
+		return Vector3.INF
+	return hit.position + Vector3.UP * PICKUP_HEIGHT
+
+
+func _add_pickup(at: Vector3, ammo: int, rounds: int) -> void:
+	pickups[next_pickup] = [at, ammo, rounds]
+	next_pickup += 1
+
+
+static func pickup_target(items: Dictionary, eye: Vector3, direction: Vector3, space: PhysicsDirectSpaceState3D) -> int:
+	var best := 0
+	var best_score := INF
+	for id in items:
+		var at: Vector3 = items[id][0]
+		var offset := at - eye
+		var distance := offset.length()
+		if distance > PICKUP_REACH or distance < 0.001:
+			continue
+		var alignment := direction.dot(offset / distance)
+		var score := (1.0 - alignment) * PICKUP_REACH + distance * 0.15
+		if alignment < PICKUP_AIM or score >= best_score:
+			continue
+		var ray := PhysicsRayQueryParameters3D.create(eye, at, Motor.WORLD_LAYER)
+		if space.intersect_ray(ray).is_empty():
+			best = id
+			best_score = score
+	return best
+
+
+func _collect_ammo(actor: Actor) -> void:
+	var id := pickup_target(pickups, actor.motor.eye_position(), aim(actor.yaw, actor.pitch),
+		get_world_3d().direct_space_state)
+	if id == 0:
+		return
+	var pickup := pickups[id]
+	var remaining: int = pickup[2] - actor.inventory.add(pickup[1], pickup[2])
+	if remaining == 0:
+		pickups.erase(id)
+	elif remaining != pickup[2]:
+		pickups[id] = [pickup[0], pickup[1], remaining]
+
+
+func _inventory_action(actor: Actor, stack_id: int, destination: int) -> void:
+	var slot := Inventory.slot_of(actor.inventory.stacks, stack_id)
+	if slot < 0:
+		return
+	if destination != Inventory.DROP:
+		actor.inventory.move_box(slot, destination)
+	elif pickups.size() < MAX_PICKUPS:
+		var ground := _drop_position(actor)
+		if ground != Vector3.INF:
+			var box := actor.inventory.stacks[slot]
+			_add_pickup(ground, box.x, box.y)
+			actor.inventory.stacks.erase(slot)
+
+
+func _drop_position(actor: Actor) -> Vector3:
+	var eye := actor.motor.eye_position()
+	var forward := aim(actor.yaw, 0.0)
+	var space := get_world_3d().direct_space_state
+	for angle in [0.0, -0.55, 0.55, -1.05, 1.05]:
+		var end := eye + forward.rotated(Vector3.UP, angle) * 1.35
+		var ground := _ammo_floor(end, 2.4)
+		if ground == Vector3.INF:
+			continue
+		var ray := PhysicsRayQueryParameters3D.create(eye, ground, Motor.WORLD_LAYER)
+		if not space.intersect_ray(ray).is_empty():
+			continue
+		var occupied := false
+		for pickup in pickups.values():
+			var at: Vector3 = pickup[0]
+			if at.distance_squared_to(ground) < 0.30 ** 2:
+				occupied = true
+				break
+		if not occupied:
+			return ground
+	return Vector3.INF
 
 
 func _mob_tick(id: int, actor: Actor) -> void:
@@ -604,6 +763,7 @@ func _mob_archer_tick(id: int, actor: Actor, target: Actor) -> bool:
 			nav.windup_until = tick_number + BOW_WINDUP_TICKS
 		elif tick_number >= nav.windup_until and projectiles.size() < MAX_PROJECTILES:
 			actor.shot_tick = tick_number
+			actor.shot_weapon = Attack.BOW
 			_fire_projectiles(id, Attack.BOW, muzzle, direction)
 			actor.next_attack = tick_number + RANGED_COOLDOWN_TICKS
 			nav.windup_until = 0
@@ -770,16 +930,22 @@ func attack(id: int, weapon: int) -> void:
 	if weapon == Attack.NONE or not actors.has(id) or actors[id].health <= 0:
 		return
 	var actor := actors[id]
+	_select_weapon(actor, weapon)
+	var uses_ammo: bool = actor.kind == Kind.PLAYER and AMMO_CAPACITY[weapon] > 0
+	if uses_ammo and (actor.reload_until > 0 or actor.ammo[weapon] == 0):
+		return
 	var trace := _attack_trace(id, actor, weapon)
 	if weapon == Attack.MELEE:
 		_swing(id, trace)
 		return
-	actor.weapon = weapon as Attack
-	actor.shot_tick = tick_number
 	var direction := trace.muzzle.direction_to(trace.end)
 	if direction.is_zero_approx():
 		direction = aim(actor.yaw, actor.pitch)
-	_fire_projectiles(id, weapon, trace.muzzle, direction)
+	if _fire_projectiles(id, weapon, trace.muzzle, direction):
+		actor.shot_tick = tick_number
+		actor.shot_weapon = weapon as Attack
+		if uses_ammo:
+			actor.ammo[weapon] -= 1
 
 
 func _attack_trace(id: int, actor: Actor, weapon: int) -> AttackTrace:
@@ -815,6 +981,7 @@ func _attack_trace(id: int, actor: Actor, weapon: int) -> AttackTrace:
 func _swing(id: int, trace: AttackTrace) -> void:
 	actors[id].weapon = Attack.MELEE
 	actors[id].shot_tick = tick_number
+	actors[id].shot_weapon = Attack.MELEE
 	_sound(Cue.SWING, trace.muzzle, id)
 	if not trace.hit.is_empty():
 		_impact(trace.hit, Attack.MELEE, id, trace.end.direction_to(trace.muzzle))
@@ -822,10 +989,10 @@ func _swing(id: int, trace: AttackTrace) -> void:
 	next_effect += 1
 
 
-func _fire_projectiles(source: int, weapon: int, muzzle: Vector3, direction: Vector3) -> void:
+func _fire_projectiles(source: int, weapon: int, muzzle: Vector3, direction: Vector3) -> bool:
 	var count := PELLET_COUNT if weapon == Attack.SHOTGUN else 1
 	if projectiles.size() + count > MAX_PROJECTILES:
-		return
+		return false
 	_sound(ATTACK_CUES[weapon], muzzle, source)
 	var pellet_impacts := PelletImpacts.new() if count > 1 else null
 	var speed: float = PROJECTILE_SPEED[weapon]
@@ -849,6 +1016,7 @@ func _fire_projectiles(source: int, weapon: int, muzzle: Vector3, direction: Vec
 		shot.pellet_impacts = pellet_impacts
 		projectiles[next_effect] = shot
 		next_effect += 1
+	return true
 
 
 func _step_projectile(id: int, shot: Projectile) -> void:
@@ -959,7 +1127,10 @@ func _damage_hit(hit: Dictionary, weapon: int, attacker := 0, damage_from := Vec
 	var target := actors[id]
 	if target.health <= 0:
 		return id
-	target.health = maxi(0, target.health - DAMAGE[weapon])
+	var damage: int = DAMAGE[weapon]
+	if target.kind != Kind.PLAYER:
+		damage = MOB_DAMAGE.get(weapon, damage)
+	target.health = maxi(0, target.health - damage)
 	target.damage_from = damage_from
 	target.damage_tick = tick_number
 	if target.health == 0:
@@ -969,6 +1140,7 @@ func _damage_hit(hit: Dictionary, weapon: int, attacker := 0, damage_from := Vec
 
 func _eliminate(actor: Actor, attacker := 0) -> void:
 	actor.health = 0
+	actor.reload_until = 0
 	if actor.nav:
 		actor.nav.windup_until = 0
 		actor.nav.heading = Vector3.ZERO

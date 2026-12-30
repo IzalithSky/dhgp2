@@ -10,6 +10,7 @@ const PLAYER_SPAWNS := [
 const CROUCH_TUNNEL := Vector3(-13, 1.56, 11.5)
 const MELEE_SPAWN := Vector3(17, 0.87, -4)
 const RANGED_SPAWN := Vector3(22, 0.87, -11)
+const AMMO_SITES := [Vector3(0, 0.87, -1.5), Vector3(13, 0.87, -7)]
 
 
 func _ready() -> void:

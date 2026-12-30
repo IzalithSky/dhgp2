@@ -89,9 +89,11 @@ func _movement_and_weapons() -> void:
 			_sample("cpm_tick_us", float(elapsed) / MOVE_BATCH)
 
 	motor.reset(Map.PLAYER_SPAWNS[0])
+	var shooter := arena.actors[session.own]
 	for repeat in range(-WARMUP, SAMPLES):
 		var start := Time.get_ticks_usec()
 		for i in range(SHOT_BATCH):
+			shooter.ammo[Arena.Attack.REVOLVER] = 1
 			arena.attack(session.own, Arena.Attack.REVOLVER)
 		var elapsed := Time.get_ticks_usec() - start
 		arena.projectiles.clear()

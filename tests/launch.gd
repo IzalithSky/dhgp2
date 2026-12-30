@@ -5,6 +5,7 @@ const Arena = preload("res://game/arena.gd")
 const CombatArt = preload("res://game/combat_art.gd")
 const ArenaAudio = preload("res://game/arena_audio.gd")
 const Walkthrough = preload("res://locations/synty_demos/walkthrough.gd")
+const Inventory = preload("res://game/inventory.gd")
 
 
 func _initialize() -> void:
@@ -40,8 +41,10 @@ func _run() -> void:
 		await RenderingServer.frame_post_draw
 		var panel := game.center.get_child(0) as Control
 		check(game.find_child("crouch1", true, false) != null and game.find_child("sprint2", true, false) != null
+			and game.find_child("reload1", true, false) != null
+			and game.find_child("inventory1", true, false) != null and game.find_child("interact1", true, false) != null
 			and root.get_visible_rect().encloses(panel.get_global_rect()),
-			"the rendered binding menu fits its crouch and sprint rows and navigation (%s within %s)" % [
+			"the rendered binding menu fits its reload row and navigation (%s within %s)" % [
 				panel.get_global_rect(), root.get_visible_rect()])
 		game.find_child("Back", true, false).pressed.emit()
 		game.find_child("Settings", true, false).pressed.emit()
@@ -88,6 +91,7 @@ func _run() -> void:
 		and status.text.trim_suffix(" FPS").rsplit(" ", false, 1)[-1].is_valid_int(),
 		"gameplay HUD shows a numeric FPS counter")
 	await _check_crossbow(game)
+	await _check_inventory(game, rendered)
 
 	var standing_eye: float = game.session.camera_position().y
 	_send_key(KEY_CTRL, true)
@@ -445,8 +449,11 @@ func _check_combat_art(game: Node) -> void:
 				"the first-person shotgun uses the full prepared model scale")
 	_send_mouse(MOUSE_BUTTON_LEFT, true)
 	_send_mouse(MOUSE_BUTTON_LEFT, false)
-	await frames(2)
-	check(game.view_weapon.is_processing(), "the active first-person weapon animates on attack")
+	for i in range(8):
+		await process_frame
+		if game.view_weapon.attack_weapon == Arena.Attack.MELEE:
+			break
+	check(game.view_weapon.attack_weapon == Arena.Attack.MELEE, "the active first-person weapon animates on attack")
 	var view: Node = game.session.view
 	check(view.mobs.has(-1) and view.mobs.has(-2), "running arena loads both Synty mobs")
 	if not view.mobs.has(-1) or not view.mobs.has(-2):
@@ -500,8 +507,105 @@ func _check_crossbow(game: Node) -> void:
 	game.session.view.child_entered_tree.disconnect(observe)
 	check(release_seen[0], "clicking plays the crossbow release and reset")
 	check(sphere_seen[0], "the crossbow renders an apple-sized sphere")
+	check(game.hud_status.text.contains("Crossbow   0 / 1"), "the HUD shows the empty crossbow")
+	_send_key(KEY_R, true)
+	_send_key(KEY_R, false)
+	await frames(6)
+	check(game.hud_status.text.contains("0 / 1   Reloading") and game.view_weapon.visual.position.y < -0.4,
+		"tapping R starts a reload and lowers the first-person crossbow")
+	await frames(Arena.RELOAD_TICKS[Arena.Attack.CROSSBOW])
+	check(game.hud_status.text.contains("Crossbow   1 / 1") and not game.hud_status.text.contains("Reloading")
+		and game.view_weapon.visual.position.is_zero_approx(),
+		"reload completion restores the loaded count and raises the crossbow")
 	_send_key(KEY_1, true)
 	_send_key(KEY_1, false)
+
+
+func _check_inventory(game: Node, rendered: bool) -> void:
+	var ammo := Inventory.Ammo.SHELL
+	var cartridge := Inventory.Ammo.CARTRIDGE
+	var arena: Arena = game.session.arena
+	var actor := arena.actors[game.session.own]
+	var before := Inventory.count(actor.inventory.stacks, ammo)
+	game.pitch = -0.5
+	await frames(4)
+	check(game.hud_pickup.visible and game.hud_pickup.text.contains("Shotgun shells"),
+		"looking at the spawn supplies shows the F pickup prompt")
+	_send_key(KEY_F, true)
+	_send_key(KEY_F, false)
+	Input.flush_buffered_events()
+	await frames(5)
+	check(Inventory.count(actor.inventory.stacks, ammo) == before + Inventory.STACK_LIMIT[ammo],
+		"F collects the targeted ground box into inventory stacks (shells %d, originally %d)" % [
+			Inventory.count(actor.inventory.stacks, ammo), before])
+	_send_key(KEY_TAB, true)
+	_send_key(KEY_TAB, false)
+	Input.flush_buffered_events()
+	await frames(4)
+	await process_frame
+	await process_frame
+	check(game.inventory_layer.visible and not game.hud_crosshair.visible,
+		"Tab opens the grid and releases the gameplay pointer")
+	var grid: Control = game.inventory_grid
+	if rendered:
+		await RenderingServer.frame_post_draw
+		check(root.get_visible_rect().encloses(grid.get_global_rect()), "the inventory fits the rendered window")
+	var source := Inventory.anchor_at(actor.inventory.stacks, 2)
+	var destination := Inventory.COLUMNS + 1
+	var dropped := arena.next_pickup
+	var stack: Vector3i = actor.inventory.stacks[source]
+	_inventory_click(grid, source, MOUSE_BUTTON_LEFT)
+	_inventory_click(grid, destination, MOUSE_BUTTON_LEFT)
+	await frames(5)
+	await process_frame
+	await process_frame
+	check(Inventory.slot_of(actor.inventory.stacks, stack.z) == destination, "the grid moves a stack to the chosen cells")
+	_inventory_click(grid, destination, MOUSE_BUTTON_RIGHT)
+	await frames(5)
+	check(arena.pickups.has(dropped) and Inventory.slot_of(actor.inventory.stacks, stack.z) < 0,
+		"right-click drops that stack back into the arena (pickup %s, slot %d)" % [
+			arena.pickups.has(dropped), Inventory.slot_of(actor.inventory.stacks, stack.z)])
+	_send_key(KEY_TAB, true)
+	_send_key(KEY_TAB, false)
+	Input.flush_buffered_events()
+	game.pitch = -0.78
+	await frames(4)
+	_send_key(KEY_F, true)
+	_send_key(KEY_F, false)
+	Input.flush_buffered_events()
+	await frames(5)
+	check(not game.inventory_layer.visible and not arena.pickups.has(dropped)
+		and Inventory.count(actor.inventory.stacks, ammo) == before + Inventory.STACK_LIMIT[ammo],
+		"the dropped stack can be picked back up without losing rounds")
+	game.pitch = 0.0
+
+	var capacity: int = Arena.AMMO_CAPACITY[Arena.Attack.REVOLVER]
+	var reserve := Inventory.count(actor.inventory.stacks, cartridge)
+	_send_key(KEY_R, true)
+	Input.flush_buffered_events()
+	await frames(35)
+	_send_key(KEY_R, false)
+	await frames(5)
+	check(actor.ammo[Arena.Attack.REVOLVER] == 0 and actor.reload_until == 0
+		and Inventory.count(actor.inventory.stacks, cartridge) == reserve + capacity,
+		"holding R unloads the revolver without reloading it on release")
+	_send_key(KEY_R, true)
+	_send_key(KEY_R, false)
+	Input.flush_buffered_events()
+	await frames(Arena.RELOAD_TICKS[Arena.Attack.REVOLVER] + 6)
+	check(actor.ammo[Arena.Attack.REVOLVER] == capacity and Inventory.count(actor.inventory.stacks, cartridge) == reserve,
+		"tapping R loads the revolver back from inventory")
+
+
+func _inventory_click(grid: Control, cell: int, button: MouseButton) -> void:
+	var at: Vector2 = grid.get_global_rect().position + grid._cell_position(cell) + Vector2(12, 12)
+	for pressed in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.position = at
+		event.global_position = at
+		event.button_index = button
+		event.pressed = pressed
+		root.push_input(event, true)
 
 
 func _send_mouse(button_index: MouseButton, pressed: bool) -> void:

@@ -6,6 +6,8 @@ const Weapon = preload("res://game/weapon.gd")
 const Session = preload("res://game/session.gd")
 const Arena = preload("res://game/arena.gd")
 const Command = preload("res://game/command.gd")
+const Inventory = preload("res://game/inventory.gd")
+const InventoryGrid = preload("res://ui/inventory_grid.gd")
 const Motor = preload("res://game/motor.gd")
 const Walkthrough = preload("res://locations/synty_demos/walkthrough.gd")
 
@@ -37,6 +39,7 @@ const WALKTHROUGHS := {
 const DEATH_CAMERA_SECONDS := 0.45
 const DEFEAT_SCREEN_DELAY := 3.0
 const DEAD_EYE_HEIGHT := 8.0 * Motor.QUAKE_UNIT
+const UNLOAD_HOLD_TICKS := 30
 
 var session: Session
 var camera: Camera3D
@@ -52,6 +55,9 @@ var hud_status: Label
 var hud_help: Label
 var hud_objectives: Label
 var hud_crosshair: Label
+var hud_pickup: Label
+var inventory_layer: ColorRect
+var inventory_grid: InventoryGrid
 var damage_flash: TextureRect
 var theme: Theme
 var address: LineEdit
@@ -79,6 +85,12 @@ var pitch := 0.0
 var weapon := 1
 var attacks: Array[int] = []
 var jump_edge := false
+var reload_edge := false
+var interact_edge := false
+var reload_hold_ticks := -1
+var reload_weapon := 0
+var inventory_actions: Array[Vector2i] = []
+var seen_local_shot := -1
 var death_camera_time := -1.0
 var death_camera_from := Vector3.ZERO
 var death_angles_from := Vector3.ZERO
@@ -232,6 +244,10 @@ func _build_canvas() -> void:
 	hud_help = _hud_panel(Control.PRESET_TOP_LEFT, Vector2(24, 24))
 	hud_objectives = _hud_panel(Control.PRESET_TOP_LEFT, Vector2(24, 68))
 	hud_objectives.get_parent().hide()
+	hud_pickup = _hud_panel(Control.PRESET_CENTER_BOTTOM, Vector2(0, -148))
+	hud_pickup.get_parent().grow_horizontal = Control.GROW_DIRECTION_BOTH
+	hud_pickup.get_parent().hide()
+	_build_inventory()
 
 	backdrop = ColorRect.new()
 	layer.add_child(backdrop)
@@ -240,6 +256,54 @@ func _build_canvas() -> void:
 	backdrop.add_child(center)
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	center.theme = theme
+
+
+func _build_inventory() -> void:
+	inventory_layer = ColorRect.new()
+	inventory_layer.color = Color("#08111bbb")
+	inventory_layer.hide()
+	layer.add_child(inventory_layer)
+	inventory_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var align := CenterContainer.new()
+	align.theme = theme
+	inventory_layer.add_child(align)
+	align.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", _style(Color("#101f2d"), Color("#526f83")))
+	align.add_child(panel)
+	var content := VBoxContainer.new()
+	content.add_theme_constant_override("separation", 10)
+	panel.add_child(content)
+	var heading := Label.new()
+	heading.text = "Inventory"
+	heading.add_theme_font_size_override("font_size", 27)
+	content.add_child(heading)
+	inventory_grid = InventoryGrid.new()
+	inventory_grid.action_requested.connect(_queue_inventory_action)
+	content.add_child(inventory_grid)
+	var hint := Label.new()
+	hint.text = "Left click or drag to move  ·  Right click to drop"
+	hint.add_theme_font_size_override("font_size", 16)
+	hint.add_theme_color_override("font_color", MUTED)
+	content.add_child(hint)
+
+
+func _set_inventory(open: bool) -> void:
+	inventory_layer.visible = open
+	inventory_grid.clear_selection()
+	attacks.clear()
+	jump_edge = false
+	reload_edge = false
+	interact_edge = false
+	reload_hold_ticks = -1
+	if open:
+		inventory_grid.show_items(session.local_inventory())
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if open else Input.MOUSE_MODE_CAPTURED
+
+
+func _queue_inventory_action(stack_id: int, destination: int) -> void:
+	if inventory_layer.visible and inventory_actions.size() < Command.HISTORY:
+		inventory_actions.append(Vector2i(stack_id, destination))
 
 
 func _build_damage_flash() -> void:
@@ -286,6 +350,11 @@ func _show(next: String) -> void:
 	binding_buttons.clear()
 	attacks.clear()
 	jump_edge = false
+	reload_edge = false
+	interact_edge = false
+	reload_hold_ticks = -1
+	inventory_actions.clear()
+	inventory_layer.hide()
 	hud.visible = next == ""
 	backdrop.visible = next != ""
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if next == "" else Input.MOUSE_MODE_VISIBLE
@@ -307,7 +376,7 @@ func _show(next: String) -> void:
 		inset.add_theme_constant_override("margin_" + side, margin)
 	panel.add_child(inset)
 	menu = VBoxContainer.new()
-	menu.add_theme_constant_override("separation", 8)
+	menu.add_theme_constant_override("separation", 6 if next == "bindings" else 8)
 	inset.add_child(menu)
 
 	match next:
@@ -370,11 +439,17 @@ func _show(next: String) -> void:
 			_button("Leave", "Return to Main Menu", session.leave)
 		"bindings":
 			_title("Key Bindings", "Choose a slot, then press a key, click, or scroll.")
+			var scroll := ScrollContainer.new()
+			scroll.custom_minimum_size.y = 450
+			scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+			scroll.follow_focus = true
+			menu.add_child(scroll)
 			var grid := GridContainer.new()
 			grid.columns = 3
+			grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			grid.add_theme_constant_override("h_separation", 16)
-			grid.add_theme_constant_override("v_separation", 3)
-			menu.add_child(grid)
+			grid.add_theme_constant_override("v_separation", 2)
+			scroll.add_child(grid)
 			for heading in ["Action", "Primary", "Alternate"]:
 				var label := Label.new()
 				label.text = heading
@@ -389,8 +464,9 @@ func _show(next: String) -> void:
 					var button := Button.new()
 					button.name = "%s%d" % [action, slot + 1]
 					button.theme_type_variation = "BindingButton"
+					button.add_theme_font_size_override("font_size", 16)
 					button.text = bindings.description(action, slot)
-					button.custom_minimum_size = Vector2(126, 26)
+					button.custom_minimum_size = Vector2(126, 24)
 					button.pressed.connect(_capture.bind(action, slot))
 					grid.add_child(button)
 					buttons.append(button)
@@ -523,6 +599,9 @@ func _exit_game() -> void:
 func _escape() -> void:
 	match page:
 		"":
+			if inventory_layer.visible:
+				_set_inventory(false)
+				return
 			if session.mission_finished() or (session.mode == Session.Mode.SINGLEPLAYER
 					and session.arena.mission and session.local_health() <= 0):
 				return
@@ -576,6 +655,9 @@ func _remember_map(map_id: int) -> void:
 
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		reload_hold_ticks = -1
+		reload_edge = false
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and page == "join":
 		_remember_join_address()
 
@@ -617,6 +699,7 @@ func _entered() -> void:
 	yaw = 0.0
 	pitch = 0.0
 	weapon = 1
+	seen_local_shot = -1
 	zoom_weight = 0.0
 	death_camera_time = -1.0
 	defeat_elapsed = 0.0
@@ -633,9 +716,9 @@ func _ended(reason: String) -> void:
 
 
 func _refresh_help() -> void:
-	hud_help.text = "%s / %s / %s / %s   attacks    %s   zoom    %s   crouch    %s   sprint    Esc   menu" % [
+	hud_help.text = "%s / %s / %s / %s   weapons    %s   reload / hold to unload    %s   inventory    %s   zoom    %s   crouch    %s   sprint    Esc   menu" % [
 		bindings.description("hitscan"), bindings.description("projectile"), bindings.description("melee"),
-		bindings.description("crossbow"),
+		bindings.description("crossbow"), bindings.description("reload"), bindings.description("inventory"),
 		bindings.description("zoom"), bindings.description("crouch"), bindings.description("sprint")]
 
 
@@ -654,6 +737,10 @@ func _input(event: InputEvent) -> void:
 	if escape or (page in ["", "pause"] and event.is_action_pressed("menu")):
 		get_viewport().set_input_as_handled()
 		_escape()
+	elif page == "" and session.own != 0 and session.local_health() > 0 \
+			and not session.mission_finished() and event.is_action_pressed("inventory"):
+		get_viewport().set_input_as_handled()
+		_set_inventory(not inventory_layer.visible)
 
 
 func _finish_capture(code: int, cancel: bool) -> void:
@@ -671,7 +758,7 @@ func _finish_capture(code: int, cancel: bool) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not session or session.own == 0 or page != "" or session.local_health() <= 0:
+	if not session or session.own == 0 or page != "" or inventory_layer.visible or session.local_health() <= 0:
 		return
 	if event is InputEventMouseMotion:
 		var look_scale := _zoom_sensitivity()
@@ -687,6 +774,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		weapon = Arena.Attack.CROSSBOW
 	elif event.is_action_pressed("jump"):
 		jump_edge = true
+	elif event.is_action_pressed("reload"):
+		reload_hold_ticks = 0
+		reload_weapon = weapon
+	elif event.is_action_released("reload") and reload_hold_ticks >= 0:
+		reload_edge = reload_weapon == weapon
+		reload_hold_ticks = -1
+	elif event.is_action_pressed("interact"):
+		interact_edge = true
 	elif event.is_action_pressed("attack") and attacks.size() < 10:
 		attacks.append(weapon)
 
@@ -695,23 +790,36 @@ func _command(seq: int) -> PackedFloat32Array:
 	var axis := Vector2.ZERO
 	var jump := false
 	var attack := 0
-	var playing := page == "" and session.local_health() > 0
+	var alive := page == "" and session.local_health() > 0
+	var playing := alive and not inventory_layer.visible
+	var unload_press := false
 	if playing:
 		axis = Input.get_vector("left", "right", "forward", "back")
 		jump = bindings.is_held("jump")
 		if not attacks.is_empty():
 			attack = attacks.pop_front()
-			if view_weapon.visible:
-				view_weapon.play_attack(attack)
+		if reload_weapon != weapon:
+			reload_hold_ticks = -1
+		if reload_hold_ticks >= 0:
+			reload_hold_ticks += 1
+			if reload_hold_ticks >= UNLOAD_HOLD_TICKS:
+				unload_press = true
+				reload_hold_ticks = -1
 	var crouch := playing and Input.is_action_pressed("crouch")
 	var sprint := playing and Input.is_action_pressed("sprint")
-	var command := Command.make(seq, axis, yaw, pitch, jump, attack, jump_edge, crouch, weapon, sprint)
+	var inventory_action := Vector2i.ZERO
+	if alive and not inventory_actions.is_empty():
+		inventory_action = inventory_actions.pop_front()
+	var command := Command.make(seq, axis, yaw, pitch, jump, attack, jump_edge, crouch, weapon, sprint,
+		playing and reload_edge and reload_weapon == weapon, unload_press, playing and interact_edge, inventory_action)
 	jump_edge = false
+	reload_edge = false
+	interact_edge = false
 	return command
 
 
 func _zoom_held() -> bool:
-	return page == "" and Input.is_action_pressed("zoom")
+	return page == "" and not inventory_layer.visible and Input.is_action_pressed("zoom")
 
 
 func _zoom_sensitivity() -> float:
@@ -748,6 +856,11 @@ func _process(delta: float) -> void:
 			hud_objectives.text = "Capture points  %d / %d  ·  Hold each zone for 3 seconds" % [
 				objectives["captured"], Arena.CarmickMission.CAPTURE_LIMIT]
 	var health := session.local_health()
+	if inventory_layer.visible:
+		if health > 0:
+			inventory_grid.show_items(session.local_inventory())
+		else:
+			_set_inventory(false)
 	var death := session.local_death()
 	var flash := session.view.advance_damage_flash(delta)
 	damage_flash.self_modulate.a = flash
@@ -774,10 +887,31 @@ func _process(delta: float) -> void:
 	view_weapon.select(weapon)
 	view_weapon.visible = health > 0 and zoom_weight < 0.5
 	weapon_layer.visible = view_weapon.visible
-	hud_crosshair.visible = health > 0
+	hud_crosshair.visible = health > 0 and not inventory_layer.visible
+	var reloading := health > 0 and session.local_reload_weapon() == weapon
+	view_weapon.set_reloading(reloading)
+	var shot := session.local_shot()
+	if shot.x > seen_local_shot:
+		seen_local_shot = shot.x
+		if view_weapon.visible and shot.y == weapon:
+			view_weapon.play_attack(shot.y)
+	var held_weapon: String = WEAPONS[weapon]
+	if health > 0 and Arena.AMMO_CAPACITY[weapon] > 0:
+		held_weapon += "   %d / %d" % [session.local_ammo(weapon), Arena.AMMO_CAPACITY[weapon]]
+		if reloading:
+			held_weapon += "   Reloading…"
+		var reserve := Inventory.count(session.local_inventory(), Arena.AMMO_TYPE[weapon])
+		held_weapon += "   ·   %d reserve" % reserve
 	hud_status.text = "%s   |   %s   |   %.0f u/s   |   %d FPS" % [
-		"%d HP" % health if health > 0 else ("Eliminated" if session.arena.mission else "Respawning…"), WEAPONS[weapon],
+		"%d HP" % health if health > 0 else ("Eliminated" if session.arena.mission else "Respawning…"), held_weapon,
 		session.local_speed() / Motor.QUAKE_UNIT, Engine.get_frames_per_second()]
+	var pickup := session.aimed_pickup(yaw, pitch) if health > 0 and page == "" and not inventory_layer.visible else []
+	hud_pickup.get_parent().visible = not pickup.is_empty()
+	if not pickup.is_empty():
+		if Inventory.room_for(session.local_inventory(), pickup[1]) == 0:
+			hud_pickup.text = "Inventory full   ·   %s ×%d" % [Inventory.NAMES[pickup[1]], pickup[2]]
+		else:
+			hud_pickup.text = "%s   Pick up %s ×%d" % [bindings.description("interact"), Inventory.NAMES[pickup[1]], pickup[2]]
 
 
 func _fall_camera(death: Array, delta: float) -> void:
@@ -787,6 +921,10 @@ func _fall_camera(death: Array, delta: float) -> void:
 		death_angles_from = camera.rotation
 		attacks.clear()
 		jump_edge = false
+		reload_edge = false
+		interact_edge = false
+		reload_hold_ticks = -1
+		inventory_actions.clear()
 	death_camera_time += delta
 	var blend := smoothstep(0.0, DEATH_CAMERA_SECONDS, death_camera_time)
 	var target := session.camera_position()
