@@ -225,6 +225,7 @@ func snapshot(tick: int, acknowledged: int, raw_size: int, part: int, last: bool
 	_show_objectives(payload[4])
 	latest_pickups = payload[5]
 	view.show_pickups(latest_pickups)
+	view.show_hitmarks(payload[6])
 
 
 func _physics_process(delta: float) -> void:
@@ -339,12 +340,13 @@ func _publish() -> void:
 		shots[id] = [shot.position, shot.origin, shot.birth_tick, shot.velocity.normalized(), shot.weapon]
 	var objectives := arena.mission.state() if arena.mission else {}
 	if mode == Mode.HOST or mode == Mode.DEDICATED:
-		_send_snapshot([rows, shots, arena.traces, arena.sound_events, objectives, arena.pickups])
+		_send_snapshot([rows, shots, arena.traces, arena.sound_events, objectives, arena.pickups, arena.hitmarks])
 	if view:
 		latest_rows = rows
 		view.push(arena.tick_number, own, roster, rows, shots, arena.traces)
 		_show_objectives(objectives)
 		view.show_pickups(arena.pickups)
+		view.show_hitmarks(arena.hitmarks)
 
 
 func _send_snapshot(state: Array) -> void:

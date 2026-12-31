@@ -21,25 +21,31 @@ const COMBAT := {
 	Arena.Cue.SHOTGUN: [SHOTGUN, -3.0, 55.0],
 	Arena.Cue.SWING: [SWINGS, -8.0, 18.0],
 	Arena.Cue.MELEE_CONTACT: [SWINGS, -8.0, 18.0],
-	Arena.Cue.PICKUP: [[], -6.0, 12.0],
+	Arena.Cue.PICKUP: [WORLD_HITS, -6.0, 12.0],
 	Arena.Cue.HEAL: [[], -6.0, 12.0],
 	Arena.Cue.BOW: [BOW, -7.0, 25.0],
-	Arena.Cue.BODY_HIT: [BODY_HITS, -6.0, 22.0],
-	Arena.Cue.WORLD_HIT: [WORLD_HITS, -9.0, 20.0],
+	Arena.Cue.BODY_HIT: [BODY_HITS, -2.0, 28.0],
+	Arena.Cue.WORLD_HIT: [WORLD_HITS, -5.0, 32.0],
 }
 const MAX_VOICES := 24
+const BULLET_HITS := ["bullet_hit1", "bullet_hit2"]
+const RICOCHETS := ["ric1", "ric2", "ric3", "ric4", "ric5"]
+const BOLT_BODY_HITS := ["xbow_hitbod1", "xbow_hitbod2"]
+const BOLT_WORLD_HITS := ["xbow_hit1", "xbow_hit2"]
 const LOCAL_SOUNDS := {
 	Arena.Cue.REVOLVER: {Arena.Attack.REVOLVER: ["357_shot1", "357_shot2"]},
 	Arena.Cue.SHOTGUN: {Arena.Attack.SHOTGUN: ["sbarrel1"]},
 	Arena.Cue.SWING: {Arena.Attack.MELEE: ["cbar_miss1"]},
 	Arena.Cue.BOW: {Arena.Attack.CROSSBOW: ["xbow_fire1"]},
 	Arena.Cue.BODY_HIT: {
+		Arena.Attack.REVOLVER: BULLET_HITS, Arena.Attack.SHOTGUN: BULLET_HITS,
 		Arena.Attack.MELEE: ["cbar_hitbod1", "cbar_hitbod2", "cbar_hitbod3"],
-		Arena.Attack.CROSSBOW: ["xbow_hitbod1", "xbow_hitbod2"],
+		Arena.Attack.CROSSBOW: BOLT_BODY_HITS, Arena.Attack.BOW: BOLT_BODY_HITS,
 	},
 	Arena.Cue.WORLD_HIT: {
+		Arena.Attack.REVOLVER: RICOCHETS, Arena.Attack.SHOTGUN: RICOCHETS,
 		Arena.Attack.MELEE: ["cbar_hit1", "cbar_hit2"],
-		Arena.Attack.CROSSBOW: ["xbow_hit1", "xbow_hit2"],
+		Arena.Attack.CROSSBOW: BOLT_WORLD_HITS, Arena.Attack.BOW: BOLT_WORLD_HITS,
 	},
 }
 
@@ -118,6 +124,7 @@ func _combat(event: Array, centered: bool) -> void:
 	var kind: int = event[2]
 	var cue: Array = COMBAT[kind]
 	var clips: Array = cue[0]
+	var pitch := 1.45 if kind == Arena.Cue.PICKUP else 1.0
 	if kind == Arena.Cue.MELEE_CONTACT and centered:
 		local_contact_tick = event[1]
 	if half_life:
@@ -135,8 +142,9 @@ func _combat(event: Array, centered: bool) -> void:
 				stream = half_life.sound("weapons/" + variants[variation.randi_range(0, variants.size() - 1)])
 		if stream:
 			clips = [stream]
+			pitch = 1.0
 	if not clips.is_empty():
-		_play(clips, cue[1] - (0.0 if centered else 3.0), cue[2], event[3], centered)
+		_play(clips, cue[1] - (0.0 if centered else 3.0), cue[2], event[3], centered, pitch)
 
 
 func _play(clips: Array, gain: float, radius: float, origin: Vector3, centered: bool, pitch := 1.0) -> void:

@@ -66,6 +66,8 @@ const MEDKIT_HEAL := 25
 const MOB_STEP_HEIGHT := 0.55
 const RESPAWN_TICKS := 120
 const MAX_PROJECTILES := 256
+const MAX_HITMARKS := 96
+const HITMARK_TICKS := 20 * 60
 const SNAPSHOT_INTERVAL := 3
 const RECOVERY_COMMANDS := 3
 const ATTACK_CUES := {
@@ -140,6 +142,7 @@ var pickups: Dictionary[int, Array] = {}
 var next_pickup := 1
 var supplies_placed := false
 var traces := {}
+var hitmarks: Dictionary[int, Array] = {}
 var tick_number := 0
 var next_effect := 1
 var sound_events: Array[Array] = []
@@ -242,6 +245,7 @@ func add_actor(id: int, kind: int, spawn: Vector3) -> void:
 		actor.weapon = Attack.MELEE
 	actor.motor = Motor.new()
 	if kind != Kind.PLAYER:
+		actor.motor.ai_controlled = true
 		actor.motor.step_height = MOB_STEP_HEIGHT
 	add_child(actor.motor)
 	actor.motor.solid_body.set_meta("actor_id", id)
@@ -322,6 +326,10 @@ func tick() -> void:
 		_place_supplies()
 	while not sound_events.is_empty() and tick_number - sound_events.front()[1] >= SOUND_HISTORY_TICKS:
 		sound_events.pop_front()
+	for id in hitmarks.keys():
+		if tick_number - int(hitmarks[id][3]) < HITMARK_TICKS:
+			break
+		hitmarks.erase(id)
 	if mission and mission.phase >= CarmickMission.Phase.VICTORY:
 		return
 	if crowd_director_enabled:
@@ -453,7 +461,7 @@ func _player_tick(id: int, actor: Actor) -> void:
 			actor.health = mini(MAX_HEALTH, actor.health + MEDKIT_HEAL)
 			_sound(Cue.HEAL, actor.motor.position, id)
 		if buttons & Command.UNLOAD_PRESSED:
-			_unload(actor)
+			_unload(id, actor)
 		elif buttons & Command.RELOAD_PRESSED:
 			_begin_reload(actor)
 		attack(id, int(command[Command.ATTACK]))
@@ -525,7 +533,7 @@ func _advance_reload(actor: Actor) -> void:
 		_shotgun_stage(actor, ShotgunReload.PUMP)
 
 
-func _unload(actor: Actor) -> void:
+func _unload(id: int, actor: Actor) -> void:
 	var weapon := actor.weapon
 	var rounds := actor.inventory.loaded
 	var ammo: int = AMMO_TYPE[weapon]
@@ -536,6 +544,7 @@ func _unload(actor: Actor) -> void:
 	actor.inventory.add(ammo, rounds)
 	actor.inventory.loaded = 0
 	actor.cancel_reload()
+	_sound(Cue.PICKUP, actor.motor.position, id)
 
 
 func _place_supplies() -> void:
@@ -1105,7 +1114,7 @@ func _swing(id: int, trace: AttackTrace) -> void:
 	var cue := Cue.MELEE_CONTACT if player and not trace.hit.is_empty() else Cue.SWING
 	_sound(cue, trace.muzzle, id, Attack.MELEE if player else Attack.NONE)
 	if not trace.hit.is_empty():
-		_impact(trace.hit, Attack.MELEE, id, trace.end.direction_to(trace.muzzle))
+		_impact(trace.hit, Attack.MELEE, id, trace.end.direction_to(trace.muzzle), null, next_effect)
 	traces[next_effect] = [trace.muzzle, trace.end, tick_number + 8, Attack.MELEE]
 	next_effect += 1
 
@@ -1148,13 +1157,20 @@ func _step_projectile(id: int, shot: Projectile) -> void:
 	var clearance := _arrow_clearance(shot.position, impact_position) if shot.weapon == Attack.BOW else 1.0
 	if clearance < 1.0:
 		impact_position = shot.position.lerp(impact_position, clearance)
-		_sound(Cue.WORLD_HIT, impact_position)
+		# The arrow's wider world sweep can contact a surface before its center ray.
+		arrow_probe.transform.origin = to_global(impact_position)
+		arrow_probe.margin = ARROW_CLEARANCE_MARGIN
+		arrow_probe.motion = Vector3.ZERO
+		var surface := get_world_3d().direct_space_state.get_rest_info(arrow_probe)
+		if not surface.is_empty():
+			_record_hitmark(id, to_local(surface.point), surface.normal, shot.weapon)
+		_sound(Cue.WORLD_HIT, impact_position, 0, shot.weapon)
 	elif hit.is_empty():
 		shot.position = end
 		shot.velocity = next_velocity
 		return
 	else:
-		_impact(hit, shot.weapon, shot.source, end.direction_to(shot.position), shot.pellet_impacts)
+		_impact(hit, shot.weapon, shot.source, end.direction_to(shot.position), shot.pellet_impacts, id)
 	# Keep a short trail for impacts that happen between snapshots.
 	var trace_start := shot.position
 	if trace_start.distance_squared_to(impact_position) < 0.0001:
@@ -1189,7 +1205,7 @@ func _sweep_ball(start: Vector3, end: Vector3, source: int) -> Dictionary:
 		query.margin = 0.001
 		contact = space.get_rest_info(query)
 	return {"center": center, "position": to_local(contact.get("point", to_global(center))),
-		"collider": instance_from_id(contact.get("collider_id", 0))}
+		"normal": contact.get("normal", Vector3.ZERO), "collider": instance_from_id(contact.get("collider_id", 0))}
 
 
 func _arrow_clearance(start: Vector3, end: Vector3, margin := 0.0) -> float:
@@ -1229,15 +1245,28 @@ func _sound(cue: Cue, origin: Vector3, centered_for := 0, weapon := Attack.NONE)
 	next_sound += 1
 
 
-func _impact(hit: Dictionary, weapon: int, attacker: int, damage_from: Vector3, pellets: PelletImpacts = null) -> void:
+func _record_hitmark(id: int, point: Vector3, normal: Vector3, weapon: int) -> void:
+	if normal.is_zero_approx():
+		return
+	if hitmarks.size() >= MAX_HITMARKS:
+		hitmarks.erase(hitmarks.keys().front())
+	hitmarks[id] = [point, normal, weapon, tick_number]
+
+
+func _impact(hit: Dictionary, weapon: int, attacker: int, damage_from: Vector3, pellets: PelletImpacts = null,
+		effect_id := 0) -> void:
 	var target := _damage_hit(hit, weapon, attacker, damage_from)
+	if target == 0 and effect_id > 0:
+		_record_hitmark(effect_id, hit.position, hit.get("normal", Vector3.ZERO), weapon)
 	# Each volley can hit several actors, but overlapping pellets need one cue per target.
 	if pellets:
 		if pellets.targets.has(target):
 			return
 		pellets.targets[target] = true
-	var player_weapon := weapon if actors.has(attacker) and actors[attacker].kind == Kind.PLAYER else Attack.NONE
-	_sound(Cue.WORLD_HIT if target == 0 else Cue.BODY_HIT, hit.position, target, player_weapon)
+	var sound_weapon := weapon
+	if weapon == Attack.MELEE and actors.has(attacker) and actors[attacker].kind != Kind.PLAYER:
+		sound_weapon = Attack.NONE
+	_sound(Cue.WORLD_HIT if target == 0 else Cue.BODY_HIT, hit.position, target, sound_weapon)
 
 
 func _damage_hit(hit: Dictionary, weapon: int, attacker := 0, damage_from := Vector3.ZERO) -> int:

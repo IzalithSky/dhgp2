@@ -631,9 +631,9 @@ func _carmick_ranged() -> void:
 		if not arena.projectiles.has(arrow_id):
 			break
 		arena._step_projectile(arrow_id, arena.projectiles[arrow_id])
-	check(not arena.projectiles.has(arrow_id) and arena.traces.has(arrow_id)
+	check(not arena.projectiles.has(arrow_id) and arena.traces.has(arrow_id) and arena.hitmarks.has(arrow_id)
 		and (arena.traces[arrow_id][1] as Vector3).distance_to(corner.position) < 0.35,
-		"the flying arrow hits the corner even though its center ray misses")
+		"the flying arrow marks the corner even though its center ray misses")
 
 	corner.free()
 	archer.motor.reset(start)
@@ -703,7 +703,8 @@ func _movement() -> void:
 	check(motor.grounded and absf(motor.position.y - 0.85) < 0.02 and motor.velocity.is_zero_approx(),
 		"land and idle without creating speed")
 
-	check(is_equal_approx(Motor.SPEED_CAP / Motor.QUAKE_UNIT, 368.0), "movement cap matches HL2 sprint plus 15 percent")
+	check(is_equal_approx(Motor.SPRINT_CAP / Motor.QUAKE_UNIT, 368.0)
+		and is_equal_approx(Motor.WALK_CAP / Motor.QUAKE_UNIT, 172.5), "manual caps are 15 percent above walk and sprint speed")
 	motor.reset(Vector3(-4, 0.85, 1))
 	for i in range(30):
 		_move(Vector2.UP)
@@ -727,16 +728,22 @@ func _movement() -> void:
 	_move(Vector2.UP)
 	check(motor.velocity.x < 8.0, "CPM forward air control steers toward aim")
 
-	# Forward input still wants to accelerate because its projection is below run speed.
-	motor.reset(Vector3(-2, 4, 8))
-	motor.velocity = Vector3(sqrt(Motor.SPEED_CAP ** 2 - 9.0), 0.0, -3.0)
+	# Forward input still wants to accelerate when its projection is below walk speed.
+	for sprint in [false, true]:
+		var cap := Motor.SPRINT_CAP if sprint else Motor.WALK_CAP
+		motor.reset(Vector3(-2, 4, 8))
+		motor.velocity = Vector3(sqrt(cap ** 2 - 9.0), 0.0, -3.0)
+		motor.tick(Vector2.UP, 0.0, false, Map.PAD, Motor.WALK_SPEED, false, false, sprint)
+		check(absf(Motor.horizontal(motor.velocity).length() - cap) < 0.001 and motor.velocity.z < -3.0,
+			"air input can steer at the selected speed cap (sprint %s)" % sprint)
 	_move(Vector2.UP)
-	check(absf(Motor.horizontal(motor.velocity).length() - Motor.SPEED_CAP) < 0.001 and motor.velocity.z < -3.0,
-		"air input steers at the 368 u/s limit")
+	check(Motor.horizontal(motor.velocity).length() <= Motor.WALK_CAP + 0.001,
+		"releasing sprint in the air limits manual momentum to the walking cap")
 
 	motor.reset(Vector3(-4, 0.85, 1))
 	motor.grounded = true
 	motor.velocity = Vector3.FORWARD * 9.0
+	motor.external_speed = 9.0
 	_move()
 	check(absf(motor.velocity.length() - 7.8) < 0.001, "CPM ground friction drops 9 m/s to 7.8 m/s in one tick")
 
@@ -747,7 +754,7 @@ func _movement() -> void:
 	for i in range(240):
 		var was_grounded := motor.grounded
 		motor.tick(Vector2.RIGHT, i * 0.075, true, Map.PAD)
-		overspeed = overspeed or Motor.horizontal(motor.velocity).length() > Motor.SPEED_CAP + 0.01
+		overspeed = overspeed or Motor.horizontal(motor.velocity).length() > Motor.WALK_CAP + 0.01
 		if not was_grounded and motor.grounded:
 			landings += 1
 	check(landings >= 3, "holding jump repeats hops when landing")
@@ -758,7 +765,7 @@ func _movement() -> void:
 	var before := motor.save_state()
 	_move()
 	var after := motor.save_state()
-	check(Motor.horizontal(motor.velocity).length() > Motor.SPEED_CAP and motor.velocity.y > 0,
+	check(Motor.horizontal(motor.velocity).length() > Motor.SPRINT_CAP and motor.velocity.y > 0,
 		"launch pad exceeds the input speed cap")
 	_move(Vector2.RIGHT)
 	check(motor.velocity.length() < 25.0, "pad occupancy does not reapply impulse")
@@ -767,8 +774,14 @@ func _movement() -> void:
 	check(after == motor.save_state(), "restore and replay applies the same impulse once")
 	motor.restore(after)
 	_move(Vector2.DOWN)
-	check(motor.velocity.z > -23.0 and motor.velocity.z < -Motor.SPEED_CAP,
+	check(motor.velocity.z > -23.0 and motor.velocity.z < -Motor.SPRINT_CAP,
 		"above-cap launch can brake without being snapped to the cap")
+	motor.reset(Vector3(-2, 4, 8))
+	motor.velocity = Vector3.FORWARD * Motor.SPRINT_CAP
+	motor.external_speed = 6.0
+	_move(Vector2.UP)
+	check(is_equal_approx(Motor.horizontal(motor.velocity).length(), 6.0),
+		"releasing sprint preserves only the remaining external boost")
 
 	motor.reset(Vector3(-4, 0.85, 1))
 	motor.grounded = true
@@ -782,6 +795,7 @@ func _movement() -> void:
 
 	motor.reset(Vector3(-2, 1.8, -19.65))
 	motor.velocity = Vector3(0, 0, -9.6)
+	motor.external_speed = 9.6
 	var upward := 0.0
 	for i in range(22):
 		_move(Vector2.UP)
@@ -790,6 +804,7 @@ func _movement() -> void:
 
 	motor.reset(Vector3(27, 0.85, 2))
 	motor.velocity = Vector3(8, 0, 8)
+	motor.external_speed = Motor.horizontal(motor.velocity).length()
 	for i in range(18):
 		_move(Vector2(1, 1))
 	check(motor.position.x < 28.17 and absf(motor.velocity.x) < 0.1 and motor.velocity.z > 2.0,
@@ -1071,7 +1086,8 @@ func _combat() -> void:
 	for i in range(8):
 		world.tick()
 	check(target.health == 36 - Arena.DAMAGE[Arena.Attack.CROSSBOW] and world.projectiles.is_empty()
-		and world.next_effect == bow_effect + 1, "the crossbow ball deals damage once and is consumed")
+		and world.next_effect == bow_effect + 1 and not world.hitmarks.has(bow_effect),
+		"the crossbow ball deals damage once and leaves no wall mark on an actor")
 
 	# The crosshair just grazes the left-hand target, closer than the offset barrel.
 	target.motor.reset(Vector3(13.67, 0.87, 5.28))
@@ -1096,9 +1112,12 @@ func _combat() -> void:
 	shooter.inventory.reset(Arena.AMMO_CAPACITY)
 	shooter.ready_at.fill(0)
 	for weapon in [Arena.Attack.REVOLVER, Arena.Attack.SHOTGUN, Arena.Attack.MELEE, Arena.Attack.CROSSBOW]:
+		var effect := world.next_effect
 		world.attack(1, weapon)
 		for i in range(5):
 			world.tick()
+		check(world.hitmarks.has(effect) and (world.hitmarks[effect][1] as Vector3).dot(Vector3.BACK) > 0.95,
+			"weapon %d leaves a surface-aligned mark on the barrier" % weapon)
 	check(target.health == protected_health and world.projectiles.is_empty(), "cover between grip and muzzle blocks attacks")
 	shooter.motor.reset(Vector3(14, 0.87, 6))
 	world.remove_actor(2)
@@ -1117,7 +1136,9 @@ func _combat() -> void:
 	check(shooter.health == 100 and melee.nav.windup_until == world.tick_number + 1,
 		"the test arena melee waits for the same windup as Carmick")
 	world.tick()
-	check(shooter.health == 78, "melee AI attacks in reach for full damage")
+	check(shooter.health == 78 and world.sound_events.any(func(event: Array):
+		return event[1] == world.tick_number and event[2] == Arena.Cue.BODY_HIT and event[4] == 1),
+		"melee AI attacks in reach for full damage and emits a body impact")
 	melee.motor.reset(Vector3(14, 0.87, 1))
 	melee.next_attack = world.tick_number + 200
 	for i in range(25):
@@ -1128,9 +1149,12 @@ func _combat() -> void:
 		world.tick()
 	check(ranged.shot_tick < 0 and ranged.nav.windup_until == world.tick_number + 1,
 		"the test arena archer draws for a full second")
+	var heard_arrow := false
 	for i in range(25):
 		world.tick()
-	check(shooter.health == 42, "ranged AI projectile damages a player at distance")
+		heard_arrow = heard_arrow or world.sound_events.any(func(event: Array):
+			return event[2] == Arena.Cue.BODY_HIT and event[4] == 1 and event[5] == Arena.Attack.BOW)
+	check(shooter.health == 42 and heard_arrow, "ranged AI projectile damages a player and emits a bow impact")
 	melee.motor.reset(Vector3(14, 0.87, 8.7))
 	await frames(2)
 	ranged.yaw = 0.0
@@ -1352,9 +1376,10 @@ func _reloads() -> void:
 	_clear_ammo(actor.inventory)
 	var shell := Inventory.Ammo.SHELL
 	actor.inventory.add(shell, Inventory.STACK_LIMIT[shell] * (Inventory.CELLS >> 1))
+	var sound_id := arena.next_sound
 	send.call(10, crossbow, Arena.Attack.NONE, false, true)
-	check(actor.inventory.loaded == 5 and Inventory.count(actor.inventory.stacks, Inventory.Ammo.BALL) == 0,
-		"an unload with no room keeps the rounds in the weapon")
+	check(actor.inventory.loaded == 5 and Inventory.count(actor.inventory.stacks, Inventory.Ammo.BALL) == 0
+		and arena.next_sound == sound_id, "an unload with no room keeps the rounds and plays no pickup sound")
 	_clear_ammo(actor.inventory)
 	arena._select_weapon(actor, revolver)
 	actor.inventory.loaded = 0
@@ -1436,8 +1461,12 @@ func _shotgun_reload() -> void:
 	check(actor.inventory.loaded == 8 and reserve.call() == 1 and actor.shotgun_reload == Arena.ShotgunReload.PUMP,
 		"a full tube starts one pump without taking an extra shell")
 	advance.call(pump)
+	var sound_id := arena.next_sound
 	send.call(false, false, true)
-	check(actor.inventory.loaded == 0 and reserve.call() == 9, "unloading returns every inserted shell")
+	check(actor.inventory.loaded == 0 and reserve.call() == 9 and arena.next_sound == sound_id + 1
+		and arena.sound_events.back()[2] == Arena.Cue.PICKUP, "unloading returns every inserted shell and emits one pickup cue")
+	send.call(false, false, true)
+	check(arena.next_sound == sound_id + 1, "unloading an empty chamber is silent")
 	send.call(true)
 	advance.call(start)
 	actor.inventory.take(shell, 9)

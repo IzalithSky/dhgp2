@@ -16,6 +16,7 @@ const CORPSE_FALL_SECONDS := 0.52
 const STEP_CAMERA_SECONDS := 0.05
 const DAMAGE_PEAK_SECONDS := 0.045
 const MOB_HIT_TICKS := 9.0
+const HITMARK_SHADER = preload("res://game/hitmark.gdshader")
 # Leave the descending camera below the top of the crouched hull.
 const STEP_CAMERA_HEADROOM := 0.17
 
@@ -31,6 +32,8 @@ var projectiles := {}
 var projectile_samples := {}
 var projectile_ends := {}
 var traces := {}
+var hitmark_nodes := {}
+var hitmark_mesh := QuadMesh.new()
 var pickup_models: Dictionary[int, Node3D] = {}
 var audio: ArenaAudio
 var half_life: HalfLife
@@ -61,6 +64,10 @@ func _ready() -> void:
 	mob_hit_material.albedo_color = Color(1.0, 0.035, 0.045, 0.72)
 	mob_hit_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mob_hit_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var material := ShaderMaterial.new()
+	material.shader = HITMARK_SHADER
+	hitmark_mesh.size = Vector2.ONE
+	hitmark_mesh.material = material
 
 
 func set_half_life(pack: HalfLife) -> void:
@@ -337,6 +344,9 @@ func _process(delta: float) -> void:
 		clock = target
 	clock = minf(newest, clock + delta * (TICKS_PER_SECOND + clampf((target - clock) * 3.0, -15.0, 15.0)))
 	audio.play_pending(clock)
+	for mark: MeshInstance3D in hitmark_nodes.values():
+		if not mark.visible and clock >= int(mark.get_meta("impact_tick")):
+			mark.show()
 	while frames.size() > 2 and frames[1][0] <= clock:
 		frames.pop_front()
 	var first: Array = frames[0]
@@ -455,6 +465,27 @@ func _prune(nodes: Dictionary, present: Dictionary) -> void:
 			if nodes[id]:
 				nodes[id].queue_free()
 			nodes.erase(id)
+
+
+func show_hitmarks(marks: Dictionary) -> void:
+	_prune(hitmark_nodes, marks)
+	for id in marks:
+		if hitmark_nodes.has(id):
+			continue
+		var impact: Array = marks[id]
+		var normal: Vector3 = impact[1]
+		var up := Vector3.RIGHT if absf(normal.y) > 0.99 else Vector3.UP
+		var mark := MeshInstance3D.new()
+		mark.name = "Hitmark"
+		mark.mesh = hitmark_mesh
+		mark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var size := 0.14 if impact[2] == Arena.Attack.MELEE else (0.08 if impact[2] == Arena.Attack.SHOTGUN else 0.11)
+		mark.basis = Basis.looking_at(-normal, up).rotated(normal, float(id % 13) * 0.48).scaled(Vector3.ONE * size)
+		mark.position = impact[0] + normal * 0.003
+		mark.set_meta("impact_tick", impact[3])
+		mark.visible = clock >= impact[3]
+		add_child(mark)
+		hitmark_nodes[id] = mark
 
 
 func show_pickups(items: Dictionary) -> void:

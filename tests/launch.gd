@@ -170,6 +170,7 @@ func _run() -> void:
 		check(_has_visible_content(root.get_texture().get_image()), "arena renders visible content")
 		await _check_weapon_overlay(game)
 	await _check_combat_art(game)
+	await _check_wall_hitmark(game, rendered)
 	await _check_death_view(game, rendered)
 
 	_send_key(KEY_ESCAPE, true)
@@ -736,14 +737,23 @@ func _check_inventory(game: Node, rendered: bool) -> void:
 
 	var capacity: int = Arena.AMMO_CAPACITY[Arena.Attack.REVOLVER]
 	var reserve := Inventory.count(actor.inventory.stacks, cartridge)
+	var pickup: AudioStream = game.half_life.sound("items/9mmclip1") if game.half_life else null
+	var clips := [pickup] if pickup else ArenaAudio.WORLD_HITS
+	var unload_sounds := [0]
+	var listen := func(node: Node):
+		if node is AudioStreamPlayer and node.stream in clips:
+			unload_sounds[0] += 1
+	var audio: ArenaAudio = game.session.view.audio
+	audio.child_entered_tree.connect(listen)
 	_send_key(KEY_R, true)
 	Input.flush_buffered_events()
 	await frames(35)
 	_send_key(KEY_R, false)
 	await frames(5)
-	check(actor.inventory.loaded == 0 and actor.reload_until == 0
+	audio.child_entered_tree.disconnect(listen)
+	check(actor.inventory.loaded == 0 and actor.reload_until == 0 and unload_sounds[0] == 1
 		and Inventory.count(actor.inventory.stacks, cartridge) == reserve + capacity,
-		"holding R unloads the revolver without reloading it on release")
+		"holding R unloads the revolver, plays one pickup sound and does not reload on release")
 	_send_key(KEY_R, true)
 	_send_key(KEY_R, false)
 	Input.flush_buffered_events()
@@ -876,6 +886,33 @@ func _send_mouse(button_index: MouseButton, pressed: bool) -> void:
 	event.button_index = button_index
 	event.pressed = pressed
 	Input.parse_input_event(event)
+
+
+func _check_wall_hitmark(game: Node, rendered: bool) -> void:
+	var arena: Arena = game.session.arena
+	var actor := arena.actors[game.session.own]
+	actor.motor.reset(Vector3(25.8, 0.87, 10))
+	game.yaw = -PI / 2.0
+	game.pitch = 0.0
+	_send_key(KEY_1, true)
+	_send_key(KEY_1, false)
+	await frames(5)
+	var id := arena.next_effect
+	_send_mouse(MOUSE_BUTTON_LEFT, true)
+	_send_mouse(MOUSE_BUTTON_LEFT, false)
+	await frames(18)
+	var mark: MeshInstance3D = game.session.view.hitmark_nodes.get(id)
+	check(mark and mark.visible and absf(mark.position.x - 28.5) < 0.01
+		and mark.basis.z.normalized().dot(Vector3.LEFT) > 0.999 and not arena.traces.has(id),
+		"a revolver impact marks the wall beyond the lifetime of the tracer")
+	if rendered and mark:
+		await RenderingServer.frame_post_draw
+		var frame := root.get_texture().get_image()
+		var center := Vector2i(game.camera.unproject_position(mark.position))
+		var chip := frame.get_pixelv(center + Vector2i(3, 2))
+		var wall := frame.get_pixelv(center + Vector2i(28, 0))
+		check(chip.get_luminance() < wall.get_luminance() - 0.1, "the wall mark is visible in the rendered arena")
+	game.yaw = 0.0
 
 
 func _check_death_view(game: Node, rendered: bool) -> void:

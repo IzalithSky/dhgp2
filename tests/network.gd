@@ -138,7 +138,7 @@ func _run() -> void:
 		peak = maxf(peak, Motor.horizontal(server.arena.actors[first_id].motor.velocity).length())
 		client_peak = maxf(client_peak, first.local_speed())
 	axis = Vector2.ZERO
-	check(peak > Motor.SPEED_CAP and client_peak > Motor.SPEED_CAP, "predicted and authoritative pad launch exceed the cap")
+	check(peak > Motor.SPRINT_CAP and client_peak > Motor.SPRINT_CAP, "predicted and authoritative pad launch exceed the cap")
 	check(peak < 34.0 and client_peak < 34.0, "loss and replay never stack the launch impulse")
 	# CPM can carry the launch over the end ramp and out of the arena.
 	var settled := await _until(func(): return player.grounded and player.velocity.is_zero_approx(), 260)
@@ -161,7 +161,7 @@ func _run() -> void:
 		heading = wrapf(heading + 0.055, -PI, PI)
 		await physics_frame
 		hops += int(was_grounded and not body.grounded)
-		too_fast = too_fast or maxf(Motor.horizontal(body.velocity).length(), first.local_speed()) > Motor.SPEED_CAP + 0.02
+		too_fast = too_fast or maxf(Motor.horizontal(body.velocity).length(), first.local_speed()) > Motor.WALK_CAP + 0.02
 		saw_takeoff = saw_takeoff or first.view.jump_time < 0.10
 		saw_landing = saw_landing or first.view.land_time < 0.12
 	check(hops >= 2 and not too_fast, "CPM repeats held jumps and remains capped under loss")
@@ -278,6 +278,7 @@ func _run() -> void:
 	var shooter_audio := [0, 0]
 	var victim_audio := [0, 0]
 	var revolvers := ArenaAudio.REVOLVER.duplicate()
+	var hits := ArenaAudio.BODY_HITS.duplicate()
 	if two.half_life:
 		var local_clips := []
 		for name in ["357_shot1", "357_shot2"]:
@@ -288,6 +289,10 @@ func _run() -> void:
 			revolvers = local_clips
 		else:
 			revolvers.append_array(local_clips)
+		for name in ArenaAudio.BULLET_HITS:
+			var sound: AudioStream = two.half_life.sound("weapons/" + name)
+			if sound:
+				hits.append(sound)
 	first.view.audio.child_entered_tree.connect(func(node: Node):
 		if node is AudioStreamPlayer and node.stream in ArenaAudio.REVOLVER:
 			shooter_audio[0] += 1
@@ -296,7 +301,7 @@ func _run() -> void:
 	second.view.audio.child_entered_tree.connect(func(node: Node):
 		if node is AudioStreamPlayer3D and node.stream in revolvers:
 			victim_audio[0] += 1
-		elif node is AudioStreamPlayer and node.stream in ArenaAudio.BODY_HITS:
+		elif node is AudioStreamPlayer and node.stream in hits:
 			victim_audio[1] += 1)
 	fire = Arena.Attack.REVOLVER
 	var saw_flinch := await _until(func(): return two.camera.rotation.x < -0.015, 26)
@@ -479,7 +484,8 @@ func _check_large_snapshot(server: Session, client: Session) -> void:
 	for id in 96:
 		var at := Vector3(rng.randf(), rng.randf(), rng.randf()) * 40.0
 		shots[1000 + id] = [at, Vector3.ZERO, tick, Vector3.FORWARD, Arena.Attack.REVOLVER]
-	var state := [server.latest_rows, shots, {}, [], server.arena.mission.state(), server.arena.pickups]
+	var marks := {1200: [Vector3(8, 2, 3), Vector3.BACK, Arena.Attack.REVOLVER, tick]}
+	var state := [server.latest_rows, shots, {}, [], server.arena.mission.state(), server.arena.pickups, marks]
 	check(var_to_bytes(state).compress(FileAccess.COMPRESSION_DEFLATE).size() > Session.SNAPSHOT_PART_BYTES,
 		"the projectile snapshot exceeds one packet")
 	server.set_physics_process(false)
@@ -491,7 +497,8 @@ func _check_large_snapshot(server: Session, client: Session) -> void:
 		applied = await _until(func(): return client.server_tick == server.arena.tick_number, 15)
 		if applied:
 			break
-	check(applied and client.view.projectiles.has(1095), "the client reassembles all parts of a large snapshot")
+	check(applied and client.view.projectiles.has(1095) and client.view.hitmark_nodes.has(1200),
+		"the client reassembles a large snapshot including its wall marks")
 	server.set_physics_process(true)
 
 
