@@ -99,23 +99,27 @@ func _carmick_mission() -> void:
 		"Carmick waits for players before starting objectives and the first wave")
 	arena.add_actor(1, Arena.Kind.PLAYER, Arena.CARMICK_SPAWNS[0])
 	arena.tick()
-	check(mission.capture_points.get_child_count() == 16 and mission.enemy_spawn.name == &"Spawner0"
+	check(mission.capture_points.get_child_count() == 16
 		and mission.active.size() == rules.ACTIVE_POINTS, "Carmick starts three of the sixteen original capture points")
-	check(arena.actors.size() == 9, "Carmick's first wave contains eight enemies")
-	for slot in 4:
-		var melee := arena.actors.get(-1 - slot) as Arena.Actor
-		var ranged := arena.actors.get(-5 - slot) as Arena.Actor
-		check(melee != null and melee.kind == Arena.Kind.MELEE_AI and melee.health > 0
-			and ranged != null and ranged.kind == Arena.Kind.RANGED_AI and ranged.health > 0
-			and Motor.horizontal(melee.spawn - mission.enemy_spawn.global_position).length() < 4.2
-			and Motor.horizontal(ranged.spawn - mission.enemy_spawn.global_position).length() < 4.2,
-			"the active spawner produces four melee chasers and four ranged mobs")
-	if not arena.actors.has(-1) or not arena.actors.has(-5) or not arena.actors.has(-2) or mission.active.is_empty():
+	check(arena.actors.size() == 10, "Carmick's first wave contains nine enemies")
+	for marker: Marker3D in mission.enemy_spawns.get_children():
+		var melee := 0
+		var ranged := 0
+		for actor in arena.actors.values():
+			if actor.health <= 0 or Motor.horizontal(actor.spawn - marker.global_position).length() > 4.2:
+				continue
+			if actor.kind == Arena.Kind.MELEE_AI:
+				melee += 1
+			elif actor.kind == Arena.Kind.RANGED_AI:
+				ranged += 1
+		check(melee == 2 and ranged == 1, "%s produces two melee mobs and one archer (got %d and %d)" % [
+			marker.name, melee, ranged])
+	if not arena.actors.has_all([-1, -4, -9]) or mission.active.is_empty():
 		arena.free()
 		return
-	var enemy := arena.actors[-1]
-	var archer := arena.actors[-5]
-	var survivor := arena.actors[-2]
+	var enemy := arena.actors[-4]
+	var archer := arena.actors[-9]
+	var survivor := arena.actors[-1]
 	var survivor_life := survivor.life
 	arena._eliminate(enemy)
 	arena._eliminate(archer)
@@ -123,7 +127,7 @@ func _carmick_mission() -> void:
 	arena.tick()
 	check(enemy.health == 0 and archer.health == 0, "both Carmick enemies wait for the next wave")
 	arena.tick()
-	check(enemy.health > 0 and archer.health > 0 and arena.actors.size() == 9 and survivor.life == survivor_life,
+	check(enemy.health > 0 and archer.health > 0 and arena.actors.size() == 10 and survivor.life == survivor_life,
 		"the next cycle replenishes vacant melee and ranged slots and keeps survivors")
 	for id in arena.actors.keys():
 		if id < 0:
@@ -192,13 +196,31 @@ func _carmick_navigation() -> void:
 	arena.mission.phase = Arena.CarmickMission.Phase.EXTRACTION
 	var curb_start := Vector3(-33.06, 2.37, 3.53)
 	var curb_top := Vector3(-33.06, 2.81, 6.13)
-	for route in [
+	var routes := [
 		[Vector3(-21, 2.37, 12), Vector3(-26, 2.78, 12), "around the courtyard wall", 1850],
 		[Vector3(8.5, 2.37, -5), Vector3(8.5, 9.23, 8.3), "up the stairs", 470],
 		[Vector3(-26, 19.4, 3.0258), Vector3(-15.5, 19.4, 3.0258), "across the rooftop bridge", 350],
 		[Vector3(-22.5, 2.37, 6.5), Vector3(-25.9, 2.79, 6.5), "over the courtyard curb", 150],
 		[curb_start, curb_top, "over the west spawn curb", 150],
-	]:
+		[Vector3(-31.2, 19.37, 22.35), Vector3(-31.2, 11.05, 5.65), "down through the roof opening", 250],
+	]
+	# Players steer through the landings. Chasers must find the turns on the baked mesh.
+	var ramps := {
+		"up the outer wall": [Vector3(-8.2, 2.37, -20.7), Vector3(4.8, 9.02, -20.7)],
+		"up the corner ramp": [Vector3(8.2, 2.37, -7.4), Vector3(8.2, 9.02, -22)],
+		"up the inner wall": [Vector3(-26.2, 2.61, -24.25), Vector3(-14, 9.02, -24.25)],
+		"into the western wall": [Vector3(-3, 2.37, 39), Vector3(-3, 2.61, 44)],
+		"up the north building ramps": [
+			Vector3(-26.2, 2.82, 7.6), Vector3(-26.2, 7.74, -2.8), Vector3(-36.2, 11.5, -2.8)],
+		"from the wall to the roof": [
+			Vector3(-52.75, 9.02, -11), Vector3(-52.75, 13.72, 1.75), Vector3(-37.5, 19.37, 1.75)],
+		"through the roof opening": [Vector3(-31.2, 11.05, 5.65), Vector3(-31.2, 19.37, 22.35)],
+	}
+	for description in ramps:
+		var points: Array = ramps[description]
+		_walk_carmick_ramp(arena, points, description)
+		routes.append([points.front(), points.back(), description, 350])
+	for route in routes:
 		arena.add_actor(-1, Arena.Kind.MELEE_AI, route[0])
 		arena.add_actor(1, Arena.Kind.PLAYER, route[1])
 		var mob := arena.actors[-1]
@@ -260,6 +282,22 @@ func _carmick_navigation() -> void:
 	check(player.health == hit and enemy.motor.position.distance_to(start) < 0.04,
 		"a Carmick chaser holds position between swings")
 	arena.free()
+
+
+func _walk_carmick_ramp(arena: Arena, points: Array, description: String) -> void:
+	arena.add_actor(1, Arena.Kind.PLAYER, points.front())
+	var player := arena.actors[1].motor
+	for goal: Vector3 in points.slice(1):
+		for i in 300:
+			var offset := Motor.horizontal(goal - player.position)
+			if offset.length() < 0.4:
+				break
+			player.tick(Vector2(offset.x, offset.z).normalized(), 0.0, false, arena.pad)
+		for i in 15:
+			player.coast(arena.pad)
+		check(player.grounded and player.position.distance_to(goal) < 0.5,
+			"player walks %s without jumping (at %s, expected %s)" % [description, player.position, goal])
+	arena.remove_actor(1)
 
 
 func _crowd_director(arena: Arena, map: RID) -> void:

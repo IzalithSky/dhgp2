@@ -381,12 +381,17 @@ func _run() -> void:
 	if joined_host:
 		check(server.arena.has_node("Carmick/FortGeometry") and second.arena.has_node("Carmick/FortGeometry"),
 			"the joining client loads the host's Carmick geometry")
+		var host_spawn: Vector3 = server.arena.actors[1].spawn
+		var client_spawn: Vector3 = server.arena.actors[second.own].spawn
+		check(host_spawn in Arena.CARMICK_SPAWNS and client_spawn in Arena.CARMICK_SPAWNS
+			and host_spawn != client_spawn and second.predicted.position.distance_to(client_spawn) < 0.1,
+			"the host and client start at distinct Carmick perimeter positions")
 		var melee_ids := second.latest_rows.keys().filter(func(id: int):
 			return id < 0 and second.latest_rows[id][10] == Arena.Kind.MELEE_AI)
 		var ranged_ids := second.latest_rows.keys().filter(func(id: int):
 			return id < 0 and second.latest_rows[id][10] == Arena.Kind.RANGED_AI)
-		check(second.mission_state.get("points", {}).size() == 3 and melee_ids.size() == 4 and ranged_ids.size() == 4,
-			"Carmick's capture points and eight melee and ranged mobs replicate to the joining client")
+		check(second.mission_state.get("points", {}).size() == 3 and melee_ids.size() == 6 and ranged_ids.size() == 3,
+			"Carmick's capture points, six melee mobs and three archers replicate to the joining client")
 		var has_melee_art := not OS.has_environment("DHGP2_PLACEHOLDERS") \
 			and ResourceLoader.exists("res://local_assets/synty/melee.scn", "PackedScene")
 		for id in melee_ids:
@@ -411,6 +416,8 @@ func _run() -> void:
 		for id in server.arena.actors.keys():
 			if id < 0:
 				server.arena.remove_actor(id)
+		server.arena.actors[second.own].motor.reset(Vector3(-18.5, 2.37, 12))
+		await frames(6)
 		second.local_input = _input_command
 		axis = Vector2.RIGHT
 		await frames(68)

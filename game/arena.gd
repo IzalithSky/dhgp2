@@ -17,8 +17,10 @@ enum Cue { REVOLVER, SHOTGUN, SWING, BOW, BODY_HIT, WORLD_HIT, PICKUP, MELEE_CON
 enum MapId { TEST, CARMICK, ALDER_LANDING }
 
 const CARMICK_SPAWNS := [
-	Vector3(-21, 2.37, 12), Vector3(-18.5, 2.37, 12), Vector3(-21, 2.37, 8), Vector3(-18.5, 2.37, 8),
-	Vector3(-21, 2.37, 4), Vector3(-18.5, 2.37, 4), Vector3(-21, 2.37, 0), Vector3(-18.5, 2.37, 0),
+	Vector3(-50, 2.39, -35), Vector3(9, 2.39, -35),
+	Vector3(-50, 2.39, 57), Vector3(-12, 2.39, 57),
+	Vector3(-67, 2.39, -19), Vector3(-67, 2.39, 40),
+	Vector3(25, 2.39, -19), Vector3(25, 2.39, 21),
 ]
 const DAMAGE := [0, 28, 6, 22, 32, 36]
 const MOB_DAMAGE := {Attack.REVOLVER: 50, Attack.SHOTGUN: 25, Attack.CROSSBOW: 100}
@@ -161,6 +163,22 @@ static func player_spawns(id: MapId) -> Array:
 		MapId.ALDER_LANDING:
 			return AlderLanding.PLAYER_SPAWNS
 	return Map.PLAYER_SPAWNS
+
+
+func player_spawn_slot(reserved: Array) -> int:
+	var spawns := player_spawns(map_id)
+	var available: Array[int] = []
+	for slot in spawns.size():
+		if not reserved.has(slot):
+			available.append(slot)
+	if available.is_empty():
+		return -1
+	if map_id == MapId.CARMICK:
+		available.shuffle()
+		for slot in available:
+			if _spawn_clear(spawns[slot], Motor.ACTOR_LAYER):
+				return slot
+	return available[0]
 
 
 static func map_available(id: MapId) -> bool:
@@ -352,26 +370,28 @@ func _tick_carmick() -> void:
 
 
 func _spawn_carmick_wave() -> void:
-	var center := to_local(mission.enemy_spawn.global_position)
-	var candidates: Array[Vector3] = [center]
-	for radius in [1.3, 2.7, 4.1]:
-		for angle in range(8):
-			candidates.append(center + Vector3(radius, 0, 0).rotated(Vector3.UP, angle * TAU / 8.0))
-	for slot in CarmickMission.MELEE_PER_WAVE + CarmickMission.RANGED_PER_WAVE:
-		var id := -1 - slot
-		if actors.has(id) and actors[id].health > 0:
-			continue
-		while not candidates.is_empty():
-			var at := _carmick_spawn_position(candidates.pop_front())
-			if at == Vector3.INF or not _spawn_clear(at, Motor.SOLID_LAYERS):
+	var slots_per_spawn := CarmickMission.MELEE_PER_SPAWN + CarmickMission.RANGED_PER_SPAWN
+	for marker: Marker3D in mission.enemy_spawns.get_children():
+		var center := to_local(marker.global_position)
+		var candidates: Array[Vector3] = [center]
+		for radius in [1.3, 2.7, 4.1]:
+			for angle in range(8):
+				candidates.append(center + Vector3(radius, 0, 0).rotated(Vector3.UP, angle * TAU / 8.0))
+		for slot in slots_per_spawn:
+			var id := -1 - marker.get_index() * slots_per_spawn - slot
+			if actors.has(id) and actors[id].health > 0:
 				continue
-			if actors.has(id):
-				actors[id].spawn = at
-				_try_spawn(actors[id])
-			else:
-				var kind := Kind.MELEE_AI if slot < CarmickMission.MELEE_PER_WAVE else Kind.RANGED_AI
-				add_actor(id, kind, at)
-			break
+			while not candidates.is_empty():
+				var at := _carmick_spawn_position(candidates.pop_front())
+				if at == Vector3.INF or not _spawn_clear(at, Motor.SOLID_LAYERS):
+					continue
+				if actors.has(id):
+					actors[id].spawn = at
+					_try_spawn(actors[id])
+				else:
+					var kind := Kind.MELEE_AI if slot < CarmickMission.MELEE_PER_SPAWN else Kind.RANGED_AI
+					add_actor(id, kind, at)
+				break
 
 
 func _carmick_spawn_position(near: Vector3) -> Vector3:

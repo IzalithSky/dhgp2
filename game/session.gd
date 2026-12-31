@@ -137,14 +137,11 @@ func _create_arena(map_id: Arena.MapId) -> void:
 func _add_player(id: int) -> void:
 	if mode != Mode.HOST and mode != Mode.DEDICATED and mode != Mode.SINGLEPLAYER:
 		return
-	var slot := 0
-	while spawn_slots.values().has(slot):
-		slot += 1
-	var spawns := Arena.player_spawns(arena.map_id)
-	if slot >= spawns.size():
+	var slot := arena.player_spawn_slot(spawn_slots.values())
+	if slot < 0:
 		return
 	spawn_slots[id] = slot
-	var spawn: Vector3 = spawns[slot]
+	var spawn: Vector3 = Arena.player_spawns(arena.map_id)[slot]
 	arena.add_actor(id, Arena.Kind.PLAYER, spawn)
 	roster[id] = Arena.Kind.PLAYER
 	if id != 1:

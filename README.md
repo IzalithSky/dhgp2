@@ -45,11 +45,13 @@ The crossbow fires one 8 cm grey ball per press. Edit the [crossbow in Blender](
 
 Fort Carmick is a port of the Unity prototype's fort with grid markings and glass barriers along the map edges. For a dedicated Carmick server, run `"$GODOT_BIN" --headless --path . -- --server --carmick`.
 
+Players start at randomly chosen positions along the four edges of the map.
+
 Three capture points are active at a time. Hold a point for three seconds to capture it. Partial progress stays when you step out. After ten captures, enemy reinforcements stop and the rooftop extraction opens. Hold extraction for five seconds to win. Dying ends a solo run. In multiplayer, progress is shared and the last player's death ends the mission. The death view stays visible for three seconds before Game Over.
 
 Edit [Carmick in Blender](art/carmick/carmick.blend) and export it as glTF Binary to `game/maps/carmick.glb`. Export the whole scene with **+Y Up** and keep the `-col` suffix on solid meshes so Godot creates their static collision during import. The Godot scene supplies lighting, and the arena supplies spawn points. [Godot collision import suffixes](https://docs.godotengine.org/en/4.8/tutorials/assets_pipeline/importing_3d_scenes/node_type_customization.html#create-collisions-col-convcol-colonly-convcolonly)
 
-The west courtyard spawner starts the mission with four melee skeletons and four archers. Every 60 seconds it fills slots vacated by killed mobs. The server routes mobs toward the nearest living player across a baked navmesh at up to 320 u/s.
+Each of the three enemy spawners starts the mission with two melee skeletons and one archer. Every 60 seconds the spawners fill slots vacated by killed mobs. The server routes mobs toward the nearest living player across a baked navmesh at up to 320 u/s.
 
 The crowd director grants one path query per tick. Followers brake to leave a 0.6 m gap in a stopped queue. When two groups approach an empty passage from opposite ends, the closer group enters first. The other group moves aside until the exit clears. If mobs jam, the director gives one mob right of way. A stalled leader gives up its turn.
 

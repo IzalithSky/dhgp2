@@ -242,6 +242,9 @@ func _check_carmick(game: Node) -> void:
 		if id < 0:
 			arena.remove_actor(id)
 	var player := arena.actors[1].motor
+	check(arena.actors[1].spawn in Arena.CARMICK_SPAWNS and player.grounded,
+		"Singleplayer starts on the ground at a Carmick perimeter spawn")
+	player.reset(Vector3(-21, 2.37, 12))
 	var start: Vector3 = player.position
 	_send_key(KEY_W, true)
 	await frames(30)
@@ -604,7 +607,21 @@ func _check_crossbow(game: Node) -> void:
 		"slot four equips the crossbow")
 	if not model:
 		return
+	var ball := model.find_child("Loaded grey ball", true, false) as MeshInstance3D
+	var sling := model.find_child("Leather sling pad", true, false) as MeshInstance3D
+	var seat := model.find_child("Sling seat", true, false) as MeshInstance3D
 	var studio: Node = game.view_weapon.studio
+	if not studio:
+		check(ball and sling and seat, "the crossbow includes the loaded ball, sling and seat")
+	if ball and sling and seat:
+		# The imported model points down -Z. The cup supports the ball from behind.
+		var round_bounds := ball.transform * ball.get_aabb()
+		var cup_bounds := sling.transform * sling.get_aabb()
+		var seat_bounds := seat.transform * seat.get_aabb()
+		check(round_bounds.get_center().z < cup_bounds.position.z
+			and round_bounds.intersects(cup_bounds)
+			and absf(round_bounds.position.y - seat_bounds.end.y) < 0.002,
+			"the ball rests on the seat in front of the drawn sling")
 	var animation := model.get_node_or_null("AnimationPlayer") as AnimationPlayer
 	var release_seen := [false]
 	if not studio:
