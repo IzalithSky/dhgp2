@@ -398,6 +398,10 @@ func local_speed() -> float:
 	return Motor.horizontal(_local_motor().velocity).length()
 
 
+func local_sprinting() -> bool:
+	return _local_motor().sprinting
+
+
 func local_ammo(weapon: int) -> int:
 	return Inventory.loaded_rounds(local_inventory(), weapon, local_equipped_id())
 

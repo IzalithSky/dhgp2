@@ -8,7 +8,7 @@ const MAX_FOV := 160.0
 const ZOOM_SECONDS := 0.15
 const DEFAULT_JUMP_EFFECT := 40.0
 const DEFAULT_LAND_EFFECT := 40.0
-const BUS_TRIM := {"Master": 0.0, "Effects": 0.0, "Ambience": -7.0}
+const BUS_TRIM := {"Master": 0.0, "Effects": 0.0, "Ambience": -13.0}
 
 var normal_fov := DEFAULT_FOV
 var zoom_fov := DEFAULT_ZOOM_FOV

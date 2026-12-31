@@ -26,6 +26,7 @@ const CROUCH_HEIGHT := STANDING_HEIGHT * (40.0 / 56.0)
 const HEIGHT_CHANGE := STANDING_HEIGHT - CROUCH_HEIGHT
 const GROUNDED_STATE := 1
 const CROUCH_STATE := 8
+const SPRINT_STATE := 16
 const EYE_DROP := STANDING_HEIGHT * (14.0 / 56.0)
 const EYE := Vector3(0, 0.61, 0)
 const PITCH_LIMIT := 1.55
@@ -35,6 +36,7 @@ var ground_normal := Vector3.UP
 var step_height := STEP_HEIGHT
 var on_pad := false
 var crouched := false
+var sprinting := false
 var hull: CollisionShape3D
 var solid_body: StaticBody3D
 var solid_hull: CollisionShape3D
@@ -82,12 +84,14 @@ func reset(at: Vector3) -> void:
 	grounded = false
 	ground_normal = Vector3.UP
 	on_pad = false
+	sprinting = false
 	_set_crouched(false)
 	solid_body.force_update_transform()
 
 
 func save_state() -> Array:
 	var flags := int(grounded) * GROUNDED_STATE | (int(on_pad) << 2) | int(crouched) * CROUCH_STATE
+	flags |= int(sprinting) * SPRINT_STATE
 	return [position, velocity, ground_normal, flags]
 
 
@@ -98,6 +102,7 @@ func restore(state: Array) -> void:
 	var flags: int = state[3]
 	grounded = bool(flags & GROUNDED_STATE)
 	on_pad = bool(flags & 4)
+	sprinting = bool(flags & SPRINT_STATE)
 	_set_crouched(bool(flags & CROUCH_STATE))
 	solid_body.force_update_transform()
 
@@ -153,11 +158,12 @@ func tick(axis: Vector2, yaw: float, jump: bool, pad: AABB, speed := WALK_SPEED,
 		velocity.y = JUMP_SPEED + maxf(velocity.y, 0.0)
 		grounded = false
 
+	sprinting = sprint and grounded and not crouched and not axis.is_zero_approx()
 	var wish := Vector3(axis.x, 0, axis.y).rotated(Vector3.UP, yaw).normalized()
 	if grounded:
 		if crouched:
 			speed = minf(speed, CROUCH_SPEED)
-		elif sprint:
+		elif sprinting:
 			speed = SPRINT_SPEED
 	var wish_speed := minf(axis.length(), 1.0) * speed
 	var gravity_delta := 0.0
@@ -236,6 +242,8 @@ func tick(axis: Vector2, yaw: float, jump: bool, pad: AABB, speed := WALK_SPEED,
 		velocity.z = post_slide.z
 	if grounded and velocity.y < 0.0:
 		velocity.y = -post_slide.dot(ground_normal) / ground_normal.y
+	# Against a wall, sprint input may produce no movement at all.
+	sprinting = sprinting and horizontal(position - start.origin).length_squared() > 0.001 ** 2
 	solid_body.force_update_transform()
 
 

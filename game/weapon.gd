@@ -13,12 +13,15 @@ const COLORS := [Color("#713eb7"), Color("#a451cb"), Color("#b38ac9")]
 const ASSETS := ["western_revolver", "western_shotgun", "sword"]
 const CROSSBOW := 4
 const BOW := 5
+const SPRINT_PITCH := deg_to_rad(17.0)
+const SPRINT_POSE_SECONDS := 0.14
 
 var receiver: StandardMaterial3D
 var tip: MeshInstance3D
 var muzzle: Marker3D
 var selected := 0
 var visual: Node3D
+var sprint_pose: Node3D
 var placeholder: Node3D
 var receiver_mesh: MeshInstance3D
 var models: Dictionary[int, Node3D] = {}
@@ -34,7 +37,13 @@ var studio: HalfLifeWeapon
 func _ready() -> void:
 	set_process(false)
 	visual = Node3D.new()
-	add_child(visual)
+	if get_parent() is Camera3D:
+		# Keep the sprint tilt separate from recoil, reload poses and the muzzle marker.
+		sprint_pose = Node3D.new()
+		add_child(sprint_pose)
+		sprint_pose.add_child(visual)
+	else:
+		add_child(visual)
 	placeholder = Node3D.new()
 	visual.add_child(placeholder)
 	receiver = _material(COLORS[0], 0.52, 0.18)
@@ -87,6 +96,8 @@ func holster() -> void:
 	reloading = false
 	reload_deadline = 0
 	visual.hide()
+	if sprint_pose:
+		sprint_pose.rotation.x = 0.0
 	_reset_pose()
 
 
@@ -149,6 +160,11 @@ func _fallback(weapon: int) -> Node3D:
 		for mesh: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
 			mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return model
+
+
+func set_sprint_pose(active: bool, delta: float) -> void:
+	var target := -SPRINT_PITCH if active else 0.0
+	sprint_pose.rotation.x = move_toward(sprint_pose.rotation.x, target, SPRINT_PITCH * delta / SPRINT_POSE_SECONDS)
 
 
 func set_reloading(active: bool, seconds := 1.0, clip := "reload", deadline := 0, elapsed := 0.0) -> void:

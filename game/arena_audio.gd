@@ -22,6 +22,7 @@ const COMBAT := {
 	Arena.Cue.SWING: [SWINGS, -8.0, 18.0],
 	Arena.Cue.MELEE_CONTACT: [SWINGS, -8.0, 18.0],
 	Arena.Cue.PICKUP: [[], -6.0, 12.0],
+	Arena.Cue.HEAL: [[], -6.0, 12.0],
 	Arena.Cue.BOW: [BOW, -7.0, 25.0],
 	Arena.Cue.BODY_HIT: [BODY_HITS, -6.0, 22.0],
 	Arena.Cue.WORLD_HIT: [WORLD_HITS, -9.0, 20.0],
@@ -88,9 +89,9 @@ func step(id: int, travel: Vector3, speed: float, crouched: bool, origin: Vector
 	stride[id] = fposmod(phase, 1.0)
 	if phase < 1.0:
 		return
-	var gain := -9.0 if id == 0 else (-4.0 if enemy else -6.0)
+	var gain := -9.0 if id == 0 else (2.0 if enemy else -6.0)
 	gain += -9.0 if crouched else sprint * 2.0
-	_play(STEPS, gain, 19.0, origin - Vector3.UP * Motor.STANDING_HEIGHT * 0.5, id == 0,
+	_play(STEPS, gain, 26.0 if enemy else 19.0, origin - Vector3.UP * Motor.STANDING_HEIGHT * 0.5, id == 0,
 		0.88 if enemy else 1.0)
 
 
@@ -126,6 +127,8 @@ func _combat(event: Array, centered: bool) -> void:
 		var stream: AudioStream
 		if kind == Arena.Cue.PICKUP:
 			stream = half_life.sound("items/9mmclip1")
+		elif kind == Arena.Cue.HEAL:
+			stream = half_life.sound("items/smallmedkit1")
 		elif LOCAL_SOUNDS.has(kind):
 			var variants: Array = LOCAL_SOUNDS[kind].get(event[5], [])
 			if not variants.is_empty():

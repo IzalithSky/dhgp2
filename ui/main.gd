@@ -990,7 +990,9 @@ func _process(delta: float) -> void:
 	view_weapon.visible = health > 0 and weapon != Arena.Attack.NONE and zoom_weight < 0.5
 	weapon_layer.visible = view_weapon.visible
 	hud_crosshair.visible = health > 0 and not inventory_layer.visible
-	var reloading := health > 0 and weapon != Arena.Attack.NONE and session.local_reload_weapon() == weapon
+	var sprinting: bool = health > 0 and Arena.AMMO_CAPACITY[weapon] > 0 and session.local_sprinting()
+	view_weapon.set_sprint_pose(sprinting, delta)
+	var reloading := health > 0 and not sprinting and weapon != Arena.Attack.NONE and session.local_reload_weapon() == weapon
 	var reserve := Inventory.count(items, Arena.AMMO_TYPE[weapon])
 	if reloading and weapon == Arena.Attack.SHOTGUN:
 		var stage := session.local_shotgun_reload()

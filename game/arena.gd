@@ -13,7 +13,7 @@ const CrowdDirector = preload("res://game/crowd_director.gd")
 enum Kind { PLAYER, MELEE_AI, RANGED_AI }
 enum Attack { NONE, REVOLVER, SHOTGUN, MELEE, CROSSBOW, BOW }
 enum ShotgunReload { NONE, START, INSERT, PUMP }
-enum Cue { REVOLVER, SHOTGUN, SWING, BOW, BODY_HIT, WORLD_HIT, PICKUP, MELEE_CONTACT }
+enum Cue { REVOLVER, SHOTGUN, SWING, BOW, BODY_HIT, WORLD_HIT, PICKUP, MELEE_CONTACT, HEAL }
 enum MapId { TEST, CARMICK, ALDER_LANDING }
 
 const CARMICK_SPAWNS := [
@@ -405,11 +405,6 @@ func _carmick_spawn_position(near: Vector3) -> Vector3:
 
 
 func _player_tick(id: int, actor: Actor) -> void:
-	if actor.reload_queued and tick_number >= actor.ready_at[actor.weapon]:
-		actor.reload_queued = false
-		_begin_reload(actor)
-	if actor.reload_until > 0 and tick_number >= actor.reload_until:
-		_advance_reload(actor)
 	var seq := actor.ack + 1
 	if actor.newest - actor.ack > Command.HISTORY:
 		# One simulation step per tick means a burst would otherwise add
@@ -434,6 +429,7 @@ func _player_tick(id: int, actor: Actor) -> void:
 	if command.is_empty():
 		if actor.health > 0:
 			actor.motor.coast(pad)
+			_tick_reload(actor)
 		return
 	actor.ack = seq
 	actor.last_command_tick = tick_number
@@ -444,6 +440,7 @@ func _player_tick(id: int, actor: Actor) -> void:
 		actor.yaw = command[3]
 		actor.pitch = command[4]
 		actor.motor.apply_command(command, pad)
+		_tick_reload(actor)
 		var buttons := int(command[5])
 		var selected := (buttons >> Command.WEAPON_SHIFT) & Command.WEAPON_MASK
 		if selected != Attack.NONE:
@@ -452,8 +449,9 @@ func _player_tick(id: int, actor: Actor) -> void:
 			_collect_item(id, actor)
 		if command[Command.ITEM] > 0:
 			_inventory_action(actor, int(command[Command.ITEM]), int(command[Command.DESTINATION]))
-		if buttons & Command.HEAL_PRESSED and actor.health < MAX_HEALTH:
-			actor.health = mini(MAX_HEALTH, actor.health + MEDKIT_HEAL * actor.inventory.take(Inventory.MEDKIT, 1))
+		if buttons & Command.HEAL_PRESSED and actor.health < MAX_HEALTH and actor.inventory.take(Inventory.MEDKIT, 1) > 0:
+			actor.health = mini(MAX_HEALTH, actor.health + MEDKIT_HEAL)
+			_sound(Cue.HEAL, actor.motor.position, id)
 		if buttons & Command.UNLOAD_PRESSED:
 			_unload(actor)
 		elif buttons & Command.RELOAD_PRESSED:
@@ -477,9 +475,20 @@ func _equip_weapon(actor: Actor, stack_id: int) -> void:
 		actor.cancel_reload()
 
 
+func _tick_reload(actor: Actor) -> void:
+	if actor.motor.sprinting:
+		actor.cancel_reload()
+		return
+	if actor.reload_queued and tick_number >= actor.ready_at[actor.weapon]:
+		actor.reload_queued = false
+		_begin_reload(actor)
+	if actor.reload_until > 0 and tick_number >= actor.reload_until:
+		_advance_reload(actor)
+
+
 func _begin_reload(actor: Actor) -> void:
 	var weapon := actor.weapon
-	if actor.reload_until > 0 or actor.inventory.loaded >= AMMO_CAPACITY[weapon] \
+	if actor.motor.sprinting or actor.reload_until > 0 or actor.inventory.loaded >= AMMO_CAPACITY[weapon] \
 			or Inventory.count(actor.inventory.stacks, AMMO_TYPE[weapon]) == 0:
 		return
 	if weapon == Attack.SHOTGUN:
@@ -1035,7 +1044,8 @@ func attack(id: int, weapon: int) -> void:
 			return
 	var uses_ammo: bool = actor.kind == Kind.PLAYER and AMMO_CAPACITY[weapon] > 0
 	var can_interrupt := actor.shotgun_reload in [ShotgunReload.INSERT, ShotgunReload.PUMP]
-	if uses_ammo and (actor.inventory.loaded == 0 or (actor.reload_until > 0 and not can_interrupt)):
+	if uses_ammo and (actor.motor.sprinting or actor.inventory.loaded == 0
+			or (actor.reload_until > 0 and not can_interrupt)):
 		return
 	var trace := _attack_trace(id, actor, weapon)
 	if weapon == Attack.MELEE:

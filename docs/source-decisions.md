@@ -39,7 +39,7 @@ The runtime reader targets the original [Half-Life](https://store.steampowered.c
 
 - Under `valve/models/`, the client reads the `v_`, `p_` and `w_` Studio models for `357`, `shotgun`, `crowbar` and `crossbow`, plus `crossbow_bolt.mdl`, `w_357ammobox.mdl`, `w_shotbox.mdl`, `w_crossbow_clip.mdl`, `w_medkit.mdl` and associated `t.mdl` texture files.
 - Under `valve/sprites/`, the client reads `640hud1.spr`, `640hud2.spr`, `640hud4.spr`, `640hud5.spr` and `640hud7.spr` for inventory icons.
-- Under `valve/sound/`, it reads weapon effects from `weapons/` and the pickup cue from `items/9mmclip1.wav`. Only cue IDs and gameplay state cross the network.
+- Under `valve/sound/`, it reads weapon effects from `weapons/` and reads the pickup and heal cues from `items/9mmclip1.wav` and `items/smallmedkit1.wav`. Only cue IDs and gameplay state cross the network.
 - The [Studio format definitions](https://github.com/ValveSoftware/halflife/blob/master/engine/studio.h) and [weapon capacities](https://github.com/ValveSoftware/halflife/blob/master/dlls/weapons.h) are references for the original GDScript implementation.
 - DHGP2 uses timing and capacity values from Valve’s [revolver](https://github.com/ValveSoftware/halflife/blob/master/dlls/python.cpp), [single shotgun shot and shell reload](https://github.com/ValveSoftware/halflife/blob/master/dlls/shotgun.cpp), [crossbow](https://github.com/ValveSoftware/halflife/blob/master/dlls/crossbow.cpp), and [crowbar](https://github.com/ValveSoftware/halflife/blob/master/dlls/crowbar.cpp) as behavioral references.
 

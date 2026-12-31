@@ -85,8 +85,9 @@ func _run() -> void:
 		return
 	var audio: ArenaAudio = game.session.view.audio
 	var ambience := audio.get_child(0) as AudioStreamPlayer
-	check(ambience.playing and ambience.stream.loop and ambience.bus == &"Ambience",
-		"entering the arena starts a looping ambience bed")
+	check(ambience.playing and ambience.stream.loop and ambience.bus == &"Ambience"
+		and is_equal_approx(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("Ambience")), -13.0),
+		"entering the arena starts the quieter ambient loop")
 	var status := game.hud_status as Label
 	check(status.is_visible_in_tree() and status.text.ends_with(" FPS")
 		and status.text.trim_suffix(" FPS").rsplit(" ", false, 1)[-1].is_valid_int(),
@@ -127,10 +128,12 @@ func _run() -> void:
 	_send_key(KEY_SHIFT, true)
 	await frames(24)
 	check(is_equal_approx(game.session.local_speed(), 9.6), "holding Shift reaches sprint speed in the running game")
-	check(is_equal_approx(game.camera.fov, 90.0), "sprint leaves the camera FOV fixed")
+	check(game.view_weapon.sprint_pose.rotation.x < -0.2 and is_equal_approx(game.camera.fov, 90.0),
+		"sprinting lowers the gun at fixed camera FOV")
 	_send_key(KEY_SHIFT, false)
 	await frames(24)
-	check(is_equal_approx(game.session.local_speed(), 4.5), "releasing Shift returns to walking speed")
+	check(is_equal_approx(game.session.local_speed(), 4.5) and is_zero_approx(game.view_weapon.sprint_pose.rotation.x),
+		"releasing Shift returns to walking speed and raises the gun")
 	_send_key(KEY_S, false)
 	await frames(24)
 	var jump_start: float = game.session.camera_position().y
@@ -807,10 +810,20 @@ func _check_medkit(game: Node, actor: Arena.Actor, arena: Arena, grid: Control) 
 	await frames(6)
 	check(not arena.pickups.has(medkit) and Inventory.count(actor.inventory.stacks, Inventory.MEDKIT) == 1
 		and actor.health == Arena.MAX_HEALTH, "F stores the medkit")
+	var heal_clip: AudioStream = game.half_life.sound("items/smallmedkit1") if game.half_life else null
+	if game.half_life and FileAccess.file_exists(game.half_life.directory.path_join("sound/items/smallmedkit1.wav")):
+		check(heal_clip != null, "the installed Half-Life medkit sound decodes")
+	var healed_cues := [0]
+	var listen := func(node: Node):
+		if heal_clip and node is AudioStreamPlayer and node.stream == heal_clip:
+			healed_cues[0] += 1
+	var audio: ArenaAudio = game.session.view.audio
+	audio.child_entered_tree.connect(listen)
 	_send_key(KEY_V, true)
 	_send_key(KEY_V, false)
 	await frames(5)
-	check(Inventory.count(actor.inventory.stacks, Inventory.MEDKIT) == 1, "V keeps the medkit at full health")
+	check(Inventory.count(actor.inventory.stacks, Inventory.MEDKIT) == 1 and healed_cues[0] == 0,
+		"V keeps the medkit and stays quiet at full health")
 	_send_key(KEY_TAB, true)
 	_send_key(KEY_TAB, false)
 	await frames(5)
@@ -839,6 +852,9 @@ func _check_medkit(game: Node, actor: Arena.Actor, arena: Arena, grid: Control) 
 		await frames(5)
 		check(actor.health == Arena.MAX_HEALTH and Inventory.count(actor.inventory.stacks, Inventory.MEDKIT) == 0,
 			"V consumes one medkit and caps healing at full health")
+		if heal_clip:
+			check(healed_cues[0] == 1, "a successful heal plays the installed Half-Life medkit sound once")
+	audio.child_entered_tree.disconnect(listen)
 	game.yaw = 0.0
 	game.pitch = 0.0
 
@@ -871,6 +887,7 @@ func _check_death_view(game: Node, rendered: bool) -> void:
 		arena.actors[id].next_attack = arena.tick_number + Arena.RESPAWN_TICKS * 2
 	actor.health = Arena.MAX_HEALTH
 	actor.motor.reset(Vector3(6, 0.87, 6))
+	await _check_enemy_steps(game, arena)
 	await _check_mob_flash(game, rendered)
 	arena.actors[-2].motor.reset(Vector3(12, 0.87, 6))
 	await frames(4)
@@ -910,6 +927,25 @@ func _check_death_view(game: Node, rendered: bool) -> void:
 	check(actor.health > 0 and is_zero_approx(game.camera.rotation.z) and game.hud_crosshair.visible,
 		"respawn restores the normal view and reticle (health %s, roll %s, visible %s)" % [
 			actor.health, game.camera.rotation.z, game.hud_crosshair.visible])
+
+
+func _check_enemy_steps(game: Node, arena: Arena) -> void:
+	var mob := arena.actors[-1]
+	var original := mob.motor.save_state()
+	mob.motor.reset(Vector3(16, 0.87, 6))
+	var heard := [false]
+	var audio: ArenaAudio = game.session.view.audio
+	var listen := func(node: Node):
+		if node is AudioStreamPlayer3D and node.stream in ArenaAudio.STEPS:
+			heard[0] = node.bus == &"Effects" and node.max_distance >= 26.0 and node.volume_db > 0.0
+	audio.child_entered_tree.connect(listen)
+	for i in 40:
+		await physics_frame
+		if heard[0]:
+			break
+	audio.child_entered_tree.disconnect(listen)
+	mob.motor.restore(original)
+	check(heard[0], "an approaching enemy plays a louder positional footstep in the arena")
 
 
 func _check_mob_flash(game: Node, rendered: bool) -> void:

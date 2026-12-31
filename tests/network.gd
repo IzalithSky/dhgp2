@@ -106,19 +106,27 @@ func _run() -> void:
 		is_equal_approx(second.view.weapons[first_id].position.y, Motor.EYE.y),
 		"standing reaches both clients after crouch release")
 
+	var sprinter := server.arena.actors[first_id]
+	sprinter.inventory.loaded = 7
+	sprint = true
+	reload_press = true
+	var stationary_reload := await _until(func(): return first.local_reload_weapon() == Arena.Attack.SHOTGUN, 35)
+	check(stationary_reload and not first.local_sprinting(), "holding sprint while standing still allows reload over ENet")
 	# Sprint away from the pad so its impulse cannot affect the speed check.
 	axis = Vector2.DOWN
-	sprint = true
 	await frames(36)
 	check(absf(Motor.horizontal(player.velocity).length() - Motor.SPRINT_SPEED) < 0.1
-		and absf(first.local_speed() - Motor.SPRINT_SPEED) < 0.1,
+		and absf(first.local_speed() - Motor.SPRINT_SPEED) < 0.1 and player.sprinting and first.local_sprinting(),
 		"sprint reaches the same speed on the server and predicting client under loss")
+	check(first.local_reload_weapon() == Arena.Attack.NONE and sprinter.reload_until == 0
+		and first.local_ammo(Arena.Attack.SHOTGUN) == 7, "active sprint cancels the shotgun reload across packet loss")
 	sprint = false
 	await frames(36)
 	check(absf(Motor.horizontal(player.velocity).length() - Motor.WALK_SPEED) < 0.1
 		and absf(first.local_speed() - Motor.WALK_SPEED) < 0.1,
 		"releasing sprint returns both peers to walking speed")
 	axis = Vector2.ZERO
+	sprinter.inventory.loaded = Arena.AMMO_CAPACITY[Arena.Attack.SHOTGUN]
 	player.reset(Vector3(0, 0.87, 1))
 	await frames(22)
 

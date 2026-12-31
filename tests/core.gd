@@ -40,6 +40,7 @@ func _run() -> void:
 	await _fire_intervals()
 	await _reloads()
 	await _shotgun_reload()
+	await _sprint_combat()
 	await _ground_ammo()
 	await _mob_windups()
 	await _carmick_mission()
@@ -1445,6 +1446,67 @@ func _shotgun_reload() -> void:
 	arena.queue_free()
 
 
+func _sprint_combat() -> void:
+	var arena := Arena.new()
+	root.add_child(arena)
+	arena.add_actor(1, Arena.Kind.PLAYER, Vector3(10, 0.87, 6))
+	await frames(2)
+	arena.tick()
+	var actor := arena.actors[1]
+	var send := func(axis: Vector2, fire := 0, reload_press := false, crouch := false):
+		arena.submit(1, Command.make(actor.ack + 1, axis, 0, 0, false, fire, false, crouch, 0, true, reload_press))
+		arena.tick()
+	var revolver := Arena.Attack.REVOLVER
+	var revolver_rounds: int = Arena.AMMO_CAPACITY[revolver] - 1
+	actor.inventory.loaded = revolver_rounds
+	var effect := arena.next_effect
+	send.call(Vector2.ZERO, 0, true)
+	var deadline := actor.reload_until
+	send.call(Vector2.ZERO)
+	check(not actor.motor.sprinting and deadline > 0 and actor.reload_until == deadline,
+		"holding sprint without movement allows a reload to start and continue")
+
+	while arena.tick_number < deadline - 1:
+		arena.tick()
+	send.call(Vector2.UP, revolver, true)
+	check(actor.motor.sprinting and actor.reload_until == 0 and actor.inventory.loaded == revolver_rounds
+		and arena.next_effect == effect, "moving with sprint interrupts a reload on its deadline and blocks fire")
+	var saved := actor.motor.save_state()
+	actor.motor.coast(arena.pad)
+	actor.motor.restore(saved)
+	check(actor.motor.sprinting, "sprint state survives the snapshot used for movement replay")
+
+	for slot in [Arena.Attack.SHOTGUN, Arena.Attack.CROSSBOW]:
+		arena._select_weapon(actor, slot)
+		var expected_loaded: int = Arena.AMMO_CAPACITY[slot] - 1
+		actor.inventory.loaded = expected_loaded
+		send.call(Vector2.UP, slot, true)
+		check(actor.motor.sprinting and actor.reload_until == 0 and not actor.reload_queued
+			and actor.inventory.loaded == expected_loaded and arena.next_effect == effect,
+			"sprinting blocks shooting and reloading slot %d" % slot)
+	send.call(Vector2.UP, Arena.Attack.MELEE)
+	check(actor.motor.sprinting and actor.weapon == Arena.Attack.MELEE and arena.next_effect == effect + 1,
+		"melee swings while sprinting")
+
+	arena._select_weapon(actor, Arena.Attack.SHOTGUN)
+	send.call(Vector2.UP, 0, true, true)
+	check(not actor.motor.sprinting and actor.shotgun_reload == Arena.ShotgunReload.START,
+		"crouching takes priority and allows a reload even with sprint and movement held")
+	actor.inventory.loaded -= 1
+	var first_shell: int = (Arena.SHOTGUN_RELOAD_TICKS[Arena.ShotgunReload.START]
+		+ Arena.SHOTGUN_RELOAD_TICKS[Arena.ShotgunReload.INSERT])
+	for i in first_shell:
+		arena.tick()
+	var loaded := actor.inventory.loaded
+	var reserve := Inventory.count(actor.inventory.stacks, Inventory.Ammo.SHELL)
+	send.call(Vector2.UP)
+	arena.tick()
+	check(actor.shotgun_reload == Arena.ShotgunReload.NONE and actor.reload_until == 0
+		and actor.inventory.loaded == loaded and Inventory.count(actor.inventory.stacks, Inventory.Ammo.SHELL) == reserve,
+		"sprint cancels a shotgun reload, preserves inserted shells and leaves it stopped after sprint")
+	arena.queue_free()
+
+
 func _ground_ammo() -> void:
 	var arena := Arena.new()
 	root.add_child(arena)
@@ -1544,7 +1606,7 @@ func _menus() -> void:
 	check(view.volumes == {"Master": 50.0, "Effects": 0.0, "Ambience": 25.0}
 		and is_equal_approx(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("Master")), linear_to_db(0.5))
 		and AudioServer.is_bus_mute(AudioServer.get_bus_index("Effects"))
-		and is_equal_approx(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("Ambience")), -7.0 + linear_to_db(0.25)),
+		and is_equal_approx(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("Ambience")), -13.0 + linear_to_db(0.25)),
 		"each saved volume applies independently and preserves the ambience trim")
 	check(view.normal_fov == 100.0 and view.zoom_fov == 32.5, "both FOV settings persist")
 	check(view.jump_effect == 0.0 and view.land_effect == 65.0, "both impact strengths persist independently")
