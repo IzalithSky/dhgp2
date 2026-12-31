@@ -476,13 +476,20 @@ func show_pickups(items: Dictionary) -> void:
 		if weapon:
 			_dropped_weapon(model, weapon)
 			continue
-		var color: Color = AmmoArt.COLORS[pickup[1]]
+		var medkit: bool = pickup[1] == Inventory.MEDKIT
+		var color: Color = AmmoArt.MEDKIT_COLOR if medkit else AmmoArt.COLORS[pickup[1]]
 		var box := BoxMesh.new()
 		box.size = Vector3(0.42, 0.19, 0.26)
 		_mesh(box, color.darkened(0.60), model)
 		var lid := BoxMesh.new()
 		lid.size = Vector3(0.44, 0.035, 0.28)
 		_mesh(lid, color, model).position.y = 0.08
+		if medkit:
+			for extent in [Vector3(0.17, 0.012, 0.057), Vector3(0.057, 0.012, 0.17)]:
+				var arm := BoxMesh.new()
+				arm.size = extent
+				_mesh(arm, Color.WHITE, model).position.y = 0.103
+			continue
 		var icon := Sprite3D.new()
 		icon.texture = AmmoArt.ICONS[pickup[1]]
 		icon.billboard = BaseMaterial3D.BILLBOARD_ENABLED

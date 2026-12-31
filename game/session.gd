@@ -332,6 +332,7 @@ func _publish() -> void:
 			actor.inventory.stacks.duplicate() if actor.inventory else {}, actor.reload_until, actor.shot_weapon]
 		if actor.inventory:
 			rows[id].append(actor.shotgun_reload)
+			rows[id].append(actor.inventory.equipped_id)
 	var shots := {}
 	for id in arena.projectiles:
 		var shot := arena.projectiles[id]
@@ -398,7 +399,19 @@ func local_speed() -> float:
 
 
 func local_ammo(weapon: int) -> int:
-	return Inventory.loaded_rounds(local_inventory(), weapon)
+	return Inventory.loaded_rounds(local_inventory(), weapon, local_equipped_id())
+
+
+func local_equipped_id() -> int:
+	if mode == Mode.CLIENT:
+		return latest_rows[own][16] if latest_rows.has(own) else 0
+	return arena.actors[own].inventory.equipped_id
+
+
+func local_weapon() -> int:
+	if mode == Mode.CLIENT:
+		return latest_rows[own][4] if latest_rows.has(own) else Arena.Attack.NONE
+	return arena.actors[own].weapon
 
 
 func local_inventory() -> Dictionary:

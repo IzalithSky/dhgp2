@@ -62,6 +62,7 @@ const PROJECTILE_GRAVITY := Vector3(0, -9.81, 0)
 const PROJECTILE_DRAG := [0.0, 0.0015, 0.009, 0.0, 0.012, ARROW_DRAG]
 const PROJECTILE_SPEED := [0.0, REVOLVER_SPEED, SHOTGUN_SPEED, 0.0, CROSSBOW_SPEED, ARROW_SPEED]
 const MAX_HEALTH := 100
+const MEDKIT_HEAL := 25
 const MOB_STEP_HEIGHT := 0.55
 const RESPAWN_TICKS := 120
 const MAX_PROJECTILES := 256
@@ -99,7 +100,7 @@ class Actor:
 	var inventory: Inventory
 	var weapon := Attack.NONE:
 		get:
-			return Inventory.equipped(inventory.stacks) as Attack if inventory else weapon
+			return inventory.weapon as Attack if inventory else weapon
 	var ready_at := PackedInt32Array()
 	var reload_queued := false
 	var reload_until := 0
@@ -451,6 +452,8 @@ func _player_tick(id: int, actor: Actor) -> void:
 			_collect_item(id, actor)
 		if command[Command.ITEM] > 0:
 			_inventory_action(actor, int(command[Command.ITEM]), int(command[Command.DESTINATION]))
+		if buttons & Command.HEAL_PRESSED and actor.health < MAX_HEALTH:
+			actor.health = mini(MAX_HEALTH, actor.health + MEDKIT_HEAL * actor.inventory.take(Inventory.MEDKIT, 1))
 		if buttons & Command.UNLOAD_PRESSED:
 			_unload(actor)
 		elif buttons & Command.RELOAD_PRESSED:
@@ -464,9 +467,14 @@ func _select_weapon(actor: Actor, weapon: int) -> bool:
 	var slot := Inventory.weapon_slot(actor.inventory.stacks, weapon)
 	if slot < 0:
 		return false
-	actor.inventory.move_item(slot, Inventory.EQUIPPED)
-	actor.cancel_reload()
+	_equip_weapon(actor, actor.inventory.stacks[slot].z)
 	return true
+
+
+func _equip_weapon(actor: Actor, stack_id: int) -> void:
+	if actor.inventory.equipped_id != stack_id:
+		actor.inventory.equipped_id = stack_id
+		actor.cancel_reload()
 
 
 func _begin_reload(actor: Actor) -> void:
@@ -529,6 +537,9 @@ func _place_supplies() -> void:
 			var ground := _ammo_floor(to_global(site + offset), 2.3)
 			if ground != Vector3.INF:
 				_add_pickup(ground, ammo, Inventory.STACK_LIMIT[ammo])
+		var medkit := _ammo_floor(to_global(site + Vector3(0.7, 0, 0.95)), 2.3)
+		if medkit != Vector3.INF:
+			_add_pickup(medkit, Inventory.MEDKIT, 1)
 
 
 func _ammo_floor(from: Vector3, depth: float) -> Vector3:
@@ -589,17 +600,19 @@ func _inventory_action(actor: Actor, stack_id: int, destination: int) -> void:
 	var slot := Inventory.slot_of(actor.inventory.stacks, stack_id)
 	if slot < 0:
 		return
-	var equipped: Vector3i = actor.inventory.stacks.get(Inventory.EQUIPPED, Vector3i.ZERO)
-	if destination != Inventory.DROP:
+	var box := actor.inventory.stacks[slot]
+	if destination == Inventory.EQUIP:
+		if Inventory.weapon_type(box.x):
+			_equip_weapon(actor, box.z)
+	elif destination != Inventory.DROP:
 		actor.inventory.move_item(slot, destination)
 	elif pickups.size() < MAX_PICKUPS:
 		var ground := _drop_position(actor)
 		if ground != Vector3.INF:
-			var box := actor.inventory.stacks[slot]
 			_add_pickup(ground, box.x, box.y)
 			actor.inventory.stacks.erase(slot)
-	if equipped.z != actor.inventory.stacks.get(Inventory.EQUIPPED, Vector3i.ZERO).z:
-		actor.cancel_reload()
+			if box.z == actor.inventory.equipped_id:
+				_equip_weapon(actor, 0)
 
 
 func _drop_position(actor: Actor) -> Vector3:

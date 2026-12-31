@@ -878,7 +878,7 @@ func _command_stream() -> void:
 	world.submit(3, Command.make(61, Vector2.ZERO, NAN, 0, false, 0))
 	world.submit(3, Command.make(61, Vector2.ZERO, 0, 0, false, 0, false, false, Arena.Attack.BOW))
 	world.submit(3, Command.make(61, Vector2.ZERO, 0, 0, false, 0, false, false, 0, false,
-		false, false, false, Vector2i(1, Inventory.EQUIPPED + 1)))
+		false, false, false, Vector2i(1, Inventory.CELLS)))
 	world.submit(3, Command.make(1000000, Vector2.ZERO, 0, 0, false, 1))
 	check(actor.pending.size() == before, "invalid fire, angles, selection, inventory cell and future sequence are rejected")
 
@@ -1193,19 +1193,25 @@ func _weapon_inventory() -> void:
 	arena.pickups.clear()
 	var actor := arena.actors[1]
 	var items := actor.inventory.stacks
-	var hand := Inventory.EQUIPPED
-	var initial := items[hand]
+	var revolver_slot := Inventory.weapon_slot(items, Arena.Attack.REVOLVER)
+	var initial := items[revolver_slot]
 	var shotgun := Arena.Attack.SHOTGUN
 	var slot := Inventory.weapon_slot(items, shotgun)
 	check(items.size() == 7 and actor.weapon == Arena.Attack.REVOLVER
-		and Inventory.anchor_at(items, slot + 1) == slot, "one weapon is held, three take grid space alongside ammo")
-	arena._inventory_action(actor, items[0].z, hand)
-	check(items[hand] == initial, "ammo cannot replace an equipped weapon")
+		and Inventory.anchor_at(items, slot + Inventory.COLUMNS + 3) == slot
+		and Inventory.anchor_at(items, 23) == 0 and Inventory.anchor_at(items, 32) == revolver_slot
+		and Inventory.anchor_at(items, 27) == 24, "all starter weapons occupy their full footprints in the grid")
+	arena._inventory_action(actor, items[8].z, Inventory.EQUIP)
+	check(actor.weapon == Arena.Attack.REVOLVER, "ammo cannot be equipped as a weapon")
 	arena._select_weapon(actor, shotgun)
-	check(items[slot] == initial and actor.weapon == shotgun, "a number key swaps weapons in place")
+	check(items[revolver_slot] == initial and actor.weapon == shotgun and actor.inventory.equipped_id == items[slot].z,
+		"selecting a weapon leaves both grid positions unchanged")
+	var misplaced := Inventory.fits(items, 29, Inventory.weapon_item(shotgun), slot)
+	var too_low := Inventory.fits(items, 33, Inventory.weapon_item(shotgun), slot)
+	check(not misplaced and not too_low, "a multi-row weapon cannot extend past either grid edge")
 	actor.inventory.loaded = 3
 	arena._begin_reload(actor)
-	var gun := items[hand]
+	var gun := items[slot]
 	var dropped := arena.next_pickup
 	arena._inventory_action(actor, gun.z, Inventory.DROP)
 	arena._inventory_action(actor, gun.z, Inventory.DROP)
@@ -1221,7 +1227,7 @@ func _weapon_inventory() -> void:
 	actor.yaw = atan2(-direction.x, -direction.z)
 	arena._collect_item(1, actor)
 	slot = Inventory.weapon_slot(items, shotgun)
-	check(slot >= 0 and slot != hand and items[slot].y == 3 and items[slot].z != gun.z
+	check(slot >= 0 and items[slot].y == 3 and items[slot].z != gun.z
 		and actor.weapon == Arena.Attack.REVOLVER, "a retrieved gun keeps its load and receives a fresh ID in storage")
 	arena._inventory_action(actor, gun.z, Inventory.DROP)
 	check(arena.pickups.is_empty(), "an old drop request cannot remove the retrieved gun")
@@ -1231,13 +1237,17 @@ func _weapon_inventory() -> void:
 	check(actor.inventory.add_weapon(initial.x, 1), "a second gun of the same kind can be stored")
 	var other := -1
 	for cell in items:
-		if cell != hand and items[cell].x == initial.x:
+		if cell != revolver_slot and items[cell].x == initial.x:
 			other = cell
-	arena._inventory_action(actor, items[other].z, hand)
-	check(actor.inventory.loaded == 1 and items[other] == initial, "identical guns retain independent loads")
+	arena._inventory_action(actor, items[other].z, Inventory.EQUIP)
+	check(actor.inventory.loaded == 1 and items[revolver_slot] == initial, "identical guns retain independent loads")
+	var equipped := actor.inventory.equipped_id
+	arena._inventory_action(actor, equipped, other + 1)
+	check(Inventory.slot_of(items, equipped) == other + 1 and actor.inventory.loaded == 1,
+		"moving an equipped weapon preserves its ID and loaded rounds")
 	actor.inventory.add(Inventory.Ammo.SHELL, 1000)
 	arena._collect_item(1, actor)
-	check(arena.pickups.size() == 1 and Inventory.weapon_space(items) < 0, "a full grid leaves a weapon on the ground")
+	check(arena.pickups.size() == 1 and Inventory.space_for(items, gun.x) < 0, "a full grid leaves a weapon on the ground")
 	arena.queue_free()
 
 
@@ -1441,7 +1451,7 @@ func _ground_ammo() -> void:
 	arena.add_actor(1, Arena.Kind.PLAYER, Vector3(19, 0.87, -15.95))
 	await frames(2)
 	arena.tick()
-	check(arena.pickups.size() == 6, "the Test Arena places two sets of ammo boxes")
+	check(arena.pickups.size() == 8, "the Test Arena places ammo and a medkit at each supply site")
 	arena.pickups.clear()
 	var actor := arena.actors[1]
 	var ammo := Inventory.Ammo.BALL
@@ -1481,7 +1491,8 @@ func _menus() -> void:
 	root.add_child(ui)
 	check(ui.find_child("Exit", true, false) != null, "main menu has Exit Game")
 	check(ui.bindings.values.jump == [KEY_SPACE, -MOUSE_BUTTON_WHEEL_DOWN], "older bindings gain the default alternate")
-	check(ui.bindings.values.reload == [KEY_R, 0], "older bindings gain the default reload key")
+	check(ui.bindings.values.reload == [KEY_R, 0] and ui.bindings.values.heal == [KEY_V, 0],
+		"older bindings gain the default reload and medkit keys")
 	_press(ui, "KeyBindings")
 	_press(ui, "forward2")
 	var key := InputEventKey.new()
@@ -1519,10 +1530,22 @@ func _menus() -> void:
 	ui.zoom_fov_input.value = 32.5
 	ui.jump_effect_input.value = 0.0
 	ui.land_effect_input.value = 65.0
+	ui.volume_inputs["Master"].value = 50.0
+	ui.volume_inputs["Effects"].value = 0.0
+	ui.volume_inputs["Ambience"].value = 25.0
+	DirAccess.make_dir_recursive_absolute("user://fake_install/valve/models")
+	var install := ProjectSettings.globalize_path("user://fake_install")
+	ui.half_life_dialog.dir_selected.emit(install)
 	_press(ui, "Apply")
 	var view := ViewSettings.new()
 	view.load_saved()
 	check(not view.use_half_life and not ui.half_life, "disabling Half-Life art applies and persists")
+	check(view.half_life_path == install, "the selected Half-Life folder persists locally")
+	check(view.volumes == {"Master": 50.0, "Effects": 0.0, "Ambience": 25.0}
+		and is_equal_approx(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("Master")), linear_to_db(0.5))
+		and AudioServer.is_bus_mute(AudioServer.get_bus_index("Effects"))
+		and is_equal_approx(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("Ambience")), -7.0 + linear_to_db(0.25)),
+		"each saved volume applies independently and preserves the ambience trim")
 	check(view.normal_fov == 100.0 and view.zoom_fov == 32.5, "both FOV settings persist")
 	check(view.jump_effect == 0.0 and view.land_effect == 65.0, "both impact strengths persist independently")
 	ui._input(escape_event)

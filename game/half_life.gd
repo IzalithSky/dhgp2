@@ -5,6 +5,10 @@ const Inventory = preload("res://game/inventory.gd")
 const Model = preload("res://game/goldsrc_model.gd")
 const WEAPONS := ["", "357", "shotgun", "crowbar", "crossbow"]
 const PICKUPS := ["", "w_357ammobox", "w_shotbox", "w_crossbow_clip"]
+# The 640 HUD atlases contain the original weapon and ammo pickup images.
+const WEAPON_ICONS := [Vector3i.ZERO, Vector3i(1, 0, 90), Vector3i(1, 0, 180),
+	Vector3i(1, 0, 0), Vector3i(2, 0, 0)]
+const AMMO_ICONS := [Vector3i.ZERO, Vector3i(7, 24, 72), Vector3i(7, 72, 72), Vector3i(7, 96, 72)]
 const SEQUENCES := [
 	[],
 	["idle1", "draw", "fire1", "reload"],
@@ -16,13 +20,17 @@ const SEQUENCES := [
 var directory: String
 var models: Dictionary[String, Model] = {}
 var sounds: Dictionary[String, AudioStreamWAV] = {}
+var hud_atlases: Dictionary[int, Image] = {}
+var hud_icons: Dictionary[Vector2i, Texture2D] = {}
 
 
-static func find_install() -> String:
+static func find_install(configured := "") -> String:
 	if OS.has_environment("DHGP2_PLACEHOLDERS"):
 		return ""
+	if not configured.is_empty():
+		return valve_dir(configured)
 	if OS.has_environment("DHGP2_HALF_LIFE"):
-		return _valve_dir(OS.get_environment("DHGP2_HALF_LIFE"))
+		return valve_dir(OS.get_environment("DHGP2_HALF_LIFE"))
 	var home := OS.get_environment("HOME")
 	var roots: Array[String] = []
 	if OS.get_name() == "Windows":
@@ -41,13 +49,13 @@ static func find_install() -> String:
 					var path := line.trim_prefix('"path"').strip_edges().trim_prefix('"').trim_suffix('"')
 					libraries.append(path.replace("\\\\", "/"))
 		for library: String in libraries:
-			var result := _valve_dir(library.path_join("steamapps/common/Half-Life"))
+			var result := valve_dir(library.path_join("steamapps/common/Half-Life"))
 			if not result.is_empty():
 				return result
 	return ""
 
 
-static func _valve_dir(install: String) -> String:
+static func valve_dir(install: String) -> String:
 	if not install.is_absolute_path():
 		return ""
 	var root := install.replace("\\", "/").trim_suffix("/")
@@ -108,7 +116,12 @@ func bolt() -> Node3D:
 
 func pickup(kind: int, floor_offset: float) -> MeshInstance3D:
 	var weapon := Inventory.weapon_type(kind)
-	var model := _model("w_" + WEAPONS[weapon] if weapon else PICKUPS[kind])
+	var stem := "w_medkit"
+	if weapon:
+		stem = "w_" + WEAPONS[weapon]
+	elif kind != Inventory.MEDKIT:
+		stem = PICKUPS[kind]
+	var model := _model(stem)
 	if not model:
 		return null
 	var item := MeshInstance3D.new()
@@ -121,6 +134,57 @@ func pickup(kind: int, floor_offset: float) -> MeshInstance3D:
 	item.position = -Vector3(box.get_center().x, box.position.y, box.get_center().z) * factor
 	item.position.y -= floor_offset
 	return item
+
+
+func inventory_icon(item: int, equipped: bool) -> Texture2D:
+	if item == Inventory.MEDKIT:
+		return null
+	var key := Vector2i(item, int(equipped))
+	if not hud_icons.has(key):
+		var weapon := Inventory.weapon_type(item)
+		var icon: Vector3i = WEAPON_ICONS[weapon] if weapon else AMMO_ICONS[item]
+		var atlas_id := icon.x + (3 if weapon and equipped else 0)
+		if not hud_atlases.has(atlas_id):
+			hud_atlases[atlas_id] = _hud_atlas(atlas_id)
+		var atlas := hud_atlases[atlas_id]
+		var extent := Vector2i(170, 45) if weapon else Vector2i(24, 24)
+		var region := Rect2i(Vector2i(icon.y, icon.z), extent)
+		var texture: Texture2D
+		if atlas and Rect2i(Vector2i.ZERO, atlas.get_size()).encloses(region):
+			texture = ImageTexture.create_from_image(atlas.get_region(region))
+		hud_icons[key] = texture
+	return hud_icons[key]
+
+
+func _hud_atlas(id: int) -> Image:
+	var file := FileAccess.open(directory.path_join("sprites/640hud%d.spr" % id), FileAccess.READ)
+	if not file or file.get_length() < 62 or file.get_length() > 1048576:
+		return null
+	var bytes := file.get_buffer(file.get_length())
+	# The original HUD atlases are additive, with palette brightness controlling the tint.
+	if bytes.slice(0, 4).get_string_from_ascii() != "IDSP" or bytes.decode_u32(4) != 2 \
+			or bytes.decode_u32(12) != 1 or bytes.decode_u32(28) != 1:
+		return null
+	var colors := bytes.decode_u16(40)
+	var frame := 42 + colors * 3
+	var pixels := frame + 20
+	if colors == 0 or colors > 256 or pixels > bytes.size() or bytes.decode_u32(frame) != 0:
+		return null
+	var width := bytes.decode_u32(frame + 12)
+	var height := bytes.decode_u32(frame + 16)
+	if width == 0 or height == 0 or width > 1024 or height > 1024 or pixels + width * height > bytes.size():
+		return null
+	var rgba := PackedByteArray()
+	rgba.resize(width * height * 4)
+	rgba.fill(255)
+	var opacity := PackedByteArray()
+	opacity.resize(256)
+	for index in colors:
+		var rgb := 42 + index * 3
+		opacity[index] = maxi(bytes[rgb], maxi(bytes[rgb + 1], bytes[rgb + 2]))
+	for index in width * height:
+		rgba[index * 4 + 3] = opacity[bytes[pixels + index]]
+	return Image.create_from_data(width, height, false, Image.FORMAT_RGBA8, rgba)
 
 
 func sound(stem: String) -> AudioStreamWAV:

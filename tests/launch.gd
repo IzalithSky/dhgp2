@@ -42,7 +42,7 @@ func _run() -> void:
 		await RenderingServer.frame_post_draw
 		var panel := game.center.get_child(0) as Control
 		check(game.find_child("crouch1", true, false) != null and game.find_child("sprint2", true, false) != null
-			and game.find_child("reload1", true, false) != null
+			and game.find_child("reload1", true, false) != null and game.find_child("heal1", true, false) != null
 			and game.find_child("inventory1", true, false) != null and game.find_child("interact1", true, false) != null
 			and root.get_visible_rect().encloses(panel.get_global_rect()),
 			"the rendered binding menu fits its reload row and navigation (%s within %s)" % [
@@ -51,9 +51,9 @@ func _run() -> void:
 		game.find_child("Settings", true, false).pressed.emit()
 		await RenderingServer.frame_post_draw
 		panel = game.center.get_child(0) as Control
-		check(game.find_child("JumpEffect", true, false) != null and game.find_child("LandEffect", true, false) != null
+		check(game.find_child("MasterVolume", true, false) != null and game.find_child("HalfLifePath", true, false) != null
 			and root.get_visible_rect().encloses(panel.get_global_rect()),
-			"both camera strengths and the Settings menu fit the rendered window")
+			"volume, Half-Life folder selection and Settings navigation fit the rendered window")
 		game.find_child("Back", true, false).pressed.emit()
 
 	_send_key(KEY_ENTER, true)
@@ -447,11 +447,19 @@ func _check_half_life(game: Node) -> void:
 	for id in view.pickup_models:
 		var ammo: int = game.session.arena.pickups[id][1]
 		var mesh := view.pickup_models[id].get_child(0) as MeshInstance3D
-		var asset := pack.models[HalfLife.PICKUPS[ammo]]
+		var asset := pack.models["w_medkit" if ammo == Inventory.MEDKIT else HalfLife.PICKUPS[ammo]]
 		if asset:
 			check(mesh and mesh.mesh == asset.mesh and mesh.mesh.get_surface_count() > 0,
 				"the ground pickup uses the matching local ammo mesh")
+	for ammo in range(Inventory.Ammo.CARTRIDGE, Inventory.Ammo.BALL + 1):
+		if FileAccess.file_exists(pack.directory.path_join("sprites/640hud7.spr")):
+			check(pack.inventory_icon(ammo, false) != null, "the installed ammo pickup sprite decodes")
 	for weapon in range(1, 5):
+		var kind := Inventory.weapon_item(weapon)
+		var atlas: int = HalfLife.WEAPON_ICONS[weapon].x
+		for equipped in [false, true]:
+			if FileAccess.file_exists(pack.directory.path_join("sprites/640hud%d.spr" % (atlas + 3 * int(equipped)))):
+				check(pack.inventory_icon(kind, equipped) != null, "the installed weapon selection sprite decodes")
 		game._choose_weapon(weapon)
 		await process_frame
 		await process_frame
@@ -690,8 +698,12 @@ func _check_inventory(game: Node, rendered: bool) -> void:
 	if rendered:
 		await RenderingServer.frame_post_draw
 		check(root.get_visible_rect().encloses(grid.get_global_rect()), "the inventory fits the rendered window")
-	var source := Inventory.anchor_at(actor.inventory.stacks, 2)
-	var destination := Inventory.COLUMNS * 2 + 1
+	var source := -1
+	for slot in actor.inventory.stacks:
+		var item: Vector3i = actor.inventory.stacks[slot]
+		if item.x == ammo and item.y < Inventory.STACK_LIMIT[ammo]:
+			source = slot
+	var destination := Inventory.CELLS - 4
 	var dropped := arena.next_pickup
 	var stack: Vector3i = actor.inventory.stacks[source]
 	_inventory_click(grid, source, MOUSE_BUTTON_LEFT)
@@ -741,19 +753,19 @@ func _check_inventory(game: Node, rendered: bool) -> void:
 	await frames(5)
 	await process_frame
 	var gun_slot := Inventory.weapon_slot(actor.inventory.stacks, Arena.Attack.SHOTGUN)
-	_inventory_click(grid, gun_slot, MOUSE_BUTTON_LEFT)
-	_inventory_click(grid, Inventory.EQUIPPED, MOUSE_BUTTON_LEFT)
+	var gun_id: int = actor.inventory.stacks[gun_slot].z
+	_inventory_click(grid, gun_slot + Inventory.COLUMNS, MOUSE_BUTTON_LEFT, true)
 	await frames(6)
 	await process_frame
 	check(game.weapon == Arena.Attack.SHOTGUN and actor.weapon == game.weapon
-		and Inventory.weapon_slot(actor.inventory.stacks, Arena.Attack.REVOLVER) == gun_slot,
-		"moving a weapon to the equipped slot exchanges it with the held gun")
+		and Inventory.slot_of(actor.inventory.stacks, gun_id) == gun_slot and grid.equipped_id == gun_id,
+		"double-clicking a weapon equips it in place and highlights it in the grid")
 	dropped = arena.next_pickup
-	_inventory_click(grid, Inventory.EQUIPPED, MOUSE_BUTTON_RIGHT)
+	_inventory_click(grid, gun_slot + Inventory.COLUMNS, MOUSE_BUTTON_RIGHT)
 	await frames(6)
 	await process_frame
 	check(arena.pickups.has(dropped) and game.weapon == Arena.Attack.NONE and not game.view_weapon.visible,
-		"dropping the equipped gun clears the slot and first-person model")
+		"dropping the equipped gun removes it from the grid and hides the first-person model")
 	_send_key(KEY_TAB, true)
 	_send_key(KEY_TAB, false)
 	Input.flush_buffered_events()
@@ -772,9 +784,66 @@ func _check_inventory(game: Node, rendered: bool) -> void:
 	game.pitch = 0.0
 	game._choose_weapon(Arena.Attack.REVOLVER)
 	await frames(3)
+	await _check_medkit(game, actor, arena, grid)
 
 
-func _inventory_click(grid: Control, cell: int, button: MouseButton) -> void:
+func _check_medkit(game: Node, actor: Arena.Actor, arena: Arena, grid: Control) -> void:
+	var medkit := 0
+	for id in arena.pickups:
+		var pickup := arena.pickups[id]
+		if pickup[1] == Inventory.MEDKIT and actor.motor.eye_position().distance_to(pickup[0]) < Arena.PICKUP_REACH:
+			medkit = id
+			break
+	check(medkit != 0, "a medkit is within reach at the start of the Test Arena")
+	if medkit == 0:
+		return
+	var direction := actor.motor.eye_position().direction_to(arena.pickups[medkit][0])
+	game.yaw = atan2(-direction.x, -direction.z)
+	game.pitch = asin(direction.y)
+	await frames(4)
+	check(game.hud_pickup.text.contains("Medkit"), "the interaction prompt names the medkit")
+	_send_key(KEY_F, true)
+	_send_key(KEY_F, false)
+	await frames(6)
+	check(not arena.pickups.has(medkit) and Inventory.count(actor.inventory.stacks, Inventory.MEDKIT) == 1
+		and actor.health == Arena.MAX_HEALTH, "F stores the medkit")
+	_send_key(KEY_V, true)
+	_send_key(KEY_V, false)
+	await frames(5)
+	check(Inventory.count(actor.inventory.stacks, Inventory.MEDKIT) == 1, "V keeps the medkit at full health")
+	_send_key(KEY_TAB, true)
+	_send_key(KEY_TAB, false)
+	await frames(5)
+	var dropped := arena.next_pickup
+	for slot in actor.inventory.stacks:
+		if actor.inventory.stacks[slot].x == Inventory.MEDKIT:
+			_inventory_click(grid, slot, MOUSE_BUTTON_RIGHT)
+			break
+	await frames(5)
+	check(Inventory.count(actor.inventory.stacks, Inventory.MEDKIT) == 0 and arena.pickups.has(dropped),
+		"right-click drops the medkit from the grid")
+	_send_key(KEY_TAB, true)
+	_send_key(KEY_TAB, false)
+	if arena.pickups.has(dropped):
+		direction = actor.motor.eye_position().direction_to(arena.pickups[dropped][0])
+		game.yaw = atan2(-direction.x, -direction.z)
+		game.pitch = asin(direction.y)
+		actor.health = 90
+		_send_key(KEY_F, true)
+		_send_key(KEY_F, false)
+		await frames(6)
+		check(actor.health == 90 and Inventory.count(actor.inventory.stacks, Inventory.MEDKIT) == 1,
+			"picking up a medkit at low health saves it for later")
+		_send_key(KEY_V, true)
+		_send_key(KEY_V, false)
+		await frames(5)
+		check(actor.health == Arena.MAX_HEALTH and Inventory.count(actor.inventory.stacks, Inventory.MEDKIT) == 0,
+			"V consumes one medkit and caps healing at full health")
+	game.yaw = 0.0
+	game.pitch = 0.0
+
+
+func _inventory_click(grid: Control, cell: int, button: MouseButton, double := false) -> void:
 	var at: Vector2 = grid.get_global_rect().position + grid._cell_position(cell) + Vector2(12, 12)
 	for pressed in [true, false]:
 		var event := InputEventMouseButton.new()
@@ -782,6 +851,7 @@ func _inventory_click(grid: Control, cell: int, button: MouseButton) -> void:
 		event.global_position = at
 		event.button_index = button
 		event.pressed = pressed
+		event.double_click = double and pressed
 		root.push_input(event, true)
 
 

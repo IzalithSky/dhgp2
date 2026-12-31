@@ -18,6 +18,7 @@ var fire := 0
 var reload_press := false
 var unload_press := false
 var interact_press := false
+var heal_press := false
 var inventory_action := Vector2i.ZERO
 var viewports: Array[SubViewport] = []
 var main_scene: PackedScene
@@ -237,10 +238,10 @@ func _run() -> void:
 			"collecting the shared box restores the stack and removes it for both clients")
 		input_pitch = 0.0
 	var weapon_drop := server.arena.next_pickup
-	var held_item: Vector3i = first.local_inventory()[Inventory.EQUIPPED]
-	inventory_action = Vector2i(held_item.z, Inventory.DROP)
+	var held_id := first.local_equipped_id()
+	inventory_action = Vector2i(held_id, Inventory.DROP)
 	var disarmed := await _until(func():
-		return (not first.local_inventory().has(Inventory.EQUIPPED) and one.weapon == Arena.Attack.NONE
+		return (first.local_equipped_id() == 0 and Inventory.slot_of(first.local_inventory(), held_id) < 0 and one.weapon == Arena.Attack.NONE
 			and not second.view.weapons[first_id].visible and second.view.pickup_models.has(weapon_drop)), 45)
 	check(disarmed and server.arena.next_pickup == weapon_drop + 1, "one drop disarms the player on both clients")
 	if disarmed:
@@ -251,6 +252,17 @@ func _run() -> void:
 				and not second.view.pickup_models.has(weapon_drop)), 45)
 		check(equipped and first.local_ammo(crossbow) == 0, "both clients see the empty crossbow picked up and equipped")
 		input_pitch = 0.0
+	var healer := server.arena.actors[first_id]
+	healer.inventory.add(Inventory.MEDKIT, 2)
+	healer.health = 40
+	heal_press = true
+	var healed := await _until(func():
+		return (first.local_health() == 65 and second.latest_rows[first_id][3] == 65
+			and Inventory.count(first.local_inventory(), Inventory.MEDKIT) == 1), 45)
+	await frames(18)
+	check(healed and healer.health == 65 and Inventory.count(healer.inventory.stacks, Inventory.MEDKIT) == 1,
+		"one heal press consumes one medkit and replicates health exactly once through packet loss")
+	healer.health = Arena.MAX_HEALTH
 	server.arena.actors[second_id].health = Arena.MAX_HEALTH
 	await frames(18)
 
@@ -313,7 +325,7 @@ func _run() -> void:
 	var inserted := await _until(func():
 		return (first.local_shotgun_reload().x == Arena.ShotgunReload.INSERT and first.local_ammo(shotgun) == 7
 			and one.view_weapon.reloading and second.view.weapons[first_id].reloading
-			and second.latest_rows[first_id][12][Inventory.EQUIPPED].y == 7), 135)
+			and Inventory.loaded_rounds(second.latest_rows[first_id][12], shotgun, second.latest_rows[first_id][16]) == 7), 135)
 	check(inserted and Inventory.count(first.local_inventory(), Inventory.Ammo.SHELL) == shells - 1,
 		"an individual shotgun insertion reaches both clients under loss")
 	var pumping := await _until(func():
@@ -587,11 +599,12 @@ func _until(predicate: Callable, ticks: int) -> bool:
 
 func _input_command(seq: int) -> PackedFloat32Array:
 	var result := Command.make(seq, axis, heading, input_pitch, jump, fire, false, crouch, 0, sprint,
-		reload_press, unload_press, interact_press, inventory_action)
+		reload_press, unload_press, interact_press, inventory_action, heal_press)
 	fire = 0
 	reload_press = false
 	unload_press = false
 	interact_press = false
+	heal_press = false
 	inventory_action = Vector2i.ZERO
 	return result
 

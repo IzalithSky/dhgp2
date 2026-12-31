@@ -73,6 +73,9 @@ var zoom_fov_input: SpinBox
 var jump_effect_input: SpinBox
 var land_effect_input: SpinBox
 var half_life_input: CheckBox
+var half_life_path_input: LineEdit
+var half_life_dialog: FileDialog
+var volume_inputs: Dictionary[String, SpinBox] = {}
 var half_life: HalfLife
 var page := ""
 var submenu_return := "main"
@@ -92,6 +95,7 @@ var attacks: Array[int] = []
 var jump_edge := false
 var reload_edge := false
 var interact_edge := false
+var heal_edge := false
 var reload_hold_ticks := -1
 var reload_weapon := 0
 var inventory_actions: Array[Vector2i] = []
@@ -135,6 +139,7 @@ func _ready() -> void:
 		return
 	bindings.load_saved()
 	view_settings.load_saved()
+	view_settings.apply_volume()
 	var config := ConfigFile.new()
 	if config.load(JOIN_CONFIG) == OK:
 		launch_address = str(config.get_value("join", "address", ""))
@@ -288,7 +293,7 @@ func _build_inventory() -> void:
 	inventory_grid.action_requested.connect(_queue_inventory_action)
 	content.add_child(inventory_grid)
 	var hint := Label.new()
-	hint.text = "Left click or drag to move  ·  Right click to drop"
+	hint.text = "Click or drag to move  ·  Double-click to equip  ·  Right-click to drop"
 	hint.add_theme_font_size_override("font_size", 16)
 	hint.add_theme_color_override("font_color", MUTED)
 	content.add_child(hint)
@@ -301,9 +306,10 @@ func _set_inventory(open: bool) -> void:
 	jump_edge = false
 	reload_edge = false
 	interact_edge = false
+	heal_edge = false
 	reload_hold_ticks = -1
 	if open:
-		inventory_grid.show_items(session.local_inventory())
+		inventory_grid.show_items(session.local_inventory(), session.local_equipped_id())
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if open else Input.MOUSE_MODE_CAPTURED
 
 
@@ -358,6 +364,7 @@ func _show(next: String) -> void:
 	jump_edge = false
 	reload_edge = false
 	interact_edge = false
+	heal_edge = false
 	reload_hold_ticks = -1
 	inventory_actions.clear()
 	inventory_layer.hide()
@@ -485,11 +492,14 @@ func _show(next: String) -> void:
 			zoom_fov_input = _view_setting("ZoomFov", "Held zoom horizontal FOV", view_settings.zoom_fov, true)
 			jump_effect_input = _view_setting("JumpEffect", "Jump camera effect", view_settings.jump_effect)
 			land_effect_input = _view_setting("LandEffect", "Landing camera effect", view_settings.land_effect)
+			for bus: String in ViewSettings.BUS_TRIM:
+				volume_inputs[bus] = _view_setting(bus + "Volume", bus + " volume", view_settings.volumes[bus])
 			half_life_input = CheckBox.new()
 			half_life_input.name = "HalfLife"
 			half_life_input.text = "Use Half-Life weapons and ammo when installed"
 			half_life_input.button_pressed = view_settings.use_half_life
 			menu.add_child(half_life_input)
+			_half_life_folder_setting()
 			_button("Apply", "Apply", _save_view_settings)
 			_button("Back", "Back", _back)
 	notice = _label(message, ACCENT)
@@ -569,7 +579,13 @@ func _refresh_binding_buttons() -> void:
 
 
 func _view_setting(id: String, caption: String, value: float, fov := false) -> SpinBox:
-	_label(caption, MUTED)
+	var row := HBoxContainer.new()
+	menu.add_child(row)
+	var label := Label.new()
+	label.text = caption
+	label.add_theme_color_override("font_color", MUTED)
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(label)
 	var setting := SpinBox.new()
 	setting.name = id
 	setting.min_value = ViewSettings.MIN_FOV if fov else 0.0
@@ -577,18 +593,44 @@ func _view_setting(id: String, caption: String, value: float, fov := false) -> S
 	setting.step = 0.5 if fov else 1.0
 	setting.suffix = "°" if fov else "%"
 	setting.value = value
-	menu.add_child(setting)
+	row.add_child(setting)
 	return setting
 
 
-func _apply_weapon_settings() -> void:
-	if not view_settings.use_half_life:
-		half_life = null
-	elif not half_life:
-		var directory := HalfLife.find_install()
+func _half_life_folder_setting() -> void:
+	_label("Half-Life folder", MUTED)
+	var row := HBoxContainer.new()
+	menu.add_child(row)
+	half_life_path_input = LineEdit.new()
+	half_life_path_input.name = "HalfLifePath"
+	half_life_path_input.placeholder_text = "Automatic detection"
+	half_life_path_input.text = view_settings.half_life_path
+	half_life_path_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(half_life_path_input)
+	var browse := Button.new()
+	browse.text = "Browse…"
+	row.add_child(browse)
+	half_life_dialog = FileDialog.new()
+	half_life_dialog.title = "Select the Half-Life or valve folder"
+	half_life_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	half_life_dialog.file_mode = FileDialog.FILE_MODE_OPEN_DIR
+	menu.add_child(half_life_dialog)
+	half_life_dialog.dir_selected.connect(func(directory: String): half_life_path_input.text = directory)
+	browse.pressed.connect(func():
+		var directory := HalfLife.find_install(half_life_path_input.text.strip_edges())
 		if not directory.is_empty():
-			half_life = HalfLife.new(directory)
+			half_life_dialog.current_dir = directory
+		half_life_dialog.popup_centered_clamped(Vector2i(760, 480)))
+
+
+func _apply_weapon_settings() -> void:
+	var directory := HalfLife.find_install(view_settings.half_life_path) if view_settings.use_half_life else ""
+	if directory.is_empty():
+		half_life = null
+	elif not half_life or half_life.directory != directory:
+		half_life = HalfLife.new(directory)
 	view_weapon.set_half_life(half_life)
+	inventory_grid.half_life = half_life
 	inventory_grid.bolts = half_life != null and half_life.view_model(Arena.Attack.CROSSBOW) != null
 	inventory_grid.crowbar = half_life != null and half_life.view_model(Arena.Attack.MELEE) != null
 	inventory_grid.queue_redraw()
@@ -597,9 +639,17 @@ func _apply_weapon_settings() -> void:
 
 
 func _save_view_settings() -> void:
-	var result := view_settings.save(default_fov_input.value, zoom_fov_input.value,
-		jump_effect_input.value, land_effect_input.value, half_life_input.button_pressed)
+	var directory := half_life_path_input.text.strip_edges()
+	if not directory.is_empty() and HalfLife.valve_dir(directory).is_empty():
+		_error("Choose a Half-Life installation or clear the folder to detect it automatically.")
+		return
+	var audio := {}
+	for bus in volume_inputs:
+		audio[bus] = volume_inputs[bus].value
+	var result := view_settings.save(default_fov_input.value, zoom_fov_input.value, jump_effect_input.value,
+		land_effect_input.value, half_life_input.button_pressed, directory, audio)
 	if result == OK:
+		view_settings.apply_volume()
 		_apply_weapon_settings()
 		zoom_fov_input.value = view_settings.zoom_fov
 		notice.text = "Settings saved."
@@ -749,14 +799,14 @@ func _ended(reason: String) -> void:
 
 
 func _refresh_help() -> void:
-	hud_help.text = "%s / %s / %s / %s   weapons    %s   reload / hold to unload    %s   inventory    %s   zoom    %s   crouch    %s   sprint    Esc   menu" % [
+	hud_help.text = "%s / %s / %s / %s   weapons    %s   reload / hold to unload    %s   inventory    %s   heal    %s   zoom    %s   crouch    %s   sprint    Esc   menu" % [
 		bindings.description("hitscan"), bindings.description("projectile"), bindings.description("melee"),
 		bindings.description("crossbow"), bindings.description("reload"), bindings.description("inventory"),
-		bindings.description("zoom"), bindings.description("crouch"), bindings.description("sprint")]
+		bindings.description("heal"), bindings.description("zoom"), bindings.description("crouch"), bindings.description("sprint")]
 
 
 func _input(event: InputEvent) -> void:
-	if not session or not camera:
+	if not session or not camera or (is_instance_valid(half_life_dialog) and half_life_dialog.visible):
 		return
 	if not waiting_for.is_empty():
 		if event is InputEventKey and event.pressed and not event.echo:
@@ -819,6 +869,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_released("reload") and reload_hold_ticks >= 0:
 		reload_edge = reload_weapon == weapon
 		reload_hold_ticks = -1
+	elif event.is_action_pressed("heal"):
+		heal_edge = true
 	elif event.is_action_pressed("interact"):
 		interact_edge = true
 	elif event.is_action_pressed("attack") and attacks.size() < 10:
@@ -852,11 +904,13 @@ func _command(seq: int) -> PackedFloat32Array:
 	if selection > 0:
 		selection_seq = seq
 	var command := Command.make(seq, axis, yaw, pitch, jump, attack, jump_edge, crouch, selection, sprint,
-		playing and reload_edge and reload_weapon == weapon, unload_press, playing and interact_edge, inventory_action)
+		playing and reload_edge and reload_weapon == weapon, unload_press, playing and interact_edge, inventory_action,
+		playing and heal_edge)
 	selection = 0
 	jump_edge = false
 	reload_edge = false
 	interact_edge = false
+	heal_edge = false
 	return command
 
 
@@ -900,7 +954,7 @@ func _process(delta: float) -> void:
 	var health := session.local_health()
 	if inventory_layer.visible:
 		if health > 0:
-			inventory_grid.show_items(session.local_inventory())
+			inventory_grid.show_items(session.local_inventory(), session.local_equipped_id())
 		else:
 			_set_inventory(false)
 	var death := session.local_death()
@@ -929,7 +983,7 @@ func _process(delta: float) -> void:
 	# then drive both the HUD and the view model from the equipped item.
 	var items := session.local_inventory()
 	if selection == 0 and (session.mode != Session.Mode.CLIENT or session.ack >= selection_seq):
-		weapon = Inventory.equipped(items) as Arena.Attack
+		weapon = session.local_weapon() as Arena.Attack
 	var loaded := session.local_ammo(weapon)
 	view_weapon.select(weapon, loaded > 0)
 	weapon_camera.fov = 105.0 if view_weapon.studio else camera.fov
@@ -960,8 +1014,12 @@ func _process(delta: float) -> void:
 		if reloading:
 			held_weapon += "   Reloading…"
 		held_weapon += "   ·   %d reserve" % reserve
+	var health_text := "%d HP" % health if health > 0 else ("Eliminated" if session.arena.mission else "Respawning…")
+	var medkits := Inventory.count(items, Inventory.MEDKIT)
+	if health > 0 and medkits > 0:
+		health_text += "   ·   %d medkits" % medkits
 	hud_status.text = "%s   |   %s   |   %.0f u/s   |   %d FPS" % [
-		"%d HP" % health if health > 0 else ("Eliminated" if session.arena.mission else "Respawning…"), held_weapon,
+		health_text, held_weapon,
 		session.local_speed() / Motor.QUAKE_UNIT, Engine.get_frames_per_second()]
 	var pickup := session.aimed_pickup(yaw, pitch) if health > 0 and page == "" and not inventory_layer.visible else []
 	hud_pickup.get_parent().visible = not pickup.is_empty()
@@ -971,7 +1029,7 @@ func _process(delta: float) -> void:
 		var label := inventory_grid.item_name(kind)
 		var full: bool
 		if dropped:
-			full = Inventory.weapon_space(items) < 0
+			full = Inventory.space_for(items, kind) < 0
 			if Arena.AMMO_CAPACITY[dropped] > 0:
 				label += "   ·   %d loaded" % pickup[2]
 		else:
@@ -990,6 +1048,7 @@ func _fall_camera(death: Array, delta: float) -> void:
 		jump_edge = false
 		reload_edge = false
 		interact_edge = false
+		heal_edge = false
 		reload_hold_ticks = -1
 		inventory_actions.clear()
 	death_camera_time += delta

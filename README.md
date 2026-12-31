@@ -29,15 +29,15 @@ Choose **Test Arena**, **Fort Carmick**, or **Alder Landing** in **Singleplayer*
 
 In the arena, use WASD and the mouse to move and look. Hold Shift to sprint, Space to keep jumping, and Ctrl to crouch. Scroll down for a single jump. Use 1 for the revolver, 2 for the shotgun, 3 for melee, and 4 for the five-round crossbow. Left click fires or swings. Tap R to reload from inventory and hold R to unload the equipped gun. The HUD shows loaded rounds, capacity, and compatible reserve ammo. The shotgun holds eight shells and fires one volley per click. Tap R once to load one shell at a time. Fire during loading to interrupt it if a shell is ready. Switching weapons keeps the shells already loaded. When the tube fills or the reserve runs out, the shotgun finishes with a pump. Hold right mouse to zoom. Settings saves the default and held horizontal FOV locally, with defaults of 90° and 22.5°. The bottom-left HUD shows FPS and horizontal speed in Quake units per second. Default walking is 150 u/s, crouch-walking is about 63 u/s, and sprinting is 320 u/s. Strafe jumps and bunnyhopping are capped at 368 u/s. The launch pad can send you faster.
 
-Open the inventory with Tab. The current weapon sits in **Equipped Weapon**. Each spare weapon and each ammo stack occupies two horizontal cells. Use the number keys or drag a weapon into the equipped slot to swap it with the one in hand. Drag it into empty storage to go unarmed. You can also click an item and then its destination.
+Open the inventory with Tab. Every item uses the same grid, and the held weapon has a gold outline. The crowbar uses 4 × 1 cells, the revolver 3 × 1, the shotgun 4 × 2, and the crossbow 4 × 3. Use number keys or double-click a weapon to equip it in place. Click an item and then its destination, or drag it to move it.
 
-Right-click an item to drop it. Aim at a weapon or ammo box and press F to pick it up. Guns keep their loaded rounds. A picked-up weapon goes into storage unless your hands are empty. Ammo stacks by type. The Test Arena has supplies ahead of spawn and near the combat lane.
+Right-click an item to drop it. Aim at a weapon, ammo box, or medkit and press F to pick it up. Guns keep their loaded rounds and equip automatically if your hands are empty. Ammo stacks by type and medkits stack up to five per cell. Press V to spend one medkit and restore up to 25 HP. At full health, V leaves the medkit in your inventory. The Test Arena has supplies ahead of spawn and near the combat lane.
 
 Escape opens or closes the game menu during play, goes back or cancels in submenus, and exits from the main menu. The game menu and its submenus pause Singleplayer. Multiplayer continues while the menus are open. Settings also saves separate jump and landing camera strengths. Set either to 0% to disable its effect. Key Bindings saves two slots per action and accepts mouse buttons and scroll. During binding capture, Escape cancels and Backspace clears the selected slot.
 
 The white pad ahead of spawn launches you down the center lane. The combat area is on the right and the movement fixtures are on the left and across the far side of the arena. The low tunnel marked **Crouch** checks clearance when you stand back up. The placeholder palette uses grey for the level, blue for players, orange and red for enemies, purple for weapons, and lime for projectiles.
 
-The arenas include ambient wind, footsteps, and positional combat audio. See the [audio credits and mix notes](art/audio/README.md) for source licenses and volume tuning.
+The arenas include ambient wind, footsteps, and positional combat audio. Settings saves separate master, effects, and ambience volume percentages. Set a volume to 0% to mute it. See the [audio credits and mix notes](art/audio/README.md) for source licenses and volume tuning.
 
 The crossbow fires one 8 cm grey ball per press. Edit the [crossbow in Blender](art/crossbow/crossbow.blend) and export it to `game/models/crossbow.glb` as glTF Binary with **+Y Up**. Under **Animation**, use **Scene** mode and turn off **Split by Object** so Godot receives the single **Fire** clip.
 
@@ -99,13 +99,13 @@ To verify an installation, run `"$GODOT_BIN" --headless --path . --script res://
 
 ### Local Half-Life weapons
 
-**Settings → Use Half-Life weapons and ammo when installed** is on by default. Apply changes from the main menu or during play. The client looks in local Steam libraries for the original Half-Life `valve/` folder. For another install location, set `DHGP2_HALF_LIFE` to the game directory or its `valve/` subdirectory before launching.
+**Settings → Use Half-Life weapons and ammo when installed** is on by default. Apply changes from the main menu or during play. Use **Settings → Half-Life folder → Browse** to select the game directory or its `valve/` subdirectory, then click **Apply**. Clear the folder field to detect local Steam installs automatically. With the field blank, `DHGP2_HALF_LIFE` can specify an install before launching.
 
 ```sh
 DHGP2_HALF_LIFE="/path/to/Half-Life" "$GODOT_BIN" --path .
 ```
 
-The client reads the .357, shotgun, crowbar and crossbow models, animations, sound effects, dropped weapons, ammo boxes and crossbow bolt into memory. Missing files fall back to the usual art or sounds. The setting leaves the server's timing, inventory, projectile types and damage unchanged. The Half-Life crossbow displays a bolt in flight. The bundled crossbow displays a ball. Both use the same collision sweep. Right-click still zooms. The dedicated server needs no Half-Life files.
+The client reads the .357, shotgun, crowbar and crossbow models, animations, sound effects, dropped weapons, ammo boxes, medkit and crossbow bolt into memory. The inventory uses the local weapon selection and ammo pickup sprites when available. Missing files fall back to the bundled art or sounds. The setting leaves the server's timing, inventory, projectile types and damage unchanged. The Half-Life crossbow displays a bolt in flight. The bundled crossbow displays a ball. Both use the same collision sweep. Right-click still zooms. The dedicated server needs no Half-Life files.
 
 Use only installations you have permission to use for this purpose. Keep the game data external to the checkout and exports. See [local asset sources](docs/source-decisions.md#local-half-life-weapons).
 
