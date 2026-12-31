@@ -12,7 +12,8 @@ const CrowdDirector = preload("res://game/crowd_director.gd")
 
 enum Kind { PLAYER, MELEE_AI, RANGED_AI }
 enum Attack { NONE, REVOLVER, SHOTGUN, MELEE, CROSSBOW, BOW }
-enum Cue { REVOLVER, SHOTGUN, SWING, BOW, BODY_HIT, WORLD_HIT }
+enum ShotgunReload { NONE, START, INSERT, PUMP }
+enum Cue { REVOLVER, SHOTGUN, SWING, BOW, BODY_HIT, WORLD_HIT, PICKUP, MELEE_CONTACT }
 enum MapId { TEST, CARMICK, ALDER_LANDING }
 
 const CARMICK_SPAWNS := [
@@ -21,10 +22,16 @@ const CARMICK_SPAWNS := [
 ]
 const DAMAGE := [0, 28, 6, 22, 32, 36]
 const MOB_DAMAGE := {Attack.REVOLVER: 50, Attack.SHOTGUN: 25, Attack.CROSSBOW: 100}
-const AMMO_CAPACITY := [0, 6, 2, 0, 1, 0]
+const AMMO_CAPACITY := [0, 6, 8, 0, 5, 0]
 const AMMO_TYPE := [Inventory.Ammo.NONE, Inventory.Ammo.CARTRIDGE, Inventory.Ammo.SHELL,
 	Inventory.Ammo.NONE, Inventory.Ammo.BALL, Inventory.Ammo.NONE]
-const RELOAD_TICKS := [0, 90, 108, 0, 60, 0]
+# Half-Life primary fire and reload delays, in 60 Hz simulation ticks.
+const ATTACK_TICKS := [0, 45, 45, 30, 45, 0]
+const MELEE_CONTACT_TICKS := 15
+const RELOAD_TICKS := [0, 120, 0, 0, 270, 0]
+# The shotgun lowers for 0.6 s, but its first insert waits for the 1 s attack lock.
+# The finishing pump is interruptible as soon as the last shell is in.
+const SHOTGUN_RELOAD_TICKS := [0, 60, 30, 46]
 const PICKUP_REACH := 3.0
 const PICKUP_AIM := 0.89
 const PICKUP_HEIGHT := 0.10
@@ -87,11 +94,20 @@ class Actor:
 	var shot_weapon := Attack.NONE
 	var yaw := 0.0
 	var pitch := 0.0
-	var weapon := Attack.REVOLVER
-	var ammo := PackedInt32Array()
 	var inventory: Inventory
+	var weapon := Attack.NONE:
+		get:
+			return Inventory.equipped(inventory.stacks) as Attack if inventory else weapon
+	var ready_at := PackedInt32Array()
+	var reload_queued := false
 	var reload_until := 0
+	var shotgun_reload := ShotgunReload.NONE
 	var nav: Mob
+
+	func cancel_reload() -> void:
+		reload_queued = false
+		reload_until = 0
+		shotgun_reload = ShotgunReload.NONE
 
 
 class AttackTrace:
@@ -230,10 +246,11 @@ func _try_spawn(actor: Actor) -> bool:
 	actor.death = []
 	actor.shot_tick = -1
 	actor.shot_weapon = Attack.NONE
-	actor.reload_until = 0
+	actor.cancel_reload()
 	if actor.kind == Kind.PLAYER:
-		actor.ammo = PackedInt32Array(AMMO_CAPACITY)
-		actor.inventory.reset()
+		actor.ready_at.resize(ATTACK_TICKS.size())
+		actor.ready_at.fill(0)
+		actor.inventory.reset(AMMO_CAPACITY)
 	else:
 		actor.nav = Mob.new()
 		actor.nav.motor = actor.motor
@@ -367,11 +384,11 @@ func _carmick_spawn_position(near: Vector3) -> Vector3:
 
 
 func _player_tick(id: int, actor: Actor) -> void:
+	if actor.reload_queued and tick_number >= actor.ready_at[actor.weapon]:
+		actor.reload_queued = false
+		_begin_reload(actor)
 	if actor.reload_until > 0 and tick_number >= actor.reload_until:
-		var weapon := actor.weapon
-		var needed: int = AMMO_CAPACITY[weapon] - actor.ammo[weapon]
-		actor.ammo[weapon] += actor.inventory.take(AMMO_TYPE[weapon], needed)
-		actor.reload_until = 0
+		_advance_reload(actor)
 	var seq := actor.ack + 1
 	if actor.newest - actor.ack > Command.HISTORY:
 		# One simulation step per tick means a burst would otherwise add
@@ -411,7 +428,7 @@ func _player_tick(id: int, actor: Actor) -> void:
 		if selected != Attack.NONE:
 			_select_weapon(actor, selected)
 		if buttons & Command.INTERACT_PRESSED:
-			_collect_ammo(actor)
+			_collect_item(id, actor)
 		if command[Command.ITEM] > 0:
 			_inventory_action(actor, int(command[Command.ITEM]), int(command[Command.DESTINATION]))
 		if buttons & Command.UNLOAD_PRESSED:
@@ -421,28 +438,67 @@ func _player_tick(id: int, actor: Actor) -> void:
 		attack(id, int(command[Command.ATTACK]))
 
 
-func _select_weapon(actor: Actor, weapon: int) -> void:
-	if actor.weapon != weapon:
-		actor.weapon = weapon as Attack
-		actor.reload_until = 0
+func _select_weapon(actor: Actor, weapon: int) -> bool:
+	if actor.weapon == weapon:
+		return true
+	var slot := Inventory.weapon_slot(actor.inventory.stacks, weapon)
+	if slot < 0:
+		return false
+	actor.inventory.move_item(slot, Inventory.EQUIPPED)
+	actor.cancel_reload()
+	return true
 
 
 func _begin_reload(actor: Actor) -> void:
 	var weapon := actor.weapon
-	if actor.reload_until == 0 and actor.ammo[weapon] < AMMO_CAPACITY[weapon] \
-			and Inventory.count(actor.inventory.stacks, AMMO_TYPE[weapon]) > 0:
+	if actor.reload_until > 0 or actor.inventory.loaded >= AMMO_CAPACITY[weapon] \
+			or Inventory.count(actor.inventory.stacks, AMMO_TYPE[weapon]) == 0:
+		return
+	if weapon == Attack.SHOTGUN:
+		if tick_number < actor.ready_at[weapon]:
+			actor.reload_queued = true
+			return
+		_shotgun_stage(actor, ShotgunReload.START)
+	else:
 		actor.reload_until = tick_number + RELOAD_TICKS[weapon]
+
+
+func _shotgun_stage(actor: Actor, stage: ShotgunReload) -> void:
+	actor.shotgun_reload = stage
+	actor.reload_until = tick_number + SHOTGUN_RELOAD_TICKS[stage]
+
+
+func _advance_reload(actor: Actor) -> void:
+	var weapon := actor.weapon
+	var ammo: int = AMMO_TYPE[weapon]
+	var needed: int = AMMO_CAPACITY[weapon] - actor.inventory.loaded
+	if weapon != Attack.SHOTGUN:
+		actor.inventory.loaded += actor.inventory.take(ammo, needed)
+		actor.cancel_reload()
+		return
+	if actor.shotgun_reload == ShotgunReload.PUMP:
+		actor.cancel_reload()
+		return
+	# Check the live inventory at each deadline. The player may have dropped a stack.
+	if actor.shotgun_reload == ShotgunReload.INSERT and needed > 0:
+		actor.inventory.loaded += actor.inventory.take(ammo, 1)
+	if actor.inventory.loaded < AMMO_CAPACITY[weapon] and Inventory.count(actor.inventory.stacks, ammo) > 0:
+		_shotgun_stage(actor, ShotgunReload.INSERT)
+	else:
+		_shotgun_stage(actor, ShotgunReload.PUMP)
 
 
 func _unload(actor: Actor) -> void:
 	var weapon := actor.weapon
-	var rounds := actor.ammo[weapon]
+	var rounds := actor.inventory.loaded
 	var ammo: int = AMMO_TYPE[weapon]
 	if rounds == 0 or Inventory.room_for(actor.inventory.stacks, ammo) < rounds:
+		if weapon == Attack.SHOTGUN:
+			actor.cancel_reload()
 		return
 	actor.inventory.add(ammo, rounds)
-	actor.ammo[weapon] = 0
-	actor.reload_until = 0
+	actor.inventory.loaded = 0
+	actor.cancel_reload()
 
 
 func _place_supplies() -> void:
@@ -463,8 +519,8 @@ func _ammo_floor(from: Vector3, depth: float) -> Vector3:
 	return hit.position + Vector3.UP * PICKUP_HEIGHT
 
 
-func _add_pickup(at: Vector3, ammo: int, rounds: int) -> void:
-	pickups[next_pickup] = [at, ammo, rounds]
+func _add_pickup(at: Vector3, item: int, rounds: int) -> void:
+	pickups[next_pickup] = [at, item, rounds]
 	next_pickup += 1
 
 
@@ -488,16 +544,24 @@ static func pickup_target(items: Dictionary, eye: Vector3, direction: Vector3, s
 	return best
 
 
-func _collect_ammo(actor: Actor) -> void:
+func _collect_item(player: int, actor: Actor) -> void:
 	var id := pickup_target(pickups, actor.motor.eye_position(), aim(actor.yaw, actor.pitch),
 		get_world_3d().direct_space_state)
 	if id == 0:
 		return
 	var pickup := pickups[id]
-	var remaining: int = pickup[2] - actor.inventory.add(pickup[1], pickup[2])
+	var remaining := 0
+	if Inventory.weapon_type(pickup[1]):
+		if not actor.inventory.add_weapon(pickup[1], pickup[2]):
+			return
+	else:
+		remaining = pickup[2] - actor.inventory.add(pickup[1], pickup[2])
+		if remaining == pickup[2]:
+			return
+	_sound(Cue.PICKUP, pickup[0], player)
 	if remaining == 0:
 		pickups.erase(id)
-	elif remaining != pickup[2]:
+	else:
 		pickups[id] = [pickup[0], pickup[1], remaining]
 
 
@@ -505,14 +569,17 @@ func _inventory_action(actor: Actor, stack_id: int, destination: int) -> void:
 	var slot := Inventory.slot_of(actor.inventory.stacks, stack_id)
 	if slot < 0:
 		return
+	var equipped: Vector3i = actor.inventory.stacks.get(Inventory.EQUIPPED, Vector3i.ZERO)
 	if destination != Inventory.DROP:
-		actor.inventory.move_box(slot, destination)
+		actor.inventory.move_item(slot, destination)
 	elif pickups.size() < MAX_PICKUPS:
 		var ground := _drop_position(actor)
 		if ground != Vector3.INF:
 			var box := actor.inventory.stacks[slot]
 			_add_pickup(ground, box.x, box.y)
 			actor.inventory.stacks.erase(slot)
+	if equipped.z != actor.inventory.stacks.get(Inventory.EQUIPPED, Vector3i.ZERO).z:
+		actor.cancel_reload()
 
 
 func _drop_position(actor: Actor) -> Vector3:
@@ -930,12 +997,18 @@ func attack(id: int, weapon: int) -> void:
 	if weapon == Attack.NONE or not actors.has(id) or actors[id].health <= 0:
 		return
 	var actor := actors[id]
-	_select_weapon(actor, weapon)
+	if actor.inventory:
+		if not _select_weapon(actor, weapon) or tick_number < actor.ready_at[weapon]:
+			return
 	var uses_ammo: bool = actor.kind == Kind.PLAYER and AMMO_CAPACITY[weapon] > 0
-	if uses_ammo and (actor.reload_until > 0 or actor.ammo[weapon] == 0):
+	var can_interrupt := actor.shotgun_reload in [ShotgunReload.INSERT, ShotgunReload.PUMP]
+	if uses_ammo and (actor.inventory.loaded == 0 or (actor.reload_until > 0 and not can_interrupt)):
 		return
 	var trace := _attack_trace(id, actor, weapon)
 	if weapon == Attack.MELEE:
+		if actor.inventory:
+			var delay: int = ATTACK_TICKS[weapon] if trace.hit.is_empty() else MELEE_CONTACT_TICKS
+			actor.ready_at[weapon] = tick_number + delay
 		_swing(id, trace)
 		return
 	var direction := trace.muzzle.direction_to(trace.end)
@@ -945,7 +1018,9 @@ func attack(id: int, weapon: int) -> void:
 		actor.shot_tick = tick_number
 		actor.shot_weapon = weapon as Attack
 		if uses_ammo:
-			actor.ammo[weapon] -= 1
+			actor.ready_at[weapon] = tick_number + ATTACK_TICKS[weapon]
+			actor.cancel_reload()
+			actor.inventory.loaded -= 1
 
 
 func _attack_trace(id: int, actor: Actor, weapon: int) -> AttackTrace:
@@ -979,10 +1054,13 @@ func _attack_trace(id: int, actor: Actor, weapon: int) -> AttackTrace:
 
 
 func _swing(id: int, trace: AttackTrace) -> void:
-	actors[id].weapon = Attack.MELEE
+	if not actors[id].inventory:
+		actors[id].weapon = Attack.MELEE
 	actors[id].shot_tick = tick_number
 	actors[id].shot_weapon = Attack.MELEE
-	_sound(Cue.SWING, trace.muzzle, id)
+	var player := actors[id].kind == Kind.PLAYER
+	var cue := Cue.MELEE_CONTACT if player and not trace.hit.is_empty() else Cue.SWING
+	_sound(cue, trace.muzzle, id, Attack.MELEE if player else Attack.NONE)
 	if not trace.hit.is_empty():
 		_impact(trace.hit, Attack.MELEE, id, trace.end.direction_to(trace.muzzle))
 	traces[next_effect] = [trace.muzzle, trace.end, tick_number + 8, Attack.MELEE]
@@ -993,7 +1071,7 @@ func _fire_projectiles(source: int, weapon: int, muzzle: Vector3, direction: Vec
 	var count := PELLET_COUNT if weapon == Attack.SHOTGUN else 1
 	if projectiles.size() + count > MAX_PROJECTILES:
 		return false
-	_sound(ATTACK_CUES[weapon], muzzle, source)
+	_sound(ATTACK_CUES[weapon], muzzle, source, weapon)
 	var pellet_impacts := PelletImpacts.new() if count > 1 else null
 	var speed: float = PROJECTILE_SPEED[weapon]
 	var right := direction.cross(Vector3.UP if absf(direction.y) < 0.99 else Vector3.RIGHT).normalized()
@@ -1101,10 +1179,10 @@ func _ray(start: Vector3, end: Vector3, source: int) -> Dictionary:
 	return get_world_3d().direct_space_state.intersect_ray(query)
 
 
-func _sound(cue: Cue, origin: Vector3, centered_for := 0) -> void:
+func _sound(cue: Cue, origin: Vector3, centered_for := 0, weapon := Attack.NONE) -> void:
 	if sound_events.size() >= MAX_SOUND_EVENTS:
 		sound_events.pop_front()
-	sound_events.append([next_sound, tick_number, cue, origin, centered_for])
+	sound_events.append([next_sound, tick_number, cue, origin, centered_for, weapon])
 	next_sound += 1
 
 
@@ -1115,7 +1193,8 @@ func _impact(hit: Dictionary, weapon: int, attacker: int, damage_from: Vector3, 
 		if pellets.targets.has(target):
 			return
 		pellets.targets[target] = true
-	_sound(Cue.WORLD_HIT if target == 0 else Cue.BODY_HIT, hit.position, target)
+	var player_weapon := weapon if actors.has(attacker) and actors[attacker].kind == Kind.PLAYER else Attack.NONE
+	_sound(Cue.WORLD_HIT if target == 0 else Cue.BODY_HIT, hit.position, target, player_weapon)
 
 
 func _damage_hit(hit: Dictionary, weapon: int, attacker := 0, damage_from := Vector3.ZERO) -> int:
@@ -1140,7 +1219,7 @@ func _damage_hit(hit: Dictionary, weapon: int, attacker := 0, damage_from := Vec
 
 func _eliminate(actor: Actor, attacker := 0) -> void:
 	actor.health = 0
-	actor.reload_until = 0
+	actor.cancel_reload()
 	if actor.nav:
 		actor.nav.windup_until = 0
 		actor.nav.heading = Vector3.ZERO

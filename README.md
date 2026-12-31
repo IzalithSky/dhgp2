@@ -27,9 +27,11 @@ Choose **Test Arena**, **Fort Carmick**, or **Alder Landing** in **Singleplayer*
 "$GODOT_BIN" --headless --path . -- --server --port 27020
 ```
 
-In the arena, use WASD and the mouse to move and look. Hold Shift to sprint, Space to keep jumping, and Ctrl to crouch. Scroll down for a single jump. Use 1 for the revolver, 2 for the shotgun, 3 for melee, and 4 for the bullet-shooting crossbow. Left click fires or swings. Tap R to reload from inventory and hold R to unload the equipped gun. The HUD shows loaded rounds, capacity, and compatible reserve ammo. The gun stays lowered until the reload finishes. Hold right mouse to zoom. Settings saves the default and held horizontal FOV locally, with defaults of 90° and 22.5°. The bottom-left HUD shows FPS and horizontal speed in Quake units per second. Default walking is 150 u/s, crouch-walking is about 63 u/s, and sprinting is 320 u/s. Strafe jumps and bunnyhopping are capped at 368 u/s. The launch pad can send you faster.
+In the arena, use WASD and the mouse to move and look. Hold Shift to sprint, Space to keep jumping, and Ctrl to crouch. Scroll down for a single jump. Use 1 for the revolver, 2 for the shotgun, 3 for melee, and 4 for the five-round crossbow. Left click fires or swings. Tap R to reload from inventory and hold R to unload the equipped gun. The HUD shows loaded rounds, capacity, and compatible reserve ammo. The shotgun holds eight shells and fires one volley per click. Tap R once to load one shell at a time. Fire during loading to interrupt it if a shell is ready. Switching weapons keeps the shells already loaded. When the tube fills or the reserve runs out, the shotgun finishes with a pump. Hold right mouse to zoom. Settings saves the default and held horizontal FOV locally, with defaults of 90° and 22.5°. The bottom-left HUD shows FPS and horizontal speed in Quake units per second. Default walking is 150 u/s, crouch-walking is about 63 u/s, and sprinting is 320 u/s. Strafe jumps and bunnyhopping are capped at 368 u/s. The launch pad can send you faster.
 
-Open the inventory with Tab. Look at a ground ammo box and press F to pick it up. Ammo boxes take two horizontal cells and stack by type. Left click a box and then a destination, or drag it to move it. Right click a box to drop its stack. The Test Arena has supplies ahead of spawn and near the combat lane.
+Open the inventory with Tab. The current weapon sits in **Equipped Weapon**. Each spare weapon and each ammo stack occupies two horizontal cells. Use the number keys or drag a weapon into the equipped slot to swap it with the one in hand. Drag it into empty storage to go unarmed. You can also click an item and then its destination.
+
+Right-click an item to drop it. Aim at a weapon or ammo box and press F to pick it up. Guns keep their loaded rounds. A picked-up weapon goes into storage unless your hands are empty. Ammo stacks by type. The Test Arena has supplies ahead of spawn and near the combat lane.
 
 Escape opens or closes the game menu during play, goes back or cancels in submenus, and exits from the main menu. The game menu and its submenus pause Singleplayer. Multiplayer continues while the menus are open. Settings also saves separate jump and landing camera strengths. Set either to 0% to disable its effect. Key Bindings saves two slots per action and accepts mouse buttons and scroll. During binding capture, Escape cancels and Backspace clears the selected slot.
 
@@ -93,11 +95,23 @@ For a dedicated server, run the following command. In the client, choose **Join*
 
 To verify an installation, run `"$GODOT_BIN" --headless --path . --script res://tests/alder_landing.gd`. With both packs installed, the test checks the compound interiors and multiplayer over loopback.
 
+### Local Half-Life weapons
+
+**Settings → Use Half-Life weapons and ammo when installed** is on by default. Apply changes from the main menu or during play. The client looks in local Steam libraries for the original Half-Life `valve/` folder. For another install location, set `DHGP2_HALF_LIFE` to the game directory or its `valve/` subdirectory before launching.
+
+```sh
+DHGP2_HALF_LIFE="/path/to/Half-Life" "$GODOT_BIN" --path .
+```
+
+The client reads the .357, shotgun, crowbar and crossbow models, animations, sound effects, dropped weapons, ammo boxes and crossbow bolt into memory. Missing files fall back to the usual art or sounds. The setting leaves the server's timing, inventory, projectile types and damage unchanged. The Half-Life crossbow displays a bolt in flight. The bundled crossbow displays a ball. Both use the same collision sweep. Right-click still zooms. The dedicated server needs no Half-Life files.
+
+Use only installations you have permission to use for this purpose. Keep the game data external to the checkout and exports. See [local asset sources](docs/source-decisions.md#local-half-life-weapons).
+
 ### Optional Synty combat art
 
 With a licensed copy of the selected asset files in `references/synty-combat/`, run `tools/prepare_synty.sh` using Godot 4.8. You can pass a different source directory as its first argument. The script prepares the Western revolver and shotgun, sword, skeletal enemies and bow projectile under `local_assets/synty/`. See the [asset inputs](tools/prepare_synty.gd) for the expected filenames and folder layout.
 
-The game loads those scenes automatically when present, and uses the built-in placeholders for missing scenes. Use `DHGP2_PLACEHOLDERS=1 tests/run.sh launch` to test a checkout without the art. The raw files and prepared scenes are kept outside Git. [Synty licensing](https://syntystore.com/pages/licences-overview)
+The game loads those scenes when present, with local Half-Life weapons taking priority. Missing scenes use the built-in placeholders. Use `DHGP2_PLACEHOLDERS=1 tests/run.sh launch` to test a checkout without the art. The raw files and prepared scenes are kept outside Git. [Synty licensing](https://syntystore.com/pages/licences-overview)
 
 ## Synty Apocalypse walkthrough
 
@@ -154,7 +168,7 @@ tests/run.sh
 
 The runner uses Bash, `timeout`, `rg`, and isolated Godot user data. It runs Godot in debug mode and fails on engine or script diagnostics.
 
-- `tests/run.sh launch` starts the project through its ordinary entry point, then loads the configured main scene, enters Singleplayer, moves, crouches, jumps with the wheel, holds and releases zoom, and checks Escape navigation and exit. With the local art installed it checks weapon selection, skeleton animation and the ranged mob's arrow.
+- `tests/run.sh launch` starts the project through its ordinary entry point, then loads the configured main scene, enters Singleplayer, moves, crouches, jumps with the wheel, holds and releases zoom, and checks Escape navigation and exit. With Half-Life installed it checks local weapon animation, shotgun audio and switching back to the default art. With Synty combat art installed it checks weapon selection, skeleton animation and the ranged mob's arrow.
 - `tests/run.sh core` checks movement, crouch clearance, combat, menus, and local settings without sockets.
 - `tests/run.sh location` checks the Apocalypse interiors and navigation, the Horror Carnival entrance and scenery placements, and the Swamp Marshland walkthrough. It checks the missing-pack messages in an asset-free checkout.
 - `tests/run.sh network` starts the dedicated entry point and tests two ENet clients over loopback. The detailed suite instantiates the configured main scene for all three endpoints in isolated worlds in one process, with each endpoint running the actual arena scene. The relay delays one client's datagrams by 3–5 physics ticks in each direction and drops every ninth datagram. The scenarios check prediction, convergence, the launch impulse, combat replication, and session lifecycle. Set `DHGP2_SMOKE_PORT` if UDP port 27936 is in use.

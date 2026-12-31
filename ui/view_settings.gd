@@ -13,6 +13,7 @@ var normal_fov := DEFAULT_FOV
 var zoom_fov := DEFAULT_ZOOM_FOV
 var jump_effect := DEFAULT_JUMP_EFFECT
 var land_effect := DEFAULT_LAND_EFFECT
+var use_half_life := true
 
 
 func load_saved() -> void:
@@ -22,14 +23,17 @@ func load_saved() -> void:
 		zoom_fov = minf(_read_number(config, "zoom_fov", DEFAULT_ZOOM_FOV, MIN_FOV, MAX_FOV), normal_fov)
 		jump_effect = _read_number(config, "jump_effect", DEFAULT_JUMP_EFFECT, 0.0, 100.0)
 		land_effect = _read_number(config, "land_effect", DEFAULT_LAND_EFFECT, 0.0, 100.0)
+		var enabled: Variant = config.get_value("view", "use_half_life", true)
+		use_half_life = enabled if enabled is bool else true
 
 
-func save(normal: float, held: float, jump: float, land: float) -> Error:
+func save(normal: float, held: float, jump: float, land: float, half_life := true) -> Error:
 	var config := ConfigFile.new()
 	config.set_value("view", "normal_fov", normal)
 	config.set_value("view", "zoom_fov", minf(normal, held))
 	config.set_value("view", "jump_effect", jump)
 	config.set_value("view", "land_effect", land)
+	config.set_value("view", "use_half_life", half_life)
 	var result := config.save(PATH)
 	if result == OK:
 		load_saved()

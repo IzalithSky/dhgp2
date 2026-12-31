@@ -2,6 +2,7 @@ extends Node3D
 
 const Arena = preload("res://game/arena.gd")
 const Motor = preload("res://game/motor.gd")
+const HalfLife = preload("res://game/half_life.gd")
 
 const AMBIENCE = preload("res://art/audio/arena_wind.ogg")
 const STEPS := [
@@ -19,12 +20,30 @@ const COMBAT := {
 	Arena.Cue.REVOLVER: [REVOLVER, -4.0, 50.0],
 	Arena.Cue.SHOTGUN: [SHOTGUN, -3.0, 55.0],
 	Arena.Cue.SWING: [SWINGS, -8.0, 18.0],
+	Arena.Cue.MELEE_CONTACT: [SWINGS, -8.0, 18.0],
+	Arena.Cue.PICKUP: [[], -6.0, 12.0],
 	Arena.Cue.BOW: [BOW, -7.0, 25.0],
 	Arena.Cue.BODY_HIT: [BODY_HITS, -6.0, 22.0],
 	Arena.Cue.WORLD_HIT: [WORLD_HITS, -9.0, 20.0],
 }
 const MAX_VOICES := 24
+const LOCAL_SOUNDS := {
+	Arena.Cue.REVOLVER: {Arena.Attack.REVOLVER: ["357_shot1", "357_shot2"]},
+	Arena.Cue.SHOTGUN: {Arena.Attack.SHOTGUN: ["sbarrel1"]},
+	Arena.Cue.SWING: {Arena.Attack.MELEE: ["cbar_miss1"]},
+	Arena.Cue.BOW: {Arena.Attack.CROSSBOW: ["xbow_fire1"]},
+	Arena.Cue.BODY_HIT: {
+		Arena.Attack.MELEE: ["cbar_hitbod1", "cbar_hitbod2", "cbar_hitbod3"],
+		Arena.Attack.CROSSBOW: ["xbow_hitbod1", "xbow_hitbod2"],
+	},
+	Arena.Cue.WORLD_HIT: {
+		Arena.Attack.MELEE: ["cbar_hit1", "cbar_hit2"],
+		Arena.Attack.CROSSBOW: ["xbow_hit1", "xbow_hit2"],
+	},
+}
 
+var half_life: HalfLife
+var local_contact_tick := -1
 var stride := {}
 var remote_motion := {}
 var last_event := 0
@@ -95,8 +114,26 @@ func play_pending(tick: float) -> void:
 
 
 func _combat(event: Array, centered: bool) -> void:
-	var cue: Array = COMBAT[event[2]]
-	_play(cue[0], cue[1] - (0.0 if centered else 3.0), cue[2], event[3], centered)
+	var kind: int = event[2]
+	var cue: Array = COMBAT[kind]
+	var clips: Array = cue[0]
+	if kind == Arena.Cue.MELEE_CONTACT and centered:
+		local_contact_tick = event[1]
+	if half_life:
+		if kind == Arena.Cue.MELEE_CONTACT:
+			# The separate impact event plays the crowbar hit instead of a miss.
+			return
+		var stream: AudioStream
+		if kind == Arena.Cue.PICKUP:
+			stream = half_life.sound("items/9mmclip1")
+		elif LOCAL_SOUNDS.has(kind):
+			var variants: Array = LOCAL_SOUNDS[kind].get(event[5], [])
+			if not variants.is_empty():
+				stream = half_life.sound("weapons/" + variants[variation.randi_range(0, variants.size() - 1)])
+		if stream:
+			clips = [stream]
+	if not clips.is_empty():
+		_play(clips, cue[1] - (0.0 if centered else 3.0), cue[2], event[3], centered)
 
 
 func _play(clips: Array, gain: float, radius: float, origin: Vector3, centered: bool, pitch := 1.0) -> void:

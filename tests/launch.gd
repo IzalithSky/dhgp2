@@ -4,6 +4,7 @@ const BASE_SIZE := Vector2i(1280, 720)
 const Arena = preload("res://game/arena.gd")
 const CombatArt = preload("res://game/combat_art.gd")
 const ArenaAudio = preload("res://game/arena_audio.gd")
+const HalfLife = preload("res://game/half_life.gd")
 const Walkthrough = preload("res://locations/synty_demos/walkthrough.gd")
 const Inventory = preload("res://game/inventory.gd")
 
@@ -90,6 +91,8 @@ func _run() -> void:
 	check(status.is_visible_in_tree() and status.text.ends_with(" FPS")
 		and status.text.trim_suffix(" FPS").rsplit(" ", false, 1)[-1].is_valid_int(),
 		"gameplay HUD shows a numeric FPS counter")
+	if game.half_life:
+		await _check_half_life(game)
 	await _check_crossbow(game)
 	await _check_inventory(game, rendered)
 
@@ -339,6 +342,8 @@ func _check_weapon_overlay(game: Node) -> void:
 		_send_key(slot, true)
 		_send_key(slot, false)
 		await frames(2)
+		if game.view_weapon.studio:
+			await frames(32) # let the draw sequence finish
 		await RenderingServer.frame_post_draw
 		var with_weapon := root.get_texture().get_image()
 		game.weapon_layer.modulate.a = 0.0
@@ -431,7 +436,117 @@ func _send_key(code: Key, pressed: bool) -> void:
 	Input.parse_input_event(event)
 
 
+func _check_half_life(game: Node) -> void:
+	var pack: HalfLife = game.half_life
+	var view: Node = game.session.view
+	check(view.audio.half_life == pack, "the arena uses the client's local weapon effects")
+	check(view.pickup_models.size() >= 3, "the local art test sees the spawn ammo")
+	for id in view.pickup_models:
+		var ammo: int = game.session.arena.pickups[id][1]
+		var mesh := view.pickup_models[id].get_child(0) as MeshInstance3D
+		var asset := pack.models[HalfLife.PICKUPS[ammo]]
+		if asset:
+			check(mesh and mesh.mesh == asset.mesh and mesh.mesh.get_surface_count() > 0,
+				"the ground pickup uses the matching local ammo mesh")
+	for weapon in range(1, 5):
+		game._choose_weapon(weapon)
+		await process_frame
+		await process_frame
+		var gun: Node = game.view_weapon.studio
+		if not pack.view_model(weapon):
+			var path := pack.directory.path_join("models/v_" + HalfLife.WEAPONS[weapon] + ".mdl")
+			check(not FileAccess.file_exists(path), "the installed view model in slot %d decodes" % weapon)
+			check(not gun, "an unavailable Studio model uses the normal weapon")
+			continue
+		check(gun and gun.get_bone_count() > 1 and not game.view_weapon.placeholder.visible,
+			"the local Studio weapon is rigged in slot %d" % weapon)
+		if not gun:
+			continue
+		gun.idle()
+		if weapon == Arena.Attack.SHOTGUN:
+			await _check_half_life_shotgun(game, gun, pack)
+			continue
+		game.view_weapon.play_attack(weapon)
+		check(gun.sequence == ["", "fire1", "shoot", "attack1miss", "fire1"][weapon],
+			"slot %d uses its primary attack sequence" % weapon)
+		if weapon == Arena.Attack.MELEE:
+			check(game.hud_status.text.contains("Crowbar"), "the equipped crowbar is named in the HUD")
+			game.view_weapon.play_attack(weapon, true)
+			check(gun.sequence == "attack2hit", "contact selects the crowbar hit sequence")
+	game._choose_weapon(Arena.Attack.REVOLVER)
+	await process_frame
+
+
+func _check_half_life_shotgun(game: Node, gun: Node, pack: HalfLife) -> void:
+	check(game.hud_status.text.contains("Shotgun   8 / 8"), "the shotgun HUD starts at eight shells")
+	var fired := []
+	var listen := func(node: Node):
+		if node is AudioStreamPlayer:
+			fired.append(node.stream)
+	var audio: ArenaAudio = game.session.view.audio
+	audio.child_entered_tree.connect(listen)
+	_send_mouse(MOUSE_BUTTON_RIGHT, true)
+	await frames(3)
+	_send_mouse(MOUSE_BUTTON_RIGHT, false)
+	check(game.session.local_ammo(Arena.Attack.SHOTGUN) == 8 and fired.is_empty(),
+		"right-click with the shotgun only zooms")
+	for i in 2:
+		_send_mouse(MOUSE_BUTTON_LEFT, true)
+		_send_mouse(MOUSE_BUTTON_LEFT, false)
+		Input.flush_buffered_events()
+		await frames(5)
+		await process_frame
+		check(gun.sequence == "shoot", "the confirmed shotgun volley uses the single-shot animation")
+		await frames(Arena.ATTACK_TICKS[Arena.Attack.SHOTGUN])
+	audio.child_entered_tree.disconnect(listen)
+	var single := pack.sound("weapons/sbarrel1")
+	if single:
+		check(fired == [single, single], "each click plays the local single-barrel sound once")
+	check(game.session.local_ammo(Arena.Attack.SHOTGUN) == 6, "two clicks consume two shells")
+	_send_key(KEY_R, true)
+	_send_key(KEY_R, false)
+	Input.flush_buffered_events()
+	# Several catch-up physics ticks can precede a single presentation frame.
+	for i in range(12):
+		await process_frame
+		if game.view_weapon.reloading:
+			break
+	check(gun.sequence == "start_reload", "the shotgun begins by lowering into the loading position")
+	var deadline := 0
+	var inventory := Inventory.Ammo.SHELL
+	var reserve := Inventory.count(game.session.local_inventory(), inventory)
+	for loaded in [6, 7]:
+		for i in range(80):
+			await physics_frame
+			if gun.sequence == "reload" and game.view_weapon.reload_deadline > deadline:
+				break
+		check(gun.sequence == "reload" and game.view_weapon.reload_deadline > deadline
+			and game.hud_status.text.contains("Shotgun   %d / 8" % loaded)
+			and Inventory.count(game.session.local_inventory(), inventory) == reserve - (loaded - 6),
+			"each visible shell insertion starts with the matching loaded and reserve counts")
+		deadline = game.view_weapon.reload_deadline
+	for i in range(55):
+		await physics_frame
+		if gun.sequence == "pump":
+			break
+	check(gun.sequence == "pump" and game.hud_status.text.contains("Shotgun   8 / 8")
+		and Inventory.count(game.session.local_inventory(), inventory) == reserve - 2,
+		"only the final insertion pumps the shotgun and the HUD shows both transferred shells")
+	await frames(Arena.SHOTGUN_RELOAD_TICKS[Arena.ShotgunReload.PUMP] + 6)
+	check(not game.view_weapon.reloading and gun.sequence == "sm_idle", "the shotgun returns to idle after pumping")
+
+
 func _check_combat_art(game: Node) -> void:
+	if game.half_life:
+		game._escape()
+		game.find_child("Settings", true, false).pressed.emit()
+		game.half_life_input.button_pressed = false
+		game.find_child("Apply", true, false).pressed.emit()
+		game._escape()
+		game._escape()
+		await frames(5)
+		check(not game.view_weapon.studio and not game.session.view.audio.half_life,
+			"disabling the local pack restores the normal models and audio during play")
 	var installed := ResourceLoader.exists(CombatArt.DIRECTORY + "western_revolver.scn") and not OS.has_environment("DHGP2_PLACEHOLDERS")
 	if not installed:
 		check(game.view_weapon.placeholder.visible, "gameplay falls back to the placeholder weapon")
@@ -486,35 +601,43 @@ func _check_crossbow(game: Node) -> void:
 		if model and game.view_weapon.selected == Arena.Attack.CROSSBOW:
 			break
 	check(game.weapon == Arena.Attack.CROSSBOW and model != null and model.visible,
-		"slot four equips the bundled crossbow")
+		"slot four equips the crossbow")
 	if not model:
 		return
+	var studio: Node = game.view_weapon.studio
 	var animation := model.get_node_or_null("AnimationPlayer") as AnimationPlayer
-	check(animation != null and animation.has_animation(&"Fire"), "the Blender release animation imports")
-	if not animation or not animation.has_animation(&"Fire"):
-		return
 	var release_seen := [false]
-	animation.animation_started.connect(func(clip: StringName): release_seen[0] = clip == &"Fire", CONNECT_ONE_SHOT)
-	var sphere_seen := [false]
+	if not studio:
+		check(animation != null and animation.has_animation(&"Fire"), "the Blender release animation imports")
+		if not animation or not animation.has_animation(&"Fire"):
+			return
+		animation.animation_started.connect(func(clip: StringName): release_seen[0] = clip == &"Fire", CONNECT_ONE_SHOT)
+	var projectile_seen := [false]
+	var bolt: bool = studio != null and FileAccess.file_exists(game.half_life.directory.path_join("models/crossbow_bolt.mdl"))
 	var observe := func(node: Node):
-		if node is MeshInstance3D and node.mesh is SphereMesh:
-			sphere_seen[0] = sphere_seen[0] or is_equal_approx(node.mesh.radius, Arena.CROSSBOW_RADIUS)
+		if bolt and node.get_child_count() == 1 and node.get_child(0) is MeshInstance3D:
+			var asset = game.half_life.models.get("crossbow_bolt")
+			if asset and node.get_child(0).mesh == asset.mesh:
+				projectile_seen[0] = true
+		elif not bolt and node is MeshInstance3D and node.mesh is SphereMesh:
+			projectile_seen[0] = projectile_seen[0] or is_equal_approx(node.mesh.radius, Arena.CROSSBOW_RADIUS)
 	game.session.view.child_entered_tree.connect(observe)
 	_send_mouse(MOUSE_BUTTON_LEFT, true)
 	_send_mouse(MOUSE_BUTTON_LEFT, false)
 	await process_frame
 	await frames(5)
 	game.session.view.child_entered_tree.disconnect(observe)
-	check(release_seen[0], "clicking plays the crossbow release and reset")
-	check(sphere_seen[0], "the crossbow renders an apple-sized sphere")
-	check(game.hud_status.text.contains("Crossbow   0 / 1"), "the HUD shows the empty crossbow")
+	check(studio.sequence == "fire1" if studio else release_seen[0], "clicking plays the crossbow release")
+	check(projectile_seen[0], "the crossbow uses the installed bolt or the bundled ball")
+	check(game.hud_status.text.contains("Crossbow   4 / 5"), "the HUD shows one bolt spent")
 	_send_key(KEY_R, true)
 	_send_key(KEY_R, false)
 	await frames(6)
-	check(game.hud_status.text.contains("0 / 1   Reloading") and game.view_weapon.visual.position.y < -0.4,
-		"tapping R starts a reload and lowers the first-person crossbow")
+	var reload_pose: bool = studio.sequence == "reload" if studio else game.view_weapon.visual.position.y < -0.4
+	check(game.hud_status.text.contains("4 / 5   Reloading") and reload_pose,
+		"tapping R starts the first-person crossbow reload")
 	await frames(Arena.RELOAD_TICKS[Arena.Attack.CROSSBOW])
-	check(game.hud_status.text.contains("Crossbow   1 / 1") and not game.hud_status.text.contains("Reloading")
+	check(game.hud_status.text.contains("Crossbow   5 / 5") and not game.hud_status.text.contains("Reloading")
 		and game.view_weapon.visual.position.is_zero_approx(),
 		"reload completion restores the loaded count and raises the crossbow")
 	_send_key(KEY_1, true)
@@ -551,7 +674,7 @@ func _check_inventory(game: Node, rendered: bool) -> void:
 		await RenderingServer.frame_post_draw
 		check(root.get_visible_rect().encloses(grid.get_global_rect()), "the inventory fits the rendered window")
 	var source := Inventory.anchor_at(actor.inventory.stacks, 2)
-	var destination := Inventory.COLUMNS + 1
+	var destination := Inventory.COLUMNS * 2 + 1
 	var dropped := arena.next_pickup
 	var stack: Vector3i = actor.inventory.stacks[source]
 	_inventory_click(grid, source, MOUSE_BUTTON_LEFT)
@@ -586,15 +709,52 @@ func _check_inventory(game: Node, rendered: bool) -> void:
 	await frames(35)
 	_send_key(KEY_R, false)
 	await frames(5)
-	check(actor.ammo[Arena.Attack.REVOLVER] == 0 and actor.reload_until == 0
+	check(actor.inventory.loaded == 0 and actor.reload_until == 0
 		and Inventory.count(actor.inventory.stacks, cartridge) == reserve + capacity,
 		"holding R unloads the revolver without reloading it on release")
 	_send_key(KEY_R, true)
 	_send_key(KEY_R, false)
 	Input.flush_buffered_events()
 	await frames(Arena.RELOAD_TICKS[Arena.Attack.REVOLVER] + 6)
-	check(actor.ammo[Arena.Attack.REVOLVER] == capacity and Inventory.count(actor.inventory.stacks, cartridge) == reserve,
+	check(actor.inventory.loaded == capacity and Inventory.count(actor.inventory.stacks, cartridge) == reserve,
 		"tapping R loads the revolver back from inventory")
+	_send_key(KEY_TAB, true)
+	_send_key(KEY_TAB, false)
+	Input.flush_buffered_events()
+	await frames(5)
+	await process_frame
+	var gun_slot := Inventory.weapon_slot(actor.inventory.stacks, Arena.Attack.SHOTGUN)
+	_inventory_click(grid, gun_slot, MOUSE_BUTTON_LEFT)
+	_inventory_click(grid, Inventory.EQUIPPED, MOUSE_BUTTON_LEFT)
+	await frames(6)
+	await process_frame
+	check(game.weapon == Arena.Attack.SHOTGUN and actor.weapon == game.weapon
+		and Inventory.weapon_slot(actor.inventory.stacks, Arena.Attack.REVOLVER) == gun_slot,
+		"moving a weapon to the equipped slot exchanges it with the held gun")
+	dropped = arena.next_pickup
+	_inventory_click(grid, Inventory.EQUIPPED, MOUSE_BUTTON_RIGHT)
+	await frames(6)
+	await process_frame
+	check(arena.pickups.has(dropped) and game.weapon == Arena.Attack.NONE and not game.view_weapon.visible,
+		"dropping the equipped gun clears the slot and first-person model")
+	_send_key(KEY_TAB, true)
+	_send_key(KEY_TAB, false)
+	Input.flush_buffered_events()
+	game.pitch = -0.78
+	await frames(5)
+	await process_frame
+	check(game.hud_pickup.text.contains("Shotgun") and game.hud_pickup.text.contains("8 loaded"),
+		"the weapon pickup prompt shows its load")
+	_send_key(KEY_F, true)
+	_send_key(KEY_F, false)
+	Input.flush_buffered_events()
+	await frames(6)
+	await process_frame
+	check(not arena.pickups.has(dropped) and game.weapon == Arena.Attack.SHOTGUN
+		and actor.inventory.loaded == 8 and game.view_weapon.visible, "F re-equips the dropped shotgun when unarmed")
+	game.pitch = 0.0
+	game._choose_weapon(Arena.Attack.REVOLVER)
+	await frames(3)
 
 
 func _inventory_click(grid: Control, cell: int, button: MouseButton) -> void:

@@ -16,9 +16,9 @@ const WEAPON_MASK := 7
 const RELOAD_PRESSED := 1 << 7
 const UNLOAD_PRESSED := 1 << 8
 const INTERACT_PRESSED := 1 << 9
-const PRESSED_ACTIONS := JUMP_PRESSED | RELOAD_PRESSED | UNLOAD_PRESSED | INTERACT_PRESSED
+const PRESSED_ACTIONS := (WEAPON_MASK << WEAPON_SHIFT) | JUMP_PRESSED | RELOAD_PRESSED | UNLOAD_PRESSED | INTERACT_PRESSED
 const MAX_PLAYER_WEAPON := 4
-const MAX_BUTTONS := PRESSED_ACTIONS | SPRINT_HELD | (WEAPON_MASK << WEAPON_SHIFT) | CROUCH_HELD | JUMP_HELD
+const MAX_BUTTONS := PRESSED_ACTIONS | SPRINT_HELD | CROUCH_HELD | JUMP_HELD
 
 # The attack field carries the weapon selected at click time. An inventory
 # action identifies a stack by ID and a destination cell or the drop sentinel.
@@ -48,5 +48,5 @@ static func valid(command: PackedFloat32Array) -> bool:
 		and ((int(command[5]) >> WEAPON_SHIFT) & WEAPON_MASK) <= MAX_PLAYER_WEAPON \
 		and command[ATTACK] >= 0 and command[ATTACK] <= MAX_PLAYER_WEAPON and command[ATTACK] == int(command[ATTACK]) \
 		and command[ITEM] >= 0 and command[ITEM] < 16777216 and command[ITEM] == int(command[ITEM]) \
-		and command[DESTINATION] >= Inventory.DROP and command[DESTINATION] < Inventory.CELLS \
+		and command[DESTINATION] >= Inventory.DROP and command[DESTINATION] <= Inventory.EQUIPPED \
 		and command[DESTINATION] == int(command[DESTINATION])

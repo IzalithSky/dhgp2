@@ -1,6 +1,8 @@
 extends Node3D
 
 const CombatArt = preload("res://game/combat_art.gd")
+const HalfLife = preload("res://game/half_life.gd")
+const HalfLifeWeapon = preload("res://game/half_life_weapon.gd")
 const CROSSBOW_MODEL = preload("res://game/models/crossbow.glb")
 
 const MUZZLE := Vector3(0.24, -0.22, -0.70)
@@ -23,7 +25,10 @@ var models: Dictionary[int, Node3D] = {}
 var attack_time := 0.0
 var attack_weapon := 0
 var reloading := false
+var reload_deadline := 0
 var flash: MeshInstance3D
+var half_life: HalfLife
+var studio: HalfLifeWeapon
 
 
 func _ready() -> void:
@@ -63,34 +68,61 @@ func _ready() -> void:
 	visual.add_child(flash)
 
 
-func select(weapon: int) -> void:
-	if selected == weapon:
+func set_half_life(pack: HalfLife) -> void:
+	if half_life == pack:
 		return
+	half_life = pack
+	holster()
+	for model in models.values():
+		if model:
+			model.queue_free()
+	models.clear()
+
+
+func holster() -> void:
+	if studio:
+		studio.holster()
+	studio = null
+	selected = 0
+	reloading = false
+	reload_deadline = 0
+	visual.hide()
+	_reset_pose()
+
+
+func select(weapon: int, loaded := true) -> void:
+	if selected == weapon:
+		if studio:
+			studio.empty = not loaded
+		return
+	holster()
 	selected = weapon
 	if weapon < 1 or weapon > BOW:
 		return
-	reloading = false
-	_reset_pose()
+	visual.show()
 	muzzle.position = muzzle_offset(weapon)
 	if not models.has(weapon):
 		var model: Node3D
-		if weapon == CROSSBOW:
-			model = CROSSBOW_MODEL.instantiate()
-		elif weapon <= ASSETS.size():
-			model = CombatArt.instantiate(ASSETS[weapon - 1])
-		models[weapon] = model
+		if half_life and weapon <= CROSSBOW:
+			if get_parent() is Camera3D:
+				if half_life.view_model(weapon):
+					model = HalfLifeWeapon.new(half_life, weapon)
+			else:
+				model = half_life.held_model(weapon, muzzle.position)
 		if model:
 			visual.add_child(model)
-			model.position = muzzle.position
-			if weapon == 2 and get_parent() is Camera3D:
-				# Lift the receiver into frame with the barrel tip at the muzzle.
-				model.rotation = Vector3(-0.21, -0.055, 0.0)
-			for mesh: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
-				mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		else:
+			model = _fallback(weapon)
+		models[weapon] = model
+	studio = models[weapon] as HalfLifeWeapon
+	if studio:
+		studio.equip(loaded)
 	for index in models:
 		if models[index]:
 			models[index].visible = index == weapon
 	placeholder.visible = models[weapon] == null
+	if not placeholder.visible:
+		return
 	receiver.albedo_color = COLORS[mini(weapon, ASSETS.size()) - 1]
 	var body := receiver_mesh.mesh as BoxMesh
 	body.size.z = 0.46 if weapon == 2 else 0.36
@@ -102,12 +134,35 @@ func select(weapon: int) -> void:
 		barrel.size = Vector3(0.048, 0.022, 0.20)
 
 
-func set_reloading(active: bool) -> void:
-	if reloading == active:
+func _fallback(weapon: int) -> Node3D:
+	var model: Node3D
+	if weapon == CROSSBOW:
+		model = CROSSBOW_MODEL.instantiate()
+	elif weapon <= ASSETS.size():
+		model = CombatArt.instantiate(ASSETS[weapon - 1])
+	if model:
+		visual.add_child(model)
+		model.position = muzzle.position
+		if weapon == 2 and get_parent() is Camera3D:
+			# Lift the receiver into frame with the barrel tip at the muzzle.
+			model.rotation = Vector3(-0.21, -0.055, 0.0)
+		for mesh: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+			mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return model
+
+
+func set_reloading(active: bool, seconds := 1.0, clip := "reload", deadline := 0, elapsed := 0.0) -> void:
+	if reloading == active and reload_deadline == deadline:
 		return
 	reloading = active
+	reload_deadline = deadline
 	_reset_pose()
-	if reloading:
+	if studio:
+		if reloading:
+			studio.reload_weapon(seconds, clip, elapsed)
+		else:
+			studio.idle()
+	elif reloading:
 		visual.position.y = -0.55 if get_parent() is Camera3D else -0.35
 
 
@@ -117,21 +172,27 @@ func _reset_pose() -> void:
 	visual.transform = Transform3D.IDENTITY
 
 
-func play_attack(weapon: int) -> void:
+func play_attack(weapon: int, contact := false) -> void:
 	if reloading:
 		return
-	if weapon == CROSSBOW:
+	if studio:
+		studio.attack(contact)
+	elif weapon == CROSSBOW:
 		if not models.has(weapon):
 			select(weapon)
-		var animation := models[weapon].get_node("AnimationPlayer") as AnimationPlayer
-		animation.stop()
-		animation.play(&"Fire")
-		animation.advance(0.0)
-		_reset_pose()
-		return
+		var animation := models[weapon].get_node_or_null("AnimationPlayer") as AnimationPlayer
+		if animation:
+			animation.stop()
+			animation.play(&"Fire")
+			animation.advance(0.0)
+			_reset_pose()
+			return
 	attack_weapon = weapon
 	attack_time = 0.0
 	flash.visible = weapon == 1 or weapon == 2
+	flash.position = MUZZLE + Vector3.FORWARD * 0.06
+	if studio:
+		flash.position = Vector3(0.16, -0.22, -1.0) if weapon == 2 else Vector3(0.18, -0.18, -0.76)
 	var flash_width := 1.45 if weapon == 2 else 1.0
 	flash.scale = Vector3(flash_width, 1.0, flash_width)
 	set_process(true)
@@ -141,6 +202,9 @@ func _process(delta: float) -> void:
 	attack_time += delta
 	if attack_time >= 0.042:
 		flash.hide()
+	if studio:
+		set_process(flash.visible)
+		return
 	var duration := 0.28 if attack_weapon == 3 else (0.34 if attack_weapon == 2 else 0.23)
 	var progress := minf(attack_time / duration, 1.0)
 	var weight := sin(progress * PI)

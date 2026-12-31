@@ -13,7 +13,7 @@ run_godot() {
     local display="$2"
     shift 2
     local run_data status=0
-    local -a launcher=(timeout 45s)
+    local -a launcher=(timeout "${GODOT_RUN_TIMEOUT:-45s}")
     local -a options=(--headless)
     run_data="$(mktemp -d "$test_data/run.XXXXXX")"
     if [[ "$display" == x11 ]]; then
@@ -69,7 +69,8 @@ render() {
         printf 'The rendered smoke test requires xvfb-run and xauth.\n' >&2
         return 1
     fi
-    run_godot '^PASS: rendered launch' x11 --script res://tests/launch.gd
+    # Allow for the full weapon reloads on a software renderer.
+    GODOT_RUN_TIMEOUT=90s run_godot '^PASS: rendered launch' x11 --script res://tests/launch.gd
 }
 
 performance() {

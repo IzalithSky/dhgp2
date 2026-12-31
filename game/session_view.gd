@@ -6,7 +6,9 @@ const Arena = preload("res://game/arena.gd")
 const CombatArt = preload("res://game/combat_art.gd")
 const MobArt = preload("res://game/mob_art.gd")
 const ArenaAudio = preload("res://game/arena_audio.gd")
+const Inventory = preload("res://game/inventory.gd")
 const AmmoArt = preload("res://game/ammo_art.gd")
+const HalfLife = preload("res://game/half_life.gd")
 
 const TICKS_PER_SECOND := 60.0
 const INTERPOLATION_TICKS := 6.0
@@ -31,6 +33,7 @@ var projectile_ends := {}
 var traces := {}
 var pickup_models: Dictionary[int, Node3D] = {}
 var audio: ArenaAudio
+var half_life: HalfLife
 var local_position := Vector3.ZERO
 var local_velocity := Vector3.ZERO
 var local_grounded := false
@@ -58,6 +61,17 @@ func _ready() -> void:
 	mob_hit_material.albedo_color = Color(1.0, 0.035, 0.045, 0.72)
 	mob_hit_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mob_hit_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+
+
+func set_half_life(pack: HalfLife) -> void:
+	if half_life == pack:
+		return
+	half_life = pack
+	audio.half_life = pack
+	for id in weapons:
+		if id > 0:
+			weapons[id].set_half_life(pack)
+	_prune(pickup_models, {})
 
 
 func begin_local_motion(motor: Motor) -> void:
@@ -216,6 +230,8 @@ func push(tick: int, own: int, roster: Dictionary, rows: Dictionary, shots: Dict
 			var held := Weapon.new()
 			held.position = Motor.EYE
 			actor.add_child(held)
+			if kind == Arena.Kind.PLAYER:
+				held.set_half_life(half_life)
 			weapons[id] = held
 			if kind != Arena.Kind.PLAYER:
 				if debug_mobs:
@@ -269,7 +285,7 @@ func push(tick: int, own: int, roster: Dictionary, rows: Dictionary, shots: Dict
 				sphere.height = Arena.ARROW_RADIUS * 2.0
 				projectiles[id] = _mesh(sphere, Weapon.PROJECTILE_COLOR, null, true)
 			elif shot[4] == Arena.Attack.CROSSBOW:
-				projectiles[id] = _crossbow_ball()
+				projectiles[id] = _crossbow_projectile(shot[3])
 			else:
 				var streak := BoxMesh.new()
 				streak.size = Vector3(0.015, 0.015, 0.24)
@@ -286,11 +302,11 @@ func push(tick: int, own: int, roster: Dictionary, rows: Dictionary, shots: Dict
 		var end: Vector3 = beam[1]
 		if beam[3] == Arena.Attack.CROSSBOW:
 			# A point-blank shot may hit before its first in-flight snapshot.
-			var ball: MeshInstance3D
+			var projectile: Node3D
 			if not projectiles.has(id):
-				ball = _crossbow_ball()
-				ball.position = end
-			traces[id] = ball
+				projectile = _crossbow_projectile(start.direction_to(end))
+				projectile.position = end
+			traces[id] = projectile
 			continue
 		if start.distance_squared_to(end) < 0.0001:
 			continue
@@ -374,9 +390,10 @@ func _process(delta: float) -> void:
 		else:
 			var held: Weapon = weapons.get(id)
 			if held:
-				held.show()
+				held.visible = a[6] != Arena.Attack.NONE
 				held.select(a[6])
-				held.set_reloading(a[14] > 0 and a[14] > clock)
+				# A shotgun deadline can roll straight into another insertion.
+				held.set_reloading(a[14] > 0 and (a[6] == Arena.Attack.SHOTGUN or a[14] > clock))
 				held.rotation.x = lerpf(a[2], b[2], weight)
 				held.position.y = Motor.EYE.y - crouch * Motor.EYE_DROP
 				if a[7] >= 0 and a[7] != seen_shot.get(id, -1) and a[7] <= clock:
@@ -446,11 +463,20 @@ func show_pickups(items: Dictionary) -> void:
 		if pickup_models.has(id):
 			continue
 		var pickup: Array = items[id]
-		var color: Color = AmmoArt.COLORS[pickup[1]]
 		var model := Node3D.new()
 		add_child(model)
 		model.global_position = pickup[0]
 		pickup_models[id] = model
+		if half_life:
+			var item := half_life.pickup(pickup[1], Arena.PICKUP_HEIGHT)
+			if item:
+				model.add_child(item)
+				continue
+		var weapon := Inventory.weapon_type(pickup[1])
+		if weapon:
+			_dropped_weapon(model, weapon)
+			continue
+		var color: Color = AmmoArt.COLORS[pickup[1]]
 		var box := BoxMesh.new()
 		box.size = Vector3(0.42, 0.19, 0.26)
 		_mesh(box, color.darkened(0.60), model)
@@ -465,7 +491,27 @@ func show_pickups(items: Dictionary) -> void:
 		model.add_child(icon)
 
 
-func _crossbow_ball() -> MeshInstance3D:
+func _dropped_weapon(parent: Node3D, slot: int) -> void:
+	var gun := Weapon.new()
+	parent.add_child(gun)
+	gun.select(slot)
+	gun.rotation.z = PI / 2.0
+	# Center the visible geometry, including the bundled and placeholder models.
+	var bounds := AABB()
+	for part: MeshInstance3D in gun.find_children("*", "MeshInstance3D", true, false):
+		if part.is_visible_in_tree():
+			var box := parent.global_transform.affine_inverse() * part.global_transform * part.get_aabb()
+			bounds = bounds.merge(box) if bounds.has_volume() else box
+	gun.position = -Vector3(bounds.get_center().x, bounds.position.y + Arena.PICKUP_HEIGHT, bounds.get_center().z)
+
+
+func _crossbow_projectile(direction: Vector3) -> Node3D:
+	var bolt := half_life.bolt() if half_life else null
+	if bolt:
+		if not direction.is_zero_approx():
+			bolt.basis = Basis.looking_at(direction, Vector3.FORWARD if absf(direction.y) > 0.99 else Vector3.UP)
+		add_child(bolt)
+		return bolt
 	var sphere := SphereMesh.new()
 	sphere.radius = Arena.CROSSBOW_RADIUS
 	sphere.height = Arena.CROSSBOW_RADIUS * 2.0

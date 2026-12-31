@@ -33,6 +33,15 @@ The same Unity revision provided the behavioral reference for Carmick's earlier 
 
 The optional art uses revolver 01 and shotgun 01 from POLYGON Western (Source), the sword from ANIMATION Sword Combat, the longbow and arrow from ANIMATION Bow Combat, and skeletons 01 and 03 from POLYGON Dungeon Realms (Source v6). The mob clips come from ANIMATION Neutral Locomotion, Sword Combat, and Bow Combat. Preparation assigns local texture atlases and retargets the animation clips. The art retains its Synty licensing. [Synty licensing](https://syntystore.com/pages/licences-overview)
 
+## Local Half-Life weapons
+
+The runtime reader targets the original [Half-Life](https://store.steampowered.com/app/70/HalfLife/) Steam build `15961492`, patch `1.1.2.2`. Valve's proprietary game data remains in the user's installation under its own terms. No game files, converted assets or SDK code are included. The proposed MIT licence applies to the original reader and presentation code. Local installation alone does not establish permission to reuse the assets.
+
+- Under `valve/models/`, the client reads the `v_`, `p_` and `w_` Studio models for `357`, `shotgun`, `crowbar` and `crossbow`, plus `crossbow_bolt.mdl`, `w_357ammobox.mdl`, `w_shotbox.mdl`, `w_crossbow_clip.mdl` and associated `t.mdl` texture files.
+- Under `valve/sound/`, it reads weapon effects from `weapons/` and the pickup cue from `items/9mmclip1.wav`. Only cue IDs and gameplay state cross the network.
+- The [Studio format definitions](https://github.com/ValveSoftware/halflife/blob/master/engine/studio.h) and [weapon capacities](https://github.com/ValveSoftware/halflife/blob/master/dlls/weapons.h) are references for the original GDScript implementation.
+- DHGP2 uses timing and capacity values from Valve’s [revolver](https://github.com/ValveSoftware/halflife/blob/master/dlls/python.cpp), [single shotgun shot and shell reload](https://github.com/ValveSoftware/halflife/blob/master/dlls/shotgun.cpp), [crossbow](https://github.com/ValveSoftware/halflife/blob/master/dlls/crossbow.cpp), and [crowbar](https://github.com/ValveSoftware/halflife/blob/master/dlls/crowbar.cpp) as behavioral references.
+
 ## Local map art
 
 DHGP2's `visuals` revision `e943ddbbaa840fb53669f1ae78f23a26cf3d994f` supplies the Alder Landing arena under `game/maps/`, the walkthroughs and lighting under `locations/synty_demos/`, and the import tools. The Synty packs and generated scenes stay in the ignored `Assets/Synty/` directory under their original licenses. The README records the required editions, source paths, and installation commands. [DHGP2 visuals revision](https://github.com/IzalithSky/dhgp2/commit/e943ddbbaa840fb53669f1ae78f23a26cf3d994f) · [Synty licensing](https://syntystore.com/pages/licences-overview)

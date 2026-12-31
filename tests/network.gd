@@ -36,6 +36,9 @@ func _run() -> void:
 	var host_ui := _endpoint("Server")
 	var one := _endpoint("ClientOne")
 	var two := _endpoint("ClientTwo")
+	# Exercise mixed presentation on machines with a local Half-Life install.
+	one.view_settings.use_half_life = false
+	one._apply_weapon_settings()
 	var server: Session = host_ui.session
 	var first: Session = one.session
 	var second: Session = two.session
@@ -181,34 +184,35 @@ func _run() -> void:
 	var ball_id := server.arena.next_effect
 	fire = Arena.Attack.CROSSBOW
 	var saw_ball := await _until(func():
-		return _sees_crossbow_ball(first, ball_id) and _sees_crossbow_ball(second, ball_id), 32)
+		return _sees_crossbow_projectile(first, ball_id) and _sees_crossbow_projectile(second, ball_id), 32)
 	var saw_release := await _until(func():
 		var held := second.view.weapons.get(first_id) as Node3D
 		if not held or held.selected != Arena.Attack.CROSSBOW:
 			return false
 		var model: Node3D = held.models[Arena.Attack.CROSSBOW]
+		if model is MeshInstance3D:
+			return held.attack_weapon == Arena.Attack.CROSSBOW and held.is_processing()
 		return model.get_node("AnimationPlayer").current_animation == &"Fire", 24)
 	await frames(22)
 	_health(server, first, second, second_id, Arena.MAX_HEALTH - Arena.DAMAGE[Arena.Attack.CROSSBOW])
 	check(saw_ball and saw_release and server.arena.next_effect == ball_id + 1,
-		"one crossbow press replicates a grey ball and the remote release through loss")
+		"one crossbow press replicates the local projectile and the remote release through loss")
 	var crossbow := Arena.Attack.CROSSBOW
-	check(first.local_ammo(crossbow) == 0 and server.arena.actors[first_id].ammo[crossbow] == 0,
-		"the empty count reaches the shooter through packet loss")
-	one.weapon = crossbow
+	check(first.local_ammo(crossbow) == 4 and server.arena.actors[first_id].inventory.loaded == 4,
+		"the remaining count reaches the shooter through packet loss")
 	reload_press = true
 	var saw_reload := await _until(func():
 		return (first.local_reload_weapon() == crossbow and one.view_weapon.reloading
 			and second.view.weapons[first_id].reloading), 35)
-	check(saw_reload and first.local_ammo(crossbow) == 0,
+	check(saw_reload and first.local_ammo(crossbow) == 4,
 		"both clients lower the crossbow while an authoritative reload is in progress")
 	var reload_finished := await _until(func():
-		return (first.local_ammo(crossbow) == 1 and not one.view_weapon.reloading
-			and not second.view.weapons[first_id].reloading), 95)
-	check(reload_finished and server.arena.actors[first_id].ammo[crossbow] == 1,
-		"both clients raise the crossbow and the shooter's ammo count reaches one")
+		return (first.local_ammo(crossbow) == 5 and not one.view_weapon.reloading
+			and not second.view.weapons[first_id].reloading), Arena.RELOAD_TICKS[crossbow] + 45)
+	check(reload_finished and server.arena.actors[first_id].inventory.loaded == 5,
+		"both clients raise the crossbow and the shooter's ammo count reaches five")
 	var ammo := Inventory.Ammo.BALL
-	var target_reserve: int = Inventory.STARTER_AMMO[ammo]
+	var target_reserve: int = Inventory.STARTER_AMMO[ammo] + 4
 	unload_press = true
 	var unloaded := await _until(func():
 		return first.local_ammo(crossbow) == 0 and Inventory.count(first.local_inventory(), ammo) == target_reserve, 35)
@@ -232,20 +236,45 @@ func _run() -> void:
 		check(collected and not server.arena.pickups.has(dropped),
 			"collecting the shared box restores the stack and removes it for both clients")
 		input_pitch = 0.0
-	one.weapon = Arena.Attack.REVOLVER
+	var weapon_drop := server.arena.next_pickup
+	var held_item: Vector3i = first.local_inventory()[Inventory.EQUIPPED]
+	inventory_action = Vector2i(held_item.z, Inventory.DROP)
+	var disarmed := await _until(func():
+		return (not first.local_inventory().has(Inventory.EQUIPPED) and one.weapon == Arena.Attack.NONE
+			and not second.view.weapons[first_id].visible and second.view.pickup_models.has(weapon_drop)), 45)
+	check(disarmed and server.arena.next_pickup == weapon_drop + 1, "one drop disarms the player on both clients")
+	if disarmed:
+		input_pitch = -0.78
+		interact_press = true
+		var equipped := await _until(func():
+			return (one.weapon == crossbow and second.view.weapons[first_id].visible
+				and not second.view.pickup_models.has(weapon_drop)), 45)
+		check(equipped and first.local_ammo(crossbow) == 0, "both clients see the empty crossbow picked up and equipped")
+		input_pitch = 0.0
 	server.arena.actors[second_id].health = Arena.MAX_HEALTH
 	await frames(18)
 
 	var effect := server.arena.next_effect
 	var shooter_audio := [0, 0]
 	var victim_audio := [0, 0]
+	var revolvers := ArenaAudio.REVOLVER.duplicate()
+	if two.half_life:
+		var local_clips := []
+		for name in ["357_shot1", "357_shot2"]:
+			var sound: AudioStream = two.half_life.sound("weapons/" + name)
+			if sound:
+				local_clips.append(sound)
+		if local_clips.size() == 2:
+			revolvers = local_clips
+		else:
+			revolvers.append_array(local_clips)
 	first.view.audio.child_entered_tree.connect(func(node: Node):
 		if node is AudioStreamPlayer and node.stream in ArenaAudio.REVOLVER:
 			shooter_audio[0] += 1
 		elif node is AudioStreamPlayer3D and node.stream in ArenaAudio.BODY_HITS:
 			shooter_audio[1] += 1)
 	second.view.audio.child_entered_tree.connect(func(node: Node):
-		if node is AudioStreamPlayer3D and node.stream in ArenaAudio.REVOLVER:
+		if node is AudioStreamPlayer3D and node.stream in revolvers:
 			victim_audio[0] += 1
 		elif node is AudioStreamPlayer and node.stream in ArenaAudio.BODY_HITS:
 			victim_audio[1] += 1)
@@ -277,6 +306,23 @@ func _run() -> void:
 		saw_projectile[1] = saw_projectile[1] or not second.view.projectiles.is_empty() or not second.view.traces.is_empty()
 	_health(server, first, second, second_id, 36)
 	check(saw_projectile.all(func(seen: bool): return seen), "both clients display a shotgun projectile or its impact trace")
+	var shotgun := Arena.Attack.SHOTGUN
+	server.arena.actors[first_id].inventory.loaded = 6
+	var shells := Inventory.count(first.local_inventory(), Inventory.Ammo.SHELL)
+	reload_press = true
+	var inserted := await _until(func():
+		return (first.local_shotgun_reload().x == Arena.ShotgunReload.INSERT and first.local_ammo(shotgun) == 7
+			and one.view_weapon.reloading and second.view.weapons[first_id].reloading
+			and second.latest_rows[first_id][12][Inventory.EQUIPPED].y == 7), 135)
+	check(inserted and Inventory.count(first.local_inventory(), Inventory.Ammo.SHELL) == shells - 1,
+		"an individual shotgun insertion reaches both clients under loss")
+	var pumping := await _until(func():
+		return first.local_shotgun_reload().x == Arena.ShotgunReload.PUMP and first.local_ammo(shotgun) == 8, 60)
+	check(pumping and Inventory.count(first.local_inventory(), Inventory.Ammo.SHELL) == shells - 2,
+		"the final shotgun shell replicates before the pump finishes")
+	var ready := await _until(func():
+		return not one.view_weapon.reloading and not second.view.weapons[first_id].reloading, 80)
+	check(ready and server.arena.actors[first_id].reload_until == 0, "both clients see the shotgun ready after pumping")
 	server.arena.actors[second_id].motor.reset(Vector3(14, 0.87, 2.6))
 	await frames(15)
 	fire = Arena.Attack.MELEE
@@ -551,8 +597,16 @@ func _converged(server: Session, first: Session, second: Session, id: int) -> vo
 	check(first.ack > 0 and first.sequence - first.ack < 30, "client acknowledges current command stream")
 
 
-func _sees_crossbow_ball(client: Session, id: int) -> bool:
-	var ball := client.view.projectiles.get(id) as MeshInstance3D
+func _sees_crossbow_projectile(client: Session, id: int) -> bool:
+	var projectile := client.view.projectiles.get(id) as Node3D
+	if not projectile:
+		return false
+	var pack := client.view.half_life
+	if pack and pack.models.get("crossbow_bolt"):
+		var shaft := projectile.get_child(0) as MeshInstance3D
+		var direction: Vector3 = client.view.projectile_samples[id][1][3]
+		return shaft.mesh == pack.models["crossbow_bolt"].mesh and -projectile.basis.z.dot(direction) > 0.99
+	var ball := projectile as MeshInstance3D
 	return ball != null and ball.mesh is SphereMesh and is_equal_approx(ball.mesh.radius, Arena.CROSSBOW_RADIUS)
 
 

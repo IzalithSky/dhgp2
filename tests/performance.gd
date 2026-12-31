@@ -93,7 +93,8 @@ func _movement_and_weapons() -> void:
 	for repeat in range(-WARMUP, SAMPLES):
 		var start := Time.get_ticks_usec()
 		for i in range(SHOT_BATCH):
-			shooter.ammo[Arena.Attack.REVOLVER] = 1
+			shooter.inventory.loaded = 1
+			shooter.ready_at[Arena.Attack.REVOLVER] = 0
 			arena.attack(session.own, Arena.Attack.REVOLVER)
 		var elapsed := Time.get_ticks_usec() - start
 		arena.projectiles.clear()

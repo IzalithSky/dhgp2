@@ -3,6 +3,7 @@ extends Node
 const Bindings = preload("res://ui/bindings.gd")
 const ViewSettings = preload("res://ui/view_settings.gd")
 const Weapon = preload("res://game/weapon.gd")
+const HalfLife = preload("res://game/half_life.gd")
 const Session = preload("res://game/session.gd")
 const Arena = preload("res://game/arena.gd")
 const Command = preload("res://game/command.gd")
@@ -16,7 +17,7 @@ const MAP_CONFIG := "user://map.cfg"
 const INK := Color("#e5eef6")
 const MUTED := Color("#a9bfce")
 const ACCENT := Color("#ffbd7e")
-const WEAPONS := ["", "Revolver", "Shotgun", "Melee", "Crossbow"]
+const SHOTGUN_CLIPS := ["", "start_reload", "reload", "pump"]
 const MAP_TITLES := {
 	Arena.MapId.TEST: "Test Arena",
 	Arena.MapId.CARMICK: "Fort Carmick",
@@ -71,6 +72,8 @@ var default_fov_input: SpinBox
 var zoom_fov_input: SpinBox
 var jump_effect_input: SpinBox
 var land_effect_input: SpinBox
+var half_life_input: CheckBox
+var half_life: HalfLife
 var page := ""
 var submenu_return := "main"
 var waiting_for := ""
@@ -82,7 +85,9 @@ var selected_map: int = Arena.MapId.TEST
 var message := ""
 var yaw := 0.0
 var pitch := 0.0
-var weapon := 1
+var weapon := Arena.Attack.REVOLVER
+var selection := 0
+var selection_seq := 0
 var attacks: Array[int] = []
 var jump_edge := false
 var reload_edge := false
@@ -147,6 +152,7 @@ func _ready() -> void:
 	camera.fov = view_settings.normal_fov
 	add_child(camera)
 	_build_canvas()
+	_apply_weapon_settings()
 	_show("main")
 
 
@@ -479,6 +485,11 @@ func _show(next: String) -> void:
 			zoom_fov_input = _view_setting("ZoomFov", "Held zoom horizontal FOV", view_settings.zoom_fov, true)
 			jump_effect_input = _view_setting("JumpEffect", "Jump camera effect", view_settings.jump_effect)
 			land_effect_input = _view_setting("LandEffect", "Landing camera effect", view_settings.land_effect)
+			half_life_input = CheckBox.new()
+			half_life_input.name = "HalfLife"
+			half_life_input.text = "Use Half-Life weapons and ammo when installed"
+			half_life_input.button_pressed = view_settings.use_half_life
+			menu.add_child(half_life_input)
 			_button("Apply", "Apply", _save_view_settings)
 			_button("Back", "Back", _back)
 	notice = _label(message, ACCENT)
@@ -570,12 +581,30 @@ func _view_setting(id: String, caption: String, value: float, fov := false) -> S
 	return setting
 
 
+func _apply_weapon_settings() -> void:
+	if not view_settings.use_half_life:
+		half_life = null
+	elif not half_life:
+		var directory := HalfLife.find_install()
+		if not directory.is_empty():
+			half_life = HalfLife.new(directory)
+	view_weapon.set_half_life(half_life)
+	inventory_grid.bolts = half_life != null and half_life.view_model(Arena.Attack.CROSSBOW) != null
+	inventory_grid.crowbar = half_life != null and half_life.view_model(Arena.Attack.MELEE) != null
+	inventory_grid.queue_redraw()
+	if session.view:
+		session.view.set_half_life(half_life)
+
+
 func _save_view_settings() -> void:
 	var result := view_settings.save(default_fov_input.value, zoom_fov_input.value,
-		jump_effect_input.value, land_effect_input.value)
+		jump_effect_input.value, land_effect_input.value, half_life_input.button_pressed)
 	if result == OK:
+		_apply_weapon_settings()
 		zoom_fov_input.value = view_settings.zoom_fov
 		notice.text = "Settings saved."
+		if view_settings.use_half_life and not half_life:
+			notice.text += " Half-Life not found. Using default weapons."
 		notice.show()
 	else:
 		_error("Could not save settings. " + error_string(result))
@@ -695,10 +724,13 @@ func _error(value: String) -> void:
 
 
 func _entered() -> void:
+	session.view.set_half_life(half_life)
 	message = ""
 	yaw = 0.0
 	pitch = 0.0
-	weapon = 1
+	weapon = Arena.Attack.REVOLVER
+	selection = 0
+	selection_seq = 0
 	seen_local_shot = -1
 	zoom_weight = 0.0
 	death_camera_time = -1.0
@@ -709,6 +741,7 @@ func _entered() -> void:
 
 func _ended(reason: String) -> void:
 	message = reason
+	view_weapon.holster()
 	weapon_layer.hide()
 	view_weapon.hide()
 	damage_flash.hide()
@@ -757,6 +790,12 @@ func _finish_capture(code: int, cancel: bool) -> void:
 	_refresh_binding_buttons()
 
 
+func _choose_weapon(slot: int) -> void:
+	if Inventory.weapon_slot(session.local_inventory(), slot) >= 0:
+		weapon = slot as Arena.Attack
+		selection = slot
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if not session or session.own == 0 or page != "" or inventory_layer.visible or session.local_health() <= 0:
 		return
@@ -765,13 +804,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		yaw = wrapf(yaw - event.relative.x * 0.0023 * look_scale, -PI, PI)
 		pitch = clampf(pitch - event.relative.y * 0.0023 * look_scale, -Motor.PITCH_LIMIT, Motor.PITCH_LIMIT)
 	elif event.is_action_pressed("hitscan"):
-		weapon = 1
+		_choose_weapon(Arena.Attack.REVOLVER)
 	elif event.is_action_pressed("projectile"):
-		weapon = 2
+		_choose_weapon(Arena.Attack.SHOTGUN)
 	elif event.is_action_pressed("melee"):
-		weapon = 3
+		_choose_weapon(Arena.Attack.MELEE)
 	elif event.is_action_pressed("crossbow"):
-		weapon = Arena.Attack.CROSSBOW
+		_choose_weapon(Arena.Attack.CROSSBOW)
 	elif event.is_action_pressed("jump"):
 		jump_edge = true
 	elif event.is_action_pressed("reload"):
@@ -810,8 +849,11 @@ func _command(seq: int) -> PackedFloat32Array:
 	var inventory_action := Vector2i.ZERO
 	if alive and not inventory_actions.is_empty():
 		inventory_action = inventory_actions.pop_front()
-	var command := Command.make(seq, axis, yaw, pitch, jump, attack, jump_edge, crouch, weapon, sprint,
+	if selection > 0:
+		selection_seq = seq
+	var command := Command.make(seq, axis, yaw, pitch, jump, attack, jump_edge, crouch, selection, sprint,
 		playing and reload_edge and reload_weapon == weapon, unload_press, playing and interact_edge, inventory_action)
+	selection = 0
 	jump_edge = false
 	reload_edge = false
 	interact_edge = false
@@ -883,24 +925,40 @@ func _process(delta: float) -> void:
 		death_camera_time = -1.0
 	else:
 		_fall_camera(death, delta)
-	weapon_camera.fov = camera.fov
-	view_weapon.select(weapon)
-	view_weapon.visible = health > 0 and zoom_weight < 0.5
+	# Predict number keys until acknowledged. Inventory actions and respawns
+	# then drive both the HUD and the view model from the equipped item.
+	var items := session.local_inventory()
+	if selection == 0 and (session.mode != Session.Mode.CLIENT or session.ack >= selection_seq):
+		weapon = Inventory.equipped(items) as Arena.Attack
+	var loaded := session.local_ammo(weapon)
+	view_weapon.select(weapon, loaded > 0)
+	weapon_camera.fov = 105.0 if view_weapon.studio else camera.fov
+	view_weapon.visible = health > 0 and weapon != Arena.Attack.NONE and zoom_weight < 0.5
 	weapon_layer.visible = view_weapon.visible
 	hud_crosshair.visible = health > 0 and not inventory_layer.visible
-	var reloading := health > 0 and session.local_reload_weapon() == weapon
-	view_weapon.set_reloading(reloading)
+	var reloading := health > 0 and weapon != Arena.Attack.NONE and session.local_reload_weapon() == weapon
+	var reserve := Inventory.count(items, Arena.AMMO_TYPE[weapon])
+	if reloading and weapon == Arena.Attack.SHOTGUN:
+		var stage := session.local_shotgun_reload()
+		var duration: int = Arena.SHOTGUN_RELOAD_TICKS[stage.x]
+		var tick := session.server_tick if session.mode == Session.Mode.CLIENT else session.arena.tick_number
+		var elapsed := clampi(tick - (stage.y - duration), 0, duration)
+		var seconds := 0.6 if stage.x == Arena.ShotgunReload.START else duration * Motor.DT
+		view_weapon.set_reloading(true, seconds, SHOTGUN_CLIPS[stage.x], stage.y, elapsed * Motor.DT)
+	else:
+		view_weapon.set_reloading(reloading, Arena.RELOAD_TICKS[weapon] * Motor.DT)
 	var shot := session.local_shot()
 	if shot.x > seen_local_shot:
 		seen_local_shot = shot.x
-		if view_weapon.visible and shot.y == weapon:
-			view_weapon.play_attack(shot.y)
-	var held_weapon: String = WEAPONS[weapon]
+		if (view_weapon.visible or view_weapon.studio) and health > 0 and shot.y == weapon:
+			view_weapon.play_attack(shot.y, session.view.audio.local_contact_tick == shot.x)
+	var held_weapon: String = Inventory.WEAPON_NAMES[weapon]
+	if weapon == Arena.Attack.MELEE and view_weapon.studio:
+		held_weapon = "Crowbar"
 	if health > 0 and Arena.AMMO_CAPACITY[weapon] > 0:
-		held_weapon += "   %d / %d" % [session.local_ammo(weapon), Arena.AMMO_CAPACITY[weapon]]
+		held_weapon += "   %d / %d" % [loaded, Arena.AMMO_CAPACITY[weapon]]
 		if reloading:
 			held_weapon += "   Reloading…"
-		var reserve := Inventory.count(session.local_inventory(), Arena.AMMO_TYPE[weapon])
 		held_weapon += "   ·   %d reserve" % reserve
 	hud_status.text = "%s   |   %s   |   %.0f u/s   |   %d FPS" % [
 		"%d HP" % health if health > 0 else ("Eliminated" if session.arena.mission else "Respawning…"), held_weapon,
@@ -908,10 +966,19 @@ func _process(delta: float) -> void:
 	var pickup := session.aimed_pickup(yaw, pitch) if health > 0 and page == "" and not inventory_layer.visible else []
 	hud_pickup.get_parent().visible = not pickup.is_empty()
 	if not pickup.is_empty():
-		if Inventory.room_for(session.local_inventory(), pickup[1]) == 0:
-			hud_pickup.text = "Inventory full   ·   %s ×%d" % [Inventory.NAMES[pickup[1]], pickup[2]]
+		var kind: int = pickup[1]
+		var dropped := Inventory.weapon_type(kind)
+		var label := inventory_grid.item_name(kind)
+		var full: bool
+		if dropped:
+			full = Inventory.weapon_space(items) < 0
+			if Arena.AMMO_CAPACITY[dropped] > 0:
+				label += "   ·   %d loaded" % pickup[2]
 		else:
-			hud_pickup.text = "%s   Pick up %s ×%d" % [bindings.description("interact"), Inventory.NAMES[pickup[1]], pickup[2]]
+			full = Inventory.room_for(items, kind) == 0
+			label += " ×%d" % pickup[2]
+		var prompt := "Inventory full   ·" if full else bindings.description("interact") + "   Pick up"
+		hud_pickup.text = "%s %s" % [prompt, label]
 
 
 func _fall_camera(death: Array, delta: float) -> void:

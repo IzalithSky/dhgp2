@@ -4,6 +4,7 @@ signal entered
 signal ended(reason: String)
 
 const Arena = preload("res://game/arena.gd")
+const Inventory = preload("res://game/inventory.gd")
 const Command = preload("res://game/command.gd")
 const Motor = preload("res://game/motor.gd")
 const View = preload("res://game/session_view.gd")
@@ -260,6 +261,9 @@ func _physics_process(delta: float) -> void:
 
 	if mode != Mode.CLIENT:
 		arena.tick()
+		if view:
+			# Local shot animation reads the contact cue on this same tick.
+			view.audio.receive(arena.sound_events, own)
 		if arena.tick_number % Arena.SNAPSHOT_INTERVAL == 0:
 			_publish()
 	if own != 0:
@@ -328,9 +332,9 @@ func _publish() -> void:
 		var draw_until := actor.nav.windup_until if actor.kind == Arena.Kind.RANGED_AI and actor.nav else -1
 		rows[id] = [actor.motor.save_state(), actor.yaw, actor.pitch, actor.health, actor.weapon, actor.life,
 			actor.shot_tick, actor.death, actor.damage_from, actor.damage_tick, actor.kind, draw_until,
-			actor.ammo.duplicate(), actor.reload_until, actor.shot_weapon]
+			actor.inventory.stacks.duplicate() if actor.inventory else {}, actor.reload_until, actor.shot_weapon]
 		if actor.inventory:
-			rows[id].append(actor.inventory.stacks.duplicate())
+			rows[id].append(actor.shotgun_reload)
 	var shots := {}
 	for id in arena.projectiles:
 		var shot := arena.projectiles[id]
@@ -341,7 +345,6 @@ func _publish() -> void:
 	if view:
 		latest_rows = rows
 		view.push(arena.tick_number, own, roster, rows, shots, arena.traces)
-		view.audio.receive(arena.sound_events, own)
 		_show_objectives(objectives)
 		view.show_pickups(arena.pickups)
 
@@ -398,14 +401,12 @@ func local_speed() -> float:
 
 
 func local_ammo(weapon: int) -> int:
-	if mode == Mode.CLIENT:
-		return latest_rows[own][12][weapon] if latest_rows.has(own) else Arena.AMMO_CAPACITY[weapon]
-	return arena.actors[own].ammo[weapon]
+	return Inventory.loaded_rounds(local_inventory(), weapon)
 
 
 func local_inventory() -> Dictionary:
 	if mode == Mode.CLIENT:
-		return latest_rows[own][15] if latest_rows.has(own) else {}
+		return latest_rows[own][12] if latest_rows.has(own) else {}
 	return arena.actors[own].inventory.stacks
 
 
@@ -422,6 +423,15 @@ func local_reload_weapon() -> int:
 		return row[4] if not row.is_empty() and row[13] > 0 else Arena.Attack.NONE
 	var actor := arena.actors[own]
 	return actor.weapon if actor.reload_until > 0 else Arena.Attack.NONE
+
+
+func local_shotgun_reload() -> Vector2i:
+	# The deadline distinguishes consecutive insertions, even after a lost snapshot.
+	if mode == Mode.CLIENT:
+		var row: Array = latest_rows.get(own, [])
+		return Vector2i(row[15], row[13]) if not row.is_empty() else Vector2i.ZERO
+	var actor := arena.actors[own]
+	return Vector2i(actor.shotgun_reload, actor.reload_until)
 
 
 func local_shot() -> Vector2i:
