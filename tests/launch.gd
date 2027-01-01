@@ -2,6 +2,7 @@ extends "res://tests/checks.gd"
 
 const BASE_SIZE := Vector2i(1280, 720)
 const Arena = preload("res://game/arena.gd")
+const HollowArt = preload("res://game/hollow_art.gd")
 const CombatArt = preload("res://game/combat_art.gd")
 const ArenaAudio = preload("res://game/arena_audio.gd")
 const HalfLife = preload("res://game/half_life.gd")
@@ -580,9 +581,12 @@ func _check_combat_art(game: Node) -> void:
 	var installed := ResourceLoader.exists(CombatArt.DIRECTORY + "western_revolver.scn") and not OS.has_environment("DHGP2_PLACEHOLDERS")
 	if not installed:
 		check(game.view_weapon.placeholder.visible, "gameplay falls back to the placeholder weapon")
-		check(game.session.view.mobs.is_empty(), "gameplay falls back to the placeholder mobs")
-		return
+	else:
+		await _check_synty_weapons(game)
+	await _check_mob_models(game)
 
+
+func _check_synty_weapons(game: Node) -> void:
 	for slot in [KEY_1, KEY_2, KEY_3]:
 		_send_key(slot, true)
 		_send_key(slot, false)
@@ -599,26 +603,58 @@ func _check_combat_art(game: Node) -> void:
 		if game.view_weapon.attack_weapon == Arena.Attack.MELEE:
 			break
 	check(game.view_weapon.attack_weapon == Arena.Attack.MELEE, "the active first-person weapon animates on attack")
+
+func _check_mob_models(game: Node) -> void:
 	var view: Node = game.session.view
-	check(view.mobs.has(-1) and view.mobs.has(-2), "running arena loads both Synty mobs")
-	if not view.mobs.has(-1) or not view.mobs.has(-2):
-		return
+	var has_dark_souls := Arena.Parish.available()
 	for id in [-1, -2]:
-		var skeleton := view.mobs[id].find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
-		var head := skeleton.get_bone_global_pose(skeleton.find_bone("Head")).origin
-		var pelvis := skeleton.get_bone_global_pose(skeleton.find_bone("Hips")).origin
-		check(head.y - pelvis.y > 0.35, "retargeted skeleton %d stands upright in its idle pose" % id)
+		var ranged: bool = id == -2
+		var asset := "ranged" if ranged else "melee"
+		var has_synty := not OS.has_environment("DHGP2_PLACEHOLDERS") \
+			and ResourceLoader.exists(CombatArt.DIRECTORY + asset + ".scn", "PackedScene")
+		var mob = view.mobs.get(id)
+		var hull: MeshInstance3D = view.actors[id].get_node("Hull")
+		if has_dark_souls:
+			var model_name := "HollowArcher" if ranged else "HollowSwordsman"
+			check(mob is HollowArt and mob.has_node(model_name) and not hull.visible
+				and mob.ranged == ranged, "test arena uses the local %s" % model_name)
+		elif has_synty:
+			check(mob != null and mob.player != null and not hull.visible and mob.ranged == ranged,
+				"test arena uses the Synty %s fallback" % asset)
+		else:
+			check(mob == null and hull.visible, "test arena uses the %s placeholder" % asset)
+		if mob:
+			var skeleton: Skeleton3D = mob.skeleton
+			var head := skeleton.get_bone_global_pose(skeleton.find_bone("Head")).origin
+			var pelvis := skeleton.get_bone_global_pose(mob.hips).origin
+			check(head.y - pelvis.y > 0.35, "mob %d stands upright in its idle pose" % id)
 
 	var arena: Arena = game.session.arena
+	var swordsman = view.mobs.get(-1)
+	var archer = view.mobs.get(-2)
+	var sword_idle := Quaternion.IDENTITY
+	var bow_idle := Quaternion.IDENTITY
+	if swordsman is HollowArt and archer is HollowArt:
+		sword_idle = swordsman.skeleton.get_bone_pose_rotation(swordsman.joints["R Hand"])
+		bow_idle = archer.skeleton.get_bone_pose_rotation(archer.joints["L UpperArm"])
 	arena.attack(-1, Arena.Attack.MELEE)
 	arena.attack(-2, Arena.Attack.BOW)
 	await frames(16)
-	check(view.mobs[-1].player.current_animation == &"slash", "replicated melee attack plays the Synty slash")
-	check(view.mobs[-2].player.current_animation == &"release", "replicated ranged attack plays the Synty bow release")
-	var arrow_seen := false
-	for shot in view.projectiles.values():
-		arrow_seen = arrow_seen or str(shot.name).begins_with("Arrow")
-	check(arrow_seen, "the ranged mob projectile displays the Synty arrow")
+	if swordsman is HollowArt:
+		check(not sword_idle.is_equal_approx(swordsman.skeleton.get_bone_pose_rotation(swordsman.joints["R Hand"])),
+			"a replicated melee attack moves the Hollow Soldier's sword arm")
+	elif swordsman:
+		check(swordsman.player.current_animation == &"slash", "replicated melee attack plays the Synty slash")
+	if archer is HollowArt:
+		check(not bow_idle.is_equal_approx(archer.skeleton.get_bone_pose_rotation(archer.joints["L UpperArm"])),
+			"a replicated ranged attack moves the Hollow archer's bow arm")
+	elif archer:
+		check(archer.player.current_animation == &"release", "replicated ranged attack plays the Synty bow release")
+	if not OS.has_environment("DHGP2_PLACEHOLDERS") and ResourceLoader.exists(CombatArt.DIRECTORY + "arrow.scn"):
+		var arrow_seen := false
+		for shot in view.projectiles.values():
+			arrow_seen = arrow_seen or str(shot.name).begins_with("Arrow")
+		check(arrow_seen, "the ranged mob projectile displays the Synty arrow")
 
 
 func _check_crossbow(game: Node) -> void:
@@ -832,9 +868,12 @@ func _check_medkit(game: Node, actor: Arena.Actor, arena: Arena, grid: Control) 
 	check(game.hud_pickup.text.contains("Medkit"), "the interaction prompt names the medkit")
 	_send_key(KEY_F, true)
 	_send_key(KEY_F, false)
+	Input.flush_buffered_events()
 	await frames(6)
-	check(not arena.pickups.has(medkit) and Inventory.count(actor.inventory.stacks, Inventory.MEDKIT) == 1
-		and actor.health == Arena.MAX_HEALTH, "F stores the medkit")
+	var reserve := Inventory.count(actor.inventory.stacks, Inventory.MEDKIT)
+	check(not arena.pickups.has(medkit) and reserve == 1 and actor.health == Arena.MAX_HEALTH,
+		"F stores the medkit (on ground %s, in inventory %d, health %d)" % [
+			arena.pickups.has(medkit), reserve, actor.health])
 	var heal_clip: AudioStream = game.half_life.sound("items/smallmedkit1") if game.half_life else null
 	if game.half_life and FileAccess.file_exists(game.half_life.directory.path_join("sound/items/smallmedkit1.wav")):
 		check(heal_clip != null, "the installed Half-Life medkit sound decodes")

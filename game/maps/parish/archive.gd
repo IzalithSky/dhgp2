@@ -1,7 +1,7 @@
 extends RefCounted
 ## Read-only access to the original PC Prepare to Die Edition (Steam build 1480646).
-## Only dvdbnd0 is needed. Check the edition and the packed inputs before using
-## version-specific offsets in the Havok and FLVER readers.
+## Check the edition and the packed inputs before using version-specific offsets
+## in the Havok and FLVER readers.
 
 const FOLDER := "Dark Souls Prepare to Die Edition"
 const MAP := "/map/m10_01_00_00/"
@@ -167,14 +167,20 @@ func texture(stem: String, cutout := false) -> ImageTexture:
 	var end := start + tpf.decode_u32(20)
 	if end > tpf.size() or end < start + 128:
 		return null
+	return dds_texture(tpf, start, end, cutout)
+
+
+static func dds_texture(bytes: PackedByteArray, start: int, end: int, cutout: bool) -> ImageTexture:
+	if bytes.decode_u32(start) != 0x20534444:
+		return null
 	# PTDE stores BC1/BC3 with partial mip chains. Godot expects all levels.
-	var width := tpf.decode_u32(start + 16)
-	var height := tpf.decode_u32(start + 12)
-	var format := tpf.decode_u32(start + 84)
+	var width := bytes.decode_u32(start + 16)
+	var height := bytes.decode_u32(start + 12)
+	var format := bytes.decode_u32(start + 84)
 	if format not in [0x31545844, 0x35545844] or width < 4 or height < 4 or maxi(width, height) > 4096:
 		return null
 	var bc1 := format == 0x31545844
-	var pixels := tpf.slice(start + 128, end)
+	var pixels := bytes.slice(start + 128, end)
 	var w := width
 	var h := height
 	var length := 0

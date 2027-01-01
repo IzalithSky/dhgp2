@@ -2,6 +2,7 @@ extends "res://tests/checks.gd"
 
 const Session = preload("res://game/session.gd")
 const Arena = preload("res://game/arena.gd")
+const HollowArt = preload("res://game/hollow_art.gd")
 const Motor = preload("res://game/motor.gd")
 const Command = preload("res://game/command.gd")
 const Link = preload("res://tests/udp_link.gd")
@@ -426,15 +427,17 @@ func _run() -> void:
 			return id < 0 and second.latest_rows[id][10] == Arena.Kind.RANGED_AI)
 		check(second.mission_state.get("points", {}).size() == 3 and melee_ids.size() == 4 and ranged_ids.size() == 2,
 			"Carmick's capture points, four melee mobs and two archers replicate to the joining client")
-		var has_melee_art := not OS.has_environment("DHGP2_PLACEHOLDERS") \
-			and ResourceLoader.exists("res://local_assets/synty/melee.scn", "PackedScene")
+		var has_hollow := Arena.Parish.available()
+		var has_melee_art := has_hollow or (not OS.has_environment("DHGP2_PLACEHOLDERS") \
+			and ResourceLoader.exists("res://local_assets/synty/melee.scn", "PackedScene"))
 		for id in melee_ids:
 			var chaser: Node3D = second.view.actors.get(id)
 			var model = second.view.mobs.get(id)
 			check(chaser != null and chaser.get_node("Hull").visible == (not has_melee_art)
 				and (model != null and not model.ranged if has_melee_art else model == null)
+				and (model is HollowArt) == has_hollow
 				and second.latest_rows[id][4] == Arena.Attack.MELEE,
-				"each replicated Carmick chaser uses the melee skeleton or its placeholder")
+				"each replicated Carmick chaser uses the available melee art")
 		for id in ranged_ids:
 			check(second.view.actors.has(id) and second.latest_rows[id][4] == Arena.Attack.BOW,
 				"each replicated Carmick archer carries a bow")
@@ -575,6 +578,8 @@ func _check_carmick_bow_draw(server: Session, client: Session) -> void:
 		if not client.latest_rows.has(-4) or client.latest_rows[-4][11] <= client.server_tick:
 			return false
 		var model = client.view.mobs.get(-4)
+		if model is HollowArt:
+			return model.skeleton.get_bone_pose_scale(model.joints["sword"]).is_equal_approx(Vector3.ONE)
 		return model == null or (model.player.current_animation == &"draw" and model.player.current_animation_position > 0.0),
 		45)
 	check(drawing and server.arena.actors[-4].shot_tick < 0, "the client shows the bow draw before the server fires")

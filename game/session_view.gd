@@ -5,6 +5,8 @@ const Motor = preload("res://game/motor.gd")
 const Arena = preload("res://game/arena.gd")
 const CombatArt = preload("res://game/combat_art.gd")
 const MobArt = preload("res://game/mob_art.gd")
+const HollowArt = preload("res://game/hollow_art.gd")
+const EnemyModels = preload("res://game/maps/parish/enemy_models.gd")
 const ArenaAudio = preload("res://game/arena_audio.gd")
 const Inventory = preload("res://game/inventory.gd")
 const AmmoArt = preload("res://game/ammo_art.gd")
@@ -25,6 +27,7 @@ var clock := -1.0
 var actors := {}
 var weapons: Dictionary[int, Weapon] = {}
 var mobs: Dictionary[int, MobArt] = {}
+var enemy_models: EnemyModels
 var mob_hit_meshes: Dictionary[int, Array] = {}
 var mob_hit_material := StandardMaterial3D.new()
 var seen_shot := {}
@@ -61,6 +64,9 @@ var debug_mobs := OS.is_debug_build() and OS.get_environment("DHGP2_DEBUG_MOBS")
 func _ready() -> void:
 	audio = ArenaAudio.new()
 	add_child(audio)
+	var dark_souls := EnemyModels.new()
+	if dark_souls.archive.open(EnemyModels.Archive.find_install(Arena.Parish.configured_path)):
+		enemy_models = dark_souls
 	mob_hit_material.albedo_color = Color(1.0, 0.035, 0.045, 0.72)
 	mob_hit_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mob_hit_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -223,6 +229,22 @@ func _objective_marker(at: Vector3, pad: Mesh, color: Color, named_site: bool) -
 	return label
 
 
+func _mob_art(actor: Node3D, ranged: bool) -> MobArt:
+	if enemy_models:
+		var model := enemy_models.instantiate(ranged)
+		if model:
+			var hollow := HollowArt.new()
+			actor.add_child(hollow)
+			hollow.attach(model, ranged)
+			return hollow
+	var mob := MobArt.new()
+	actor.add_child(mob)
+	if mob.equip(ranged):
+		return mob
+	mob.queue_free()
+	return null
+
+
 func push(tick: int, own: int, roster: Dictionary, rows: Dictionary, shots: Dictionary, beams: Dictionary) -> void:
 	var poses := {}
 	for id in rows:
@@ -259,16 +281,14 @@ func push(tick: int, own: int, roster: Dictionary, rows: Dictionary, shots: Dict
 					var draw := overlay.material_override as StandardMaterial3D
 					draw.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 					draw.no_depth_test = true
-				var mob := MobArt.new()
-				actor.add_child(mob)
-				if mob.equip(kind == Arena.Kind.RANGED_AI):
+				var mob := _mob_art(actor, kind == Arena.Kind.RANGED_AI)
+				if mob:
 					mobs[id] = mob
 					mob_hit_meshes[id] = mob.find_children("*", "MeshInstance3D", true, false)
 					shape.hide()
 					held.hide()
 				else:
 					mob_hit_meshes[id] = [shape, marker]
-					mob.queue_free()
 		var crouch := float(bool(int(row[0][3]) & Motor.CROUCH_STATE))
 		var speed := Motor.horizontal(row[0][1]).length()
 		var grounded := bool(int(row[0][3]) & Motor.GROUNDED_STATE)

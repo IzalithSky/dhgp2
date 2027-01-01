@@ -127,11 +127,17 @@ The client reads the .357, shotgun, crowbar and crossbow models, animations, sou
 
 Use only installations you have permission to use for this purpose. Keep the game data external to the checkout and exports. See [local asset sources](docs/source-decisions.md#local-half-life-weapons).
 
+### Optional Dark Souls enemies
+
+When the game detects a supported Dark Souls Prepare to Die Edition installation, all arenas use the local Hollow archer and the armored Hollow Soldier with sword and shield. The game animates the two rigs from DHGP2’s movement and attack state. Use the same **Dark Souls PTDE folder** setting or `DHGP2_DARK_SOULS` override as for Undead Parish. The game checks the installation when you enter an arena.
+
+Each player sees the art available on their machine. Missing enemy data falls back to the Synty models or the built-in placeholders. A dedicated server only needs Dark Souls files to host Undead Parish.
+
 ### Optional Synty combat art
 
 With a licensed copy of the selected asset files in `references/synty-combat/`, run `tools/prepare_synty.sh` using Godot 4.8. You can pass a different source directory as its first argument. The script prepares the Western revolver and shotgun, sword, skeletal enemies and bow projectile under `local_assets/synty/`. See the [asset inputs](tools/prepare_synty.gd) for the expected filenames and folder layout.
 
-The game loads those scenes when present, with local Half-Life weapons taking priority. Missing scenes use the built-in placeholders. Use `DHGP2_PLACEHOLDERS=1 tests/run.sh launch` to test a checkout without the art. The raw files and prepared scenes are kept outside Git. [Synty licensing](https://syntystore.com/pages/licences-overview)
+The game loads those scenes when present, with local Half-Life weapons and Dark Souls enemies taking priority. Missing scenes use the built-in placeholders. Use `DHGP2_PLACEHOLDERS=1 tests/run.sh launch` to test a checkout without the art. The raw files and prepared scenes are kept outside Git. [Synty licensing](https://syntystore.com/pages/licences-overview)
 
 ## Synty Apocalypse walkthrough
 

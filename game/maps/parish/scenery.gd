@@ -3,6 +3,7 @@ extends RefCounted
 ## have identity transforms in MapStudio. No characters, events or game logic.
 
 const Archive = preload("res://game/maps/parish/archive.gd")
+const Flver = preload("res://game/maps/parish/flver.gd")
 const Stone = preload("res://game/maps/parish/stone.gdshader")
 # Exclude distant substitutes for the playable area (2380, 2390, 2510)
 # and the sealed vestibule (3301). Those hide open routes in close views.
@@ -65,7 +66,7 @@ func _model(f: PackedByteArray) -> ArrayMesh:
 			uv += 20
 		var arrays := _vertices(f, data + f.decode_u32(buffer + 28), f.decode_u32(buffer + 12),
 			f.decode_u32(buffer + 8), f.decode_u32(uv + 4))
-		arrays[Mesh.ARRAY_INDEX] = _triangles(f, data + f.decode_u32(face + 12), f.decode_u32(face + 8))
+		arrays[Mesh.ARRAY_INDEX] = Flver.strip_indices(f, data + f.decode_u32(face + 12), f.decode_u32(face + 8))
 		result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 		result.surface_set_material(result.get_surface_count() - 1, material)
 	return result
@@ -102,39 +103,8 @@ static func _vertices(f: PackedByteArray, start: int, count: int, stride: int, u
 	return arrays
 
 
-static func _triangles(f: PackedByteArray, start: int, count: int) -> PackedInt32Array:
-	var indices := PackedInt32Array()
-	var a := 65535
-	var b := 65535
-	var flip := false
-	for pos in range(start, start + count * 2, 2):
-		var c := f.decode_u16(pos)
-		if c == 65535:
-			a = 65535
-			b = 65535
-			flip = false
-			continue
-		if a != 65535:
-			if a != b and b != c and c != a:
-				indices.append(a if flip else b)
-				indices.append(b if flip else a)
-				indices.append(c)
-			flip = not flip
-		a = b
-		b = c
-	return indices
-
-
-static func _string(f: PackedByteArray, pointer: int) -> String:
-	var start := f.decode_u32(pointer)
-	var end := start
-	while f.decode_u16(end) != 0:
-		end += 2
-	return f.slice(start, end).get_string_from_utf16().replace("\\", "/").get_file()
-
-
 func _material(f: PackedByteArray, at: int, slots: int) -> ShaderMaterial:
-	var template := _string(f, at + 4)
+	var template := Flver.filename(f, at + 4)
 	var material := ShaderMaterial.new()
 	material.shader = Stone
 	material.set_shader_parameter("cutout", "_Edge" in template)
@@ -142,10 +112,10 @@ func _material(f: PackedByteArray, at: int, slots: int) -> ShaderMaterial:
 	var first := slots + 32 * f.decode_u32(at + 12)
 	for i in f.decode_u32(at + 8):
 		var slot := first + i * 32
-		var usage := _string(f, slot + 4)
+		var usage := Flver.filename(f, slot + 4)
 		if usage != "g_Diffuse" and usage != "g_Lightmap":
 			continue
-		var stem := _string(f, slot).get_basename().to_lower()
+		var stem := Flver.filename(f, slot).get_basename().to_lower()
 		if not textures.has(stem):
 			textures[stem] = archive.texture(stem, usage == "g_Diffuse")
 		if usage == "g_Diffuse" and not textures[stem]:

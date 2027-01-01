@@ -49,6 +49,7 @@ The read-only GDScript loader targets the supplied PC Dark Souls Prepare to Die 
 
 - Under `DATA/`, the reader indexes `dvdbnd0.bhd5` and reads ranges from `dvdbnd0.bdt`. The supported build’s index and selected packed records are checked before interpreting their fixed layouts.
 - In `map/m10_01_00_00/`, the [scenery list](../game/maps/parish/scenery.gd) selects static `m…B1A10.flver.dcx` parts with identity placement in `map/MapStudio/m10_01_00_00.msb`. The local renderer uses diffuse textures and lightmaps in `map/m10/m10_0000` through `m10_0003` (`.tpfbhd` and `.tpfbdt`).
+- For enemies, the client reads the FLVER meshes and diffuse TPF textures from `chr/c2500.chrbnd.dcx` (bow Hollow), `chr/c2509.chrbnd.dcx` (Hollow body texture), and `chr/c2550.chrbnd.dcx` (Hollow Soldier with sword and shield). DHGP2 poses these rigs in memory using its own movement, attack and death state. It checks each packed record against the supported build before decoding. The original GDScript uses the [SoulsFormats FLVER definitions](https://github.com/JKAnderson/SoulsFormats/tree/master/SoulsFormats/Formats/FLVER) as a format reference.
 - Both endpoints use `map/m10_01_00_00/h10_01_00_00.hkxbhd` and its `.hkxbdt` companion. The [arena](../game/maps/undead_parish.gd) adds smooth collision over selected steps, closes exits and provides a timber roof stair for the shared movement hull. Navigation is built locally on the authority. Multiplayer transmits DHGP2 state only.
 
 ## Local map art
