@@ -45,12 +45,15 @@ func _run() -> void:
 	var first: Session = one.session
 	var second: Session = two.session
 
-	if "--parish" in OS.get_cmdline_user_args():
-		if Arena.Parish.available():
-			await _check_parish(server, first, second)
-			await _finish_network("Undead Parish dedicated server and two clients")
+	var args := OS.get_cmdline_user_args()
+	if "--parish" in args or "--fortress" in args:
+		var map_id := Arena.MapId.ELVEN_FORTRESS if "--fortress" in args else Arena.MapId.UNDEAD_PARISH
+		var title: String = host_ui.MAP_TITLES[map_id]
+		if Arena.map_available(map_id):
+			await _check_runtime_map(server, first, second, map_id)
+			await _finish_network(title + " dedicated server and two clients")
 		else:
-			await _finish_network("Undead Parish network skipped without local assets")
+			await _finish_network(title + " network skipped without local assets")
 		return
 
 	var port := _port()
@@ -403,8 +406,8 @@ func _run() -> void:
 	var maps := host_ui.find_child("Map", true, false) as OptionButton
 	check(maps != null and maps.get_item_index(Arena.MapId.TEST) >= 0
 		and maps.get_item_index(Arena.MapId.CARMICK) >= 0 and maps.get_item_index(Arena.MapId.ALDER_LANDING) >= 0
-		and maps.get_item_index(Arena.MapId.UNDEAD_PARISH) >= 0,
-		"Host offers all four maps")
+		and maps.get_item_index(Arena.MapId.UNDEAD_PARISH) >= 0 and maps.get_item_index(Arena.MapId.ELVEN_FORTRESS) >= 0,
+		"Host offers all five maps")
 	if maps:
 		maps.select(maps.get_item_index(Arena.MapId.CARMICK))
 	host_ui.port_edit.value = _port()
@@ -492,40 +495,43 @@ func _finish_network(label: String) -> void:
 	finish(label)
 
 
-func _check_parish(server: Session, first: Session, second: Session) -> void:
+func _check_runtime_map(server: Session, first: Session, second: Session, map_id: Arena.MapId) -> void:
 	var port := _port()
-	var started := port > 0 and server.start_server(Session.Mode.DEDICATED, port, Arena.MapId.UNDEAD_PARISH) == OK
-	check(started, "dedicated Undead Parish loads local collision and navigation")
+	var started := port > 0 and server.start_server(Session.Mode.DEDICATED, port, map_id) == OK
+	check(started, "dedicated server loads local collision and navigation")
 	if not started:
 		return
 	for client in [first, second]:
 		client.local_input = Callable()
-		check(client.join("127.0.0.1", port) == OK, "start Parish client")
+		check(client.join("127.0.0.1", port) == OK, "start client")
 	var joined := await _until(func(): return (first.own != 0 and second.own != 0
 		and second.latest_rows.has(first.own) and first.latest_rows.has(second.own)), 180)
-	check(joined, "both players join the Parish")
+	check(joined, "both players join the local map")
 	if joined:
 		for client in [first, second]:
-			check(client.arena.map_id == Arena.MapId.UNDEAD_PARISH and client.arena.has_node("UndeadParish/Masonry")
+			check(client.arena.map_id == map_id and client.arena.navigation_region.has_node("Masonry")
+				and not client.arena.navigation_region.navigation_mesh
 				and client.mission_state.points.size() == 3 and client.latest_pickups.size() == 32
-				and client.latest_rows.size() == 8, "Parish collision, objectives, pickups and mobs replicate")
+				and client.latest_rows.size() == 8, "clients load collision and receive objectives, pickups and mobs")
 		var arena := server.arena
 		for id in arena.actors.keys():
 			if id < 0:
 				arena.remove_actor(id)
 		var player := arena.actors[first.own].motor
-		player.reset(Vector3(52, 22.3, -107.5))
-		arena.actors[second.own].motor.reset(Vector3(10.75, 29.37, -99))
+		var fortress := map_id == Arena.MapId.ELVEN_FORTRESS
+		var start := Vector3(295.75, 20.595, -98.5725) if fortress else Vector3(52, 22.3, -107.5)
+		player.reset(start)
+		arena.actors[second.own].motor.reset(Vector3(234, 13.1525, -97.5) if fortress else Vector3(10.75, 29.37, -99))
 		await frames(12)
 		first.local_input = func(seq: int) -> PackedFloat32Array:
 			return Command.make(seq, Vector2.LEFT, 0.0, 0.0, false, 0)
 		await frames(65)
 		first.local_input = Callable()
 		await frames(25)
-		check(player.position.x < 49 and player.grounded and first.predicted.grounded
+		check(player.position.x < start.x - 3 and player.grounded and first.predicted.grounded
 			and first.predicted.position.distance_to(player.position) < 0.12
 			and second.latest_rows[first.own][0][0].distance_to(player.position) < 0.12,
-			"bridge stairs agree on authority, prediction and remote view")
+			"slope movement agrees on authority, prediction and remote view")
 		# Let the headless mixer release both ambience streams before
 		# the last disconnect synchronously rebuilds the server world.
 		for client in [first, second]:
@@ -536,9 +542,9 @@ func _check_parish(server: Session, first: Session, second: Session) -> void:
 		first.leave()
 		second.leave()
 		var reset := await _until(func(): return server.spawn_slots.is_empty(), 180)
-		check(reset and server.arena.map_id == Arena.MapId.UNDEAD_PARISH
+		check(reset and server.arena.map_id == map_id
 			and server.arena.mission.phase == Arena.CarmickMission.Phase.WAITING,
-			"an empty dedicated Parish resets to the same map")
+			"an empty dedicated server resets to the same map")
 	first.stop()
 	second.stop()
 	server.stop()

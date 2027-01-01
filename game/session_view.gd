@@ -218,8 +218,9 @@ func _objective_marker(at: Vector3, pad: Mesh, color: Color, named_site: bool) -
 	label.position = to_local(at + Vector3.UP * 2.1)
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.no_depth_test = true
+	label.ignore_occlusion_culling = true
 	label.font_size = 40
-	# Parish sites can be over 100 m apart. Keep names legible at any range.
+	# Named sites can be over 100 m apart. Keep names legible at any range.
 	label.fixed_size = named_site
 	label.pixel_size = 0.00085 if named_site else 0.016
 	label.modulate = color

@@ -18,6 +18,7 @@ var corner := 0
 var next_route := 0
 var route_goal := Vector3.INF
 var simplify_epsilon := 0.0
+var path_search_max_polygons := 0
 var progress_at := 0
 var progress_position := Vector3.ZERO
 var motor: Motor
@@ -59,7 +60,7 @@ func chase(map: RID, at: Vector3, goal: Vector3, now: int, take_path_turn: Calla
 		if not needs_path or not take_path_turn.is_valid() or take_path_turn.call():
 			if needs_path:
 				var started := Time.get_ticks_usec() if profile_paths else 0
-				var route := _route(map, at, goal)
+				var route := _route(map, at, goal, path_search_max_polygons)
 				if simplify_epsilon > 0.0:
 					route = NavigationServer3D.simplify_path(route, simplify_epsilon)
 				if profile_paths:
@@ -99,13 +100,23 @@ func chase(map: RID, at: Vector3, goal: Vector3, now: int, take_path_turn: Calla
 	return direction * minf(1.0, distance / slow_radius)
 
 
-static func _route(map: RID, at: Vector3, goal: Vector3) -> PackedVector3Array:
+static func _route(map: RID, at: Vector3, goal: Vector3, max_polygons := 0) -> PackedVector3Array:
 	var start := NavigationServer3D.map_get_closest_point(map, at)
 	var end := NavigationServer3D.map_get_closest_point(map, goal)
 	if absf(start.y - at.y) > 0.55 or Motor.horizontal(start - at).length_squared() > 2.25:
 		return PackedVector3Array()
 	if absf(end.y - goal.y) > 0.75 or Motor.horizontal(end - goal).length_squared() > 2.25:
 		return PackedVector3Array()
+	if max_polygons > 0:
+		var query := NavigationPathQueryParameters3D.new()
+		query.map = map
+		query.start_position = start
+		query.target_position = end
+		query.path_search_max_polygons = max_polygons
+		query.metadata_flags = 0
+		var result := NavigationPathQueryResult3D.new()
+		NavigationServer3D.query_path(query, result)
+		return result.get_path()
 	return NavigationServer3D.map_get_path(map, start, end, true)
 
 

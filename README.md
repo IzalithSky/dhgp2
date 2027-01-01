@@ -22,7 +22,7 @@ Run these commands from the project root with `GODOT_BIN` set to the Godot 4.8 e
 
 The standalone game opens at 1280 × 720 and preserves its 16:9 aspect ratio when resized. For a standalone window when pressing Play in the editor, open the **Game** workspace and set the embedding mode to **Disabled**. [Godot game embedding](https://docs.godotengine.org/en/4.8/tutorials/editor/game_embedding.html)
 
-Choose **Test Arena**, **Fort Carmick**, **Alder Landing**, or **Undead Parish** in **Singleplayer** or **Host**. **Singleplayer** also offers the **Apocalypse**, **Swamp Marshland**, and **Horror Carnival** walkthroughs. The game remembers your last map choice across restarts. Host defaults to Test Arena when the saved choice is a walkthrough. Singleplayer runs the authoritative arenas locally. Host starts a multiplayer session on the selected arena. **Join** takes a server address and UDP port and loads the server's map. Join remembers the last address locally. The default is UDP 27020. For a dedicated server, run:
+Choose **Test Arena**, **Fort Carmick**, **Alder Landing**, **Undead Parish**, or **Elven Fortress** in **Singleplayer** or **Host**. **Singleplayer** also offers the **Apocalypse**, **Swamp Marshland**, and **Horror Carnival** walkthroughs. The game remembers your last map choice across restarts. Host defaults to Test Arena when the saved choice is a walkthrough. Singleplayer runs the authoritative arenas locally. Host starts a multiplayer session on the selected arena. **Join** takes a server address and UDP port and loads the server's map. Join remembers the last address locally. The default is UDP 27020. For a dedicated server, run:
 
 ```sh
 "$GODOT_BIN" --headless --path . -- --server --port 27020
@@ -78,6 +78,23 @@ The mission follows Fort Carmick’s rules. Three of sixteen named sites are act
 The server bakes navigation in memory from the same local collision used for client prediction. It keeps the triangles connected to the church nave by shared edges, so enemies target reachable floors instead of nearby isolated ledges. The bake allows extra clearance around the gatehouse pillar while keeping the narrow workshop stairs open.
 
 The original game’s characters, events and moving machinery are outside this arena. Keep the original files external and use only installations you have permission to use. See [local Parish sources](docs/source-decisions.md#local-undead-parish).
+
+### Elven Fortress
+
+Choose **Singleplayer → Elven Fortress → Start Game** or select **Elven Fortress** in **Host**. Each player and dedicated server needs the supported **Lineage II High Five** PC files, **L2PE 2.3.3** from L2ClientTools and a JDK 17 or newer with `java` on the path. From the project checkout, set the two absolute paths and run the client or dedicated server.
+
+```sh
+export DHGP2_LINEAGE2="/path/to/High Five"
+export DHGP2_L2PE="/path/to/L2ClientTools/l2tool+pe/L2pe-2.3.3.jar"
+"$GODOT_BIN" --path . -- --fortress
+"$GODOT_BIN" --headless --path . -- --server --fortress --port 27020
+```
+
+**Settings → Lineage II High Five folder → Browse** lets you select the folder containing `MAPS`, `StaticMeshes` and `Textures`. Click **Apply** to override `DHGP2_LINEAGE2`. For a persistent local setup, the Git-ignored file `local_assets/lineage.local` can supply `client` and `reader` under `[lineage]` when the corresponding environment variables are unset.
+
+Godot reads the dungeon into memory when you enter it. The server builds collision and navigation. Each player reads the same collision plus the local scenery, textures and lights. The dungeon uses 0.0325 Godot metres per Unreal unit, using the skeleton props as a reference for the 1.7 metre players and enemies. The surface exit is sealed for play. Use only installations you have permission to use. See [supported files and reader](docs/source-decisions.md#local-elven-fortress).
+
+Each of the eight starts has ammunition and a medkit. Three of sixteen sites are active at once. Hold each for three seconds, capture ten, then hold the east entrance for five seconds. The two spawners farther from the team fill vacant enemy slots every minute. Eliminated players stay out until the next mission. A team wipe ends the run.
 
 ### Alder Landing
 
@@ -199,6 +216,7 @@ The runner uses Bash, `timeout`, `rg`, and isolated Godot user data. It runs God
 - `tests/run.sh location` checks the Apocalypse interiors and navigation, the Horror Carnival entrance and scenery placements, and the Swamp Marshland walkthrough. It checks the missing-pack messages in an asset-free checkout.
 - `tests/run.sh network` starts the dedicated entry point and tests two ENet clients over loopback. The detailed suite instantiates the configured main scene for all three endpoints in isolated worlds in one process, with each endpoint running the actual arena scene. The relay delays one client's datagrams by 3–5 physics ticks in each direction and drops every ninth datagram. The scenarios check prediction, convergence, the launch impulse, combat replication, and session lifecycle. Set `DHGP2_SMOKE_PORT` if UDP port 27936 is in use.
 - `tests/run.sh parish` checks the local archive reader, player routes, enemy navigation, supplies, capture, extraction and retry. With no installation it checks the missing-assets message. `tests/run.sh network` also runs two clients on the Parish when installed.
+- `tests/run.sh fortress` checks the local High Five reader, connected floors, starts, supplies, waves, capture, extraction, retry and scenery. Without the game or reader it checks the missing-assets message. `tests/run.sh network` includes two fortress clients when installed.
 - `tests/run.sh alder` walks through the three Alder Landing compounds and checks a dedicated server with two clients. It checks the installation message when the licensed packs are absent.
 - `tests/run.sh render` runs the launch and play checks with rendering under Xvfb. It checks the default window size, rendered menu and arena, and letterboxing after resize. The full suite includes this check when `xvfb-run` and `xauth` are installed. The runner allows Xvfb's specific graphics-driver warning about V-Sync.
 

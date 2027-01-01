@@ -7,6 +7,8 @@ const Command = preload("res://game/command.gd")
 const Inventory = preload("res://game/inventory.gd")
 const AlderLanding = preload("res://game/maps/alder_landing.gd")
 const Parish = preload("res://game/maps/undead_parish.gd")
+const Fortress = preload("res://game/maps/elven_fortress.gd")
+const RuntimeRegion = preload("res://game/maps/runtime_region.gd")
 const CarmickMission = preload("res://game/maps/carmick_mission.gd")
 const Mob = preload("res://game/mob.gd")
 const CrowdDirector = preload("res://game/crowd_director.gd")
@@ -15,7 +17,7 @@ enum Kind { PLAYER, MELEE_AI, RANGED_AI }
 enum Attack { NONE, REVOLVER, SHOTGUN, MELEE, CROSSBOW, BOW }
 enum ShotgunReload { NONE, START, INSERT, PUMP }
 enum Cue { REVOLVER, SHOTGUN, SWING, BOW, BODY_HIT, WORLD_HIT, PICKUP, MELEE_CONTACT, HEAL }
-enum MapId { TEST, CARMICK, ALDER_LANDING, UNDEAD_PARISH }
+enum MapId { TEST, CARMICK, ALDER_LANDING, UNDEAD_PARISH, ELVEN_FORTRESS }
 
 const CARMICK_SPAWNS := [
 	Vector3(-50, 2.39, -35), Vector3(9, 2.39, -35),
@@ -183,6 +185,8 @@ static func player_spawns(id: MapId) -> Array:
 			return AlderLanding.PLAYER_SPAWNS
 		MapId.UNDEAD_PARISH:
 			return Parish.PLAYER_SPAWNS
+		MapId.ELVEN_FORTRESS:
+			return Fortress.PLAYER_SPAWNS
 	return Map.PLAYER_SPAWNS
 
 
@@ -210,6 +214,8 @@ static func map_available(id: MapId) -> bool:
 			return AlderLanding.available()
 		MapId.UNDEAD_PARISH:
 			return Parish.available()
+		MapId.ELVEN_FORTRESS:
+			return Fortress.available()
 	return false
 
 
@@ -219,6 +225,8 @@ static func install_message(id: MapId) -> String:
 			return AlderLanding.INSTALL_MESSAGE
 		MapId.UNDEAD_PARISH:
 			return Parish.INSTALL_MESSAGE
+		MapId.ELVEN_FORTRESS:
+			return Fortress.INSTALL_MESSAGE
 	return "The server is running an unknown map."
 
 
@@ -242,16 +250,19 @@ func _load_map() -> void:
 		MapId.CARMICK:
 			navigation_region = preload("res://game/maps/carmick.tscn").instantiate()
 		MapId.UNDEAD_PARISH:
-			var parish: Parish = preload("res://game/maps/undead_parish.tscn").instantiate()
-			if not parish.prepare(not dedicated and DisplayServer.get_name() != "headless", not predicting):
-				parish.free()
-				map_loaded = false
-				return
-			navigation_region = parish
+			navigation_region = preload("res://game/maps/undead_parish.tscn").instantiate()
+		MapId.ELVEN_FORTRESS:
+			navigation_region = preload("res://game/maps/elven_fortress.tscn").instantiate()
 		MapId.ALDER_LANDING:
 			add_child(preload("res://game/maps/alder_landing.tscn").instantiate())
 		_:
 			add_child(preload("res://game/test_map.tscn").instantiate())
+	if navigation_region is RuntimeRegion:
+		var render := not dedicated and DisplayServer.get_name() != "headless"
+		if not navigation_region.prepare(render, not predicting):
+			navigation_region.free()
+			map_loaded = false
+			return
 	if navigation_region:
 		add_child(navigation_region)
 		mission = navigation_region.get_node("SpawnerController")
@@ -313,10 +324,13 @@ func _try_spawn(actor: Actor) -> bool:
 	else:
 		actor.nav = Mob.new()
 		actor.nav.motor = actor.motor
-		if map_id == MapId.UNDEAD_PARISH:
+		if navigation_region is RuntimeRegion:
 			# Drop tiny turns between stair triangles before the crowd
 			# director interprets each pair of corners as a separate lane.
 			actor.nav.simplify_epsilon = 0.10
+		if map_id == MapId.ELVEN_FORTRESS:
+			# The scale of the dungeon can put valid routes beyond the default search budget.
+			actor.nav.path_search_max_polygons = Fortress.NAV_SEARCH_POLYGONS
 		actor.nav.profile_paths = profile_mob_paths
 		actor.next_attack = tick_number
 	return true

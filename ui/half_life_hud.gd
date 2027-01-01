@@ -39,7 +39,7 @@ func update_values(hp: int, kind: int, in_weapon: int, in_inventory: int) -> voi
 	if health == hp and ammo == kind and loaded == in_weapon and reserve == in_inventory:
 		return
 	health = hp
-	ammo = kind
+	ammo = kind as Inventory.Ammo
 	loaded = in_weapon
 	reserve = in_inventory
 	queue_redraw()

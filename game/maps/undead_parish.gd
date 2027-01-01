@@ -1,4 +1,4 @@
-extends NavigationRegion3D
+extends "res://game/maps/runtime_region.gd"
 
 const Archive = preload("res://game/maps/parish/archive.gd")
 const Scenery = preload("res://game/maps/parish/scenery.gd")
@@ -42,83 +42,15 @@ func prepare(render: bool, authoritative: bool) -> bool:
 	# Close routes out of the playable compound at the Burg and forest.
 	_box(faces, wood, Vector3(7.5, 18.5, 0), Vector3(16, 6, 0.3))
 	_box(faces, wood, Vector3(88, 7, -96), Vector3(5, 5, 0.3))
-	var body := StaticBody3D.new()
-	body.name = "Masonry"
-	body.collision_mask = 0
-	var collider := CollisionShape3D.new()
-	var shape := ConcavePolygonShape3D.new()
-	shape.set_faces(faces)
-	collider.shape = shape
-	body.add_child(collider)
-	add_child(body)
+	var source := NavigationMeshSourceGeometryData3D.new()
 	if authoritative:
-		var source := NavigationMeshSourceGeometryData3D.new()
-		source.add_faces(faces, Transform3D.IDENTITY)
 		# Leave turning room around the pillar at the first rampart stair.
 		# A larger agent radius here would also close the workshop stairs.
 		source.add_projected_obstruction(PackedVector3Array([
 			Vector3(12, 0, -9.67), Vector3(12.84, 0, -9.67),
 			Vector3(12.84, 0, -8.55), Vector3(12, 0, -8.55),
 		]), 15.9, 2.5, false)
-		var nav := NavigationMesh.new()
-		nav.cell_size = 0.125
-		nav.cell_height = 0.0625
-		nav.agent_height = 1.75
-		nav.agent_radius = 0.5
-		nav.agent_max_climb = 0.5
-		nav.agent_max_slope = 45.0
-		NavigationServer3D.bake_from_source_geometry_data(nav, source)
-		if not _keep_connected_floor(nav, $SpawnerController/EnemySpawns/Nave.position):
-			return false
-		navigation_mesh = nav
-	return true
-
-
-# Recast also finds walkable triangles on parapets, sealed rooms and terrain
-# below the compound. A nearest-point query can land on one of these islands
-# even when the player is on the adjacent stairs. Keep only the component
-# reached from the nave over shared edges, never just a shared corner or XZ.
-static func _keep_connected_floor(nav: NavigationMesh, anchor: Vector3) -> bool:
-	var vertices := nav.vertices
-	var triangles: Array[PackedInt32Array] = []
-	var neighbors: Array[Array] = []
-	var edges: Dictionary[Vector2i, int] = {}
-	var seed_index := -1
-	for i in nav.get_polygon_count():
-		var tri := nav.get_polygon(i)
-		triangles.append(tri)
-		neighbors.append([])
-		if seed_index < 0 and Geometry3D.segment_intersects_triangle(anchor + Vector3.UP * 0.5,
-				anchor - Vector3.UP * 0.5, vertices[tri[0]], vertices[tri[1]], vertices[tri[2]]) != null:
-			seed_index = i
-		for j in tri.size():
-			var a := tri[j - 1]
-			var b := tri[j]
-			var edge := Vector2i(mini(a, b), maxi(a, b))
-			if edges.has(edge):
-				var other := edges[edge]
-				neighbors[i].append(other)
-				neighbors[other].append(i)
-			else:
-				edges[edge] = i
-	if seed_index < 0:
-		return false
-
-	var connected := PackedByteArray()
-	connected.resize(triangles.size())
-	connected[seed_index] = 1
-	var pending: Array[int] = [seed_index]
-	while not pending.is_empty():
-		var current: int = pending.pop_back()
-		for next: int in neighbors[current]:
-			if not connected[next]:
-				connected[next] = 1
-				pending.append(next)
-	nav.clear_polygons()
-	for i in triangles.size():
-		if connected[i]:
-			nav.add_polygon(triangles[i])
-	return true
+	return build_world(faces, authoritative, $SpawnerController/EnemySpawns/Nave.position, navigation_settings(0.5), source)
 
 
 static func _smooth_stairs(faces: PackedVector3Array) -> void:

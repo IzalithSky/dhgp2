@@ -53,7 +53,7 @@ func _run() -> void:
 		await RenderingServer.frame_post_draw
 		panel = game.center.get_child(0) as Control
 		check(game.find_child("MasterVolume", true, false) != null and game.find_child("HalfLifePath", true, false) != null
-			and game.find_child("DarkSoulsPath", true, false) != null
+			and game.find_child("DarkSoulsPath", true, false) != null and game.find_child("LineagePath", true, false) != null
 			and root.get_visible_rect().encloses(panel.get_global_rect()),
 			"volume, local asset folders and Settings navigation fit the rendered window")
 		game.find_child("Back", true, false).pressed.emit()
@@ -66,8 +66,8 @@ func _run() -> void:
 	var maps := game.find_child("Map", true, false) as OptionButton
 	check(game.page == "singleplayer" and maps != null and maps.selected == maps.get_item_index(Arena.MapId.TEST)
 		and maps.get_item_index(Arena.MapId.CARMICK) >= 0 and maps.get_item_index(Arena.MapId.ALDER_LANDING) >= 0
-		and maps.get_item_index(Arena.MapId.UNDEAD_PARISH) >= 0,
-		"Singleplayer offers all four arenas and defaults to Test Arena")
+		and maps.get_item_index(Arena.MapId.UNDEAD_PARISH) >= 0 and maps.get_item_index(Arena.MapId.ELVEN_FORTRESS) >= 0,
+		"Singleplayer offers all five arenas and defaults to Test Arena")
 	_send_key(KEY_ESCAPE, true)
 	_send_key(KEY_ESCAPE, false)
 	await frames(2)
@@ -80,6 +80,9 @@ func _run() -> void:
 	await frames(2)
 	_send_key(KEY_ENTER, true)
 	_send_key(KEY_ENTER, false)
+	# Loading local packages can batch several physics ticks before Enter
+	# is delivered. Count the snapshot ticks after the input frame.
+	await process_frame
 	await frames(5)
 	check(game.session.own == 1 and game.session.arena.map_id == Arena.MapId.TEST
 		and game.camera.is_current() and game.hud.is_visible_in_tree(), "keyboard navigation starts the Test Arena")
@@ -333,7 +336,7 @@ func _check_walkthroughs() -> void:
 	game.find_child("Host", true, false).pressed.emit()
 	var host_maps := game.find_child("Map", true, false) as OptionButton
 	check(host_maps.item_count == Arena.MapId.size() and host_maps.get_selected_id() == Arena.MapId.TEST,
-		"Host offers all four arenas and defaults to Test Arena after selecting a walkthrough")
+		"Host offers all five arenas and defaults to Test Arena after selecting a walkthrough")
 	game.find_child("Back", true, false).pressed.emit()
 
 

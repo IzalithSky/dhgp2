@@ -62,8 +62,8 @@ func _limb(torso: RigidBody3D, upper: String, lower: String, end: String, radius
 	# Keep hands and the ends of the feet above the floor as the limb rolls.
 	var tip := _pose(c).origin
 	for child in skeleton.get_bone_children(c):
-		var name := skeleton.get_bone_name(child)
-		if "Toe0" in name or "Ball_" in name or "Finger1" in name or "Finger_01" in name:
+		var bone_name := skeleton.get_bone_name(child)
+		if "Toe0" in bone_name or "Ball_" in bone_name or "Finger1" in bone_name or "Finger_01" in bone_name:
 			tip = _pose(child).origin
 			break
 	var contact := CollisionShape3D.new()
@@ -76,8 +76,8 @@ func _limb(torso: RigidBody3D, upper: String, lower: String, end: String, radius
 	_connect(proximal, distal, _pose(b).origin, _pose(c).origin - _pose(b).origin, 1.1)
 
 
-func _twist(name: String, source: String) -> void:
-	var bone := skeleton.find_bone(name)
+func _twist(bone_name: String, source: String) -> void:
+	var bone := skeleton.find_bone(bone_name)
 	var driver := skeleton.find_bone(source)
 	twists[bone] = driver
 	offsets[bone] = bodies[driver].global_transform.affine_inverse() * _pose(bone)

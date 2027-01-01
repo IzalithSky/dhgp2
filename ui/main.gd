@@ -24,6 +24,7 @@ const MAP_TITLES := {
 	Arena.MapId.CARMICK: "Fort Carmick",
 	Arena.MapId.ALDER_LANDING: "Alder Landing",
 	Arena.MapId.UNDEAD_PARISH: "Undead Parish",
+	Arena.MapId.ELVEN_FORTRESS: "Elven Fortress",
 }
 const WALKTHROUGHS := {
 	Walkthrough.Demo.APOCALYPSE: {
@@ -80,6 +81,8 @@ var half_life_path_input: LineEdit
 var half_life_dialog: FileDialog
 var dark_souls_path_input: LineEdit
 var dark_souls_dialog: FileDialog
+var lineage_path_input: LineEdit
+var lineage_dialog: FileDialog
 var volume_inputs: Dictionary[String, SpinBox] = {}
 var half_life: HalfLife
 var page := ""
@@ -120,8 +123,11 @@ func _ready() -> void:
 	var args := OS.get_cmdline_user_args()
 	view_settings.load_saved()
 	Arena.Parish.configured_path = view_settings.dark_souls_path
+	Arena.Fortress.configured_path = view_settings.lineage_path
 	var command_line_map := Arena.MapId.TEST
-	if "--parish" in args:
+	if "--fortress" in args:
+		command_line_map = Arena.MapId.ELVEN_FORTRESS
+	elif "--parish" in args:
 		command_line_map = Arena.MapId.UNDEAD_PARISH
 	elif "--alder" in args:
 		command_line_map = Arena.MapId.ALDER_LANDING
@@ -391,17 +397,19 @@ func _show(next: String) -> void:
 		return
 	backdrop.color = Color("#091520d9") if session.own != 0 else Color("#0c1824")
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size.x = 430
+	panel.custom_minimum_size.x = 650 if next == "settings" else 430
 	center.add_child(panel)
 	var inset := MarginContainer.new()
 	for side in ["left", "right", "top", "bottom"]:
 		var margin := 20
-		if next == "bindings" and side in ["top", "bottom"]:
+		if next in ["bindings", "settings"] and side in ["top", "bottom"]:
 			margin = 12
 		inset.add_theme_constant_override("margin_" + side, margin)
 	panel.add_child(inset)
 	menu = VBoxContainer.new()
-	menu.add_theme_constant_override("separation", 6 if next in ["bindings", "settings"] else 8)
+	menu.add_theme_constant_override("separation", 6 if next == "bindings" else 8)
+	if next == "settings":
+		menu.add_theme_constant_override("separation", 3)
 	inset.add_child(menu)
 
 	match next:
@@ -517,6 +525,9 @@ func _show(next: String) -> void:
 			dark_souls_dialog = FileDialog.new()
 			dark_souls_path_input = _folder_setting("DarkSoulsPath", "Dark Souls PTDE", view_settings.dark_souls_path,
 				dark_souls_dialog, Arena.Parish.Archive.find_install)
+			lineage_dialog = FileDialog.new()
+			lineage_path_input = _folder_setting("LineagePath", "Lineage II High Five", view_settings.lineage_path,
+				lineage_dialog, Arena.Fortress.Packages.find_install)
 			_button("Apply", "Apply", _save_view_settings)
 			_button("Back", "Back", _back)
 	notice = _label(message, ACCENT)
@@ -668,13 +679,18 @@ func _save_view_settings() -> void:
 	if not dark_souls.is_empty() and Arena.Parish.Archive.data_dir(dark_souls).is_empty():
 		_error("Choose the Prepare to Die Edition folder or clear it for automatic detection.")
 		return
+	var lineage := lineage_path_input.text.strip_edges()
+	if not lineage.is_empty() and Arena.Fortress.Packages.find_install(lineage).is_empty():
+		_error("Choose the Lineage II High Five folder or clear it for automatic detection.")
+		return
 	var audio := {}
 	for bus in volume_inputs:
 		audio[bus] = volume_inputs[bus].value
 	var result := view_settings.save(default_fov_input.value, zoom_fov_input.value, jump_effect_input.value,
-		land_effect_input.value, half_life_input.button_pressed, directory, audio, dark_souls)
+		land_effect_input.value, half_life_input.button_pressed, directory, audio, dark_souls, lineage)
 	if result == OK:
 		Arena.Parish.configured_path = view_settings.dark_souls_path
+		Arena.Fortress.configured_path = view_settings.lineage_path
 		view_settings.apply_volume()
 		_apply_weapon_settings()
 		zoom_fov_input.value = view_settings.zoom_fov
@@ -804,11 +820,11 @@ func _entered() -> void:
 	session.view.set_half_life(half_life)
 	message = ""
 	yaw = 0.0
-	if session.arena.map_id == Arena.MapId.UNDEAD_PARISH:
+	if session.arena.navigation_region is Arena.RuntimeRegion:
 		var spawn := session.predicted.position if session.predicted else session.arena.actors[session.own].spawn
-		var slot := Arena.Parish.PLAYER_SPAWNS.find(spawn)
+		var slot := Arena.player_spawns(session.arena.map_id).find(spawn)
 		if slot >= 0:
-			yaw = Arena.Parish.SPAWN_YAWS[slot]
+			yaw = session.arena.navigation_region.SPAWN_YAWS[slot]
 	pitch = 0.0
 	weapon = Arena.Attack.REVOLVER
 	selection = 0
@@ -839,7 +855,8 @@ func _refresh_help() -> void:
 
 func _input(event: InputEvent) -> void:
 	if not session or not camera or (is_instance_valid(half_life_dialog) and half_life_dialog.visible) \
-			or (is_instance_valid(dark_souls_dialog) and dark_souls_dialog.visible):
+			or (is_instance_valid(dark_souls_dialog) and dark_souls_dialog.visible) \
+			or (is_instance_valid(lineage_dialog) and lineage_dialog.visible):
 		return
 	if not waiting_for.is_empty():
 		if event is InputEventKey and event.pressed and not event.echo:
@@ -983,6 +1000,8 @@ func _process(delta: float) -> void:
 			hud_objectives.text = "Hold the extraction zone for 5 seconds"
 			if session.arena.map_id == Arena.MapId.UNDEAD_PARISH:
 				hud_objectives.text = "Take the east yard stairs to the church roof  ·  Hold for 5 seconds"
+			elif session.arena.map_id == Arena.MapId.ELVEN_FORTRESS:
+				hud_objectives.text = "Return to the east entrance  ·  Hold for 5 seconds"
 		else:
 			hud_objectives.text = "Capture points  %d / %d  ·  Hold each zone for 3 seconds" % [
 				objectives["captured"], Arena.CarmickMission.CAPTURE_LIMIT]
