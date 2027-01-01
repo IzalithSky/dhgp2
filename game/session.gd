@@ -41,6 +41,9 @@ var mission_state := {}
 
 
 func _ready() -> void:
+	# The server sends roster changes itself. Clients never relay traffic
+	# to each other, including when several disconnect in one ENet poll.
+	multiplayer.server_relay = false
 	multiplayer.peer_connected.connect(_add_player)
 	multiplayer.peer_disconnected.connect(_remove_player)
 	multiplayer.connection_failed.connect(func(): stop("Could not connect to the server."))
@@ -59,7 +62,9 @@ func start_server(kind: Mode, port := DEFAULT_PORT, map_id := Arena.MapId.TEST) 
 			return result
 		multiplayer.multiplayer_peer = peer
 	mode = kind
-	_create_arena(map_id)
+	if not _create_arena(map_id):
+		stop()
+		return ERR_FILE_NOT_FOUND
 	arena.spawn_bots()
 	for id in arena.actors:
 		roster[id] = arena.actors[id].kind
@@ -124,14 +129,19 @@ func stop(reason := "") -> void:
 	ended.emit(reason)
 
 
-func _create_arena(map_id: Arena.MapId) -> void:
+func _create_arena(map_id: Arena.MapId) -> bool:
 	arena = Arena.new()
 	arena.map_id = map_id
+	arena.dedicated = mode == Mode.DEDICATED
+	arena.predicting = mode == Mode.CLIENT
 	add_child(arena)
+	if not arena.map_loaded:
+		return false
 	if mode != Mode.DEDICATED:
 		view = View.new()
 		arena.add_child(view)
 		view.audio.start()
+	return true
 
 
 func _add_player(id: int) -> void:
@@ -157,24 +167,28 @@ func _remove_player(id: int) -> void:
 	arena.remove_actor(id)
 	spawn_slots.erase(id)
 	roster.erase(id)
+	# ENet can close several peers before emitting their individual signals.
+	var host := multiplayer.multiplayer_peer as ENetMultiplayerPeer
 	for existing in spawn_slots:
-		if existing != 1:
+		if existing != 1 and host.get_peer(existing).get_state() == ENetPacketPeer.STATE_CONNECTED:
 			member.rpc_id(existing, id, -1)
 	if arena.mission and mode == Mode.DEDICATED and spawn_slots.is_empty():
+		var map_id := arena.map_id
 		remove_child(arena)
 		arena.queue_free()
-		_create_arena(Arena.MapId.CARMICK)
+		roster.clear()
+		mission_state.clear()
+		if not _create_arena(map_id):
+			stop(Arena.install_message(map_id))
 
 
 @rpc("authority", "call_remote", "reliable", 0)
 func welcome(id: int, spawn: Vector3, members: Dictionary, map_id: Arena.MapId) -> void:
 	if mode != Mode.CLIENT or own != 0:
 		return
-	if not Arena.map_available(map_id):
-		stop(Arena.AlderLanding.INSTALL_MESSAGE if map_id == Arena.MapId.ALDER_LANDING
-			else "The server is running an unknown map.")
+	if not Arena.map_available(map_id) or not _create_arena(map_id):
+		stop(Arena.install_message(map_id))
 		return
-	_create_arena(map_id)
 	own = id
 	roster = members
 	predicted = Motor.new()

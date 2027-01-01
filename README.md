@@ -21,7 +21,7 @@ Run these commands from the project root with `GODOT_BIN` set to the Godot 4.8 e
 
 The standalone game opens at 1280 × 720 and preserves its 16:9 aspect ratio when resized. For a standalone window when pressing Play in the editor, open the **Game** workspace and set the embedding mode to **Disabled**. [Godot game embedding](https://docs.godotengine.org/en/4.8/tutorials/editor/game_embedding.html)
 
-Choose **Test Arena**, **Fort Carmick**, or **Alder Landing** in **Singleplayer** or **Host**. **Singleplayer** also offers the **Apocalypse**, **Swamp Marshland**, and **Horror Carnival** walkthroughs. The game remembers your last map choice across restarts. Host defaults to Test Arena when the saved choice is a walkthrough. Singleplayer runs the authoritative arenas locally. Host starts a multiplayer session on the selected arena. **Join** takes a server address and UDP port and loads the server's map. Join remembers the last address locally. The default is UDP 27020. For a dedicated server, run:
+Choose **Test Arena**, **Fort Carmick**, **Alder Landing**, or **Undead Parish** in **Singleplayer** or **Host**. **Singleplayer** also offers the **Apocalypse**, **Swamp Marshland**, and **Horror Carnival** walkthroughs. The game remembers your last map choice across restarts. Host defaults to Test Arena when the saved choice is a walkthrough. Singleplayer runs the authoritative arenas locally. Host starts a multiplayer session on the selected arena. **Join** takes a server address and UDP port and loads the server's map. Join remembers the last address locally. The default is UDP 27020. For a dedicated server, run:
 
 ```sh
 "$GODOT_BIN" --headless --path . -- --server --port 27020
@@ -60,6 +60,23 @@ Melee mobs seek separate attack positions around the player. They wind up for 0.
 For debugging, run `DHGP2_DEBUG_MOBS=1 "$GODOT_BIN" --path .` to see translucent mob hitboxes through walls in a debug build. The overlay is local to the game instance.
 
 After changing the collision geometry, open `game/maps/carmick.tscn` in Godot, select the root **Carmick** navigation region, and use **Bake NavigationMesh**. Save the updated `game/maps/carmick_navigation.tres` with the map. The scene holds navigation links across the rooftop bridge and west spawn curb.
+
+### Undead Parish
+
+Choose **Singleplayer → Undead Parish → Start Game** or select **Undead Parish** in **Host**. This arena uses the original PC **Dark Souls Prepare to Die Edition**, Steam build `1480646`. Every player and the dedicated server need a local copy. DHGP2 detects Steam libraries and reads the packed files directly. You can also select the game or its `DATA` directory in **Settings → Dark Souls PTDE folder → Browse** and click **Apply**. With that field blank, `DHGP2_DARK_SOULS` overrides Steam detection.
+
+```sh
+DHGP2_DARK_SOULS="/path/to/Dark Souls Prepare to Die Edition" "$GODOT_BIN" --path . -- --parish
+"$GODOT_BIN" --headless --path . -- --server --parish --port 27020
+```
+
+Approach the church from the boar courtyard through the open gate, follow the covered side passage to the east yard, or climb from André’s workshop and cross the bridge. The church galleries are accessible from inside. The timber switchback in the east yard leads to the rooftop extraction.
+
+The mission follows Fort Carmick’s rules. Three of sixteen named sites are active at a time. Hold each for three seconds, capture ten, then hold the roof for five seconds. Three spawners supply six melee enemies and three archers. Vacant slots refill every minute until extraction opens. Each of the eight player starts has cartridges, shells, crossbow ammunition and a medkit.
+
+The server bakes navigation in memory from the same local collision used for client prediction. It keeps the triangles connected to the church nave by shared edges, so enemies target reachable floors instead of nearby isolated ledges. The bake allows extra clearance around the gatehouse pillar while keeping the narrow workshop stairs open.
+
+The original game’s characters, events and moving machinery are outside this arena. Keep the original files external and use only installations you have permission to use. See [local Parish sources](docs/source-decisions.md#local-undead-parish).
 
 ### Alder Landing
 
@@ -174,6 +191,7 @@ The runner uses Bash, `timeout`, `rg`, and isolated Godot user data. It runs God
 - `tests/run.sh core` checks movement, crouch clearance, combat, menus, and local settings without sockets.
 - `tests/run.sh location` checks the Apocalypse interiors and navigation, the Horror Carnival entrance and scenery placements, and the Swamp Marshland walkthrough. It checks the missing-pack messages in an asset-free checkout.
 - `tests/run.sh network` starts the dedicated entry point and tests two ENet clients over loopback. The detailed suite instantiates the configured main scene for all three endpoints in isolated worlds in one process, with each endpoint running the actual arena scene. The relay delays one client's datagrams by 3–5 physics ticks in each direction and drops every ninth datagram. The scenarios check prediction, convergence, the launch impulse, combat replication, and session lifecycle. Set `DHGP2_SMOKE_PORT` if UDP port 27936 is in use.
+- `tests/run.sh parish` checks the local archive reader, player routes, enemy navigation, supplies, capture, extraction and retry. With no installation it checks the missing-assets message. `tests/run.sh network` also runs two clients on the Parish when installed.
 - `tests/run.sh alder` walks through the three Alder Landing compounds and checks a dedicated server with two clients. It checks the installation message when the licensed packs are absent.
 - `tests/run.sh render` runs the launch and play checks with rendering under Xvfb. It checks the default window size, rendered menu and arena, and letterboxing after resize. The full suite includes this check when `xvfb-run` and `xauth` are installed. The runner allows Xvfb's specific graphics-driver warning about V-Sync.
 

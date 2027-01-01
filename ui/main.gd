@@ -22,6 +22,7 @@ const MAP_TITLES := {
 	Arena.MapId.TEST: "Test Arena",
 	Arena.MapId.CARMICK: "Fort Carmick",
 	Arena.MapId.ALDER_LANDING: "Alder Landing",
+	Arena.MapId.UNDEAD_PARISH: "Undead Parish",
 }
 const WALKTHROUGHS := {
 	Walkthrough.Demo.APOCALYPSE: {
@@ -75,6 +76,8 @@ var land_effect_input: SpinBox
 var half_life_input: CheckBox
 var half_life_path_input: LineEdit
 var half_life_dialog: FileDialog
+var dark_souls_path_input: LineEdit
+var dark_souls_dialog: FileDialog
 var volume_inputs: Dictionary[String, SpinBox] = {}
 var half_life: HalfLife
 var page := ""
@@ -113,8 +116,12 @@ func _ready() -> void:
 	session.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(session)
 	var args := OS.get_cmdline_user_args()
+	view_settings.load_saved()
+	Arena.Parish.configured_path = view_settings.dark_souls_path
 	var command_line_map := Arena.MapId.TEST
-	if "--alder" in args:
+	if "--parish" in args:
+		command_line_map = Arena.MapId.UNDEAD_PARISH
+	elif "--alder" in args:
 		command_line_map = Arena.MapId.ALDER_LANDING
 	elif "--carmick" in args:
 		command_line_map = Arena.MapId.CARMICK
@@ -131,14 +138,13 @@ func _ready() -> void:
 		if result == OK:
 			print("DHGP2 server ready on UDP ", port)
 		else:
-			if result == ERR_FILE_NOT_FOUND and command_line_map == Arena.MapId.ALDER_LANDING:
-				printerr(Arena.AlderLanding.INSTALL_MESSAGE)
+			if result == ERR_FILE_NOT_FOUND:
+				printerr(Arena.install_message(command_line_map))
 			else:
 				printerr("Server failed: ", error_string(result))
 			get_tree().quit(1)
 		return
 	bindings.load_saved()
-	view_settings.load_saved()
 	view_settings.apply_volume()
 	var config := ConfigFile.new()
 	if config.load(JOIN_CONFIG) == OK:
@@ -389,7 +395,7 @@ func _show(next: String) -> void:
 		inset.add_theme_constant_override("margin_" + side, margin)
 	panel.add_child(inset)
 	menu = VBoxContainer.new()
-	menu.add_theme_constant_override("separation", 6 if next == "bindings" else 8)
+	menu.add_theme_constant_override("separation", 6 if next in ["bindings", "settings"] else 8)
 	inset.add_child(menu)
 
 	match next:
@@ -448,7 +454,7 @@ func _show(next: String) -> void:
 			var won: bool = session.mission_state["phase"] == Arena.CarmickMission.Phase.VICTORY
 			_title("Victory" if won else "Game Over", "Extraction complete" if won else "No players survived")
 			if session.mode == Session.Mode.SINGLEPLAYER:
-				_button("Retry", "Retry", _retry_carmick)
+				_button("Retry", "Retry", _retry_mission)
 			_button("Leave", "Return to Main Menu", session.leave)
 		"bindings":
 			_title("Key Bindings", "Choose a slot, then press a key, click, or scroll.")
@@ -499,7 +505,12 @@ func _show(next: String) -> void:
 			half_life_input.text = "Use Half-Life weapons and ammo when installed"
 			half_life_input.button_pressed = view_settings.use_half_life
 			menu.add_child(half_life_input)
-			_half_life_folder_setting()
+			half_life_dialog = FileDialog.new()
+			half_life_path_input = _folder_setting("HalfLifePath", "Half-Life", view_settings.half_life_path,
+				half_life_dialog, HalfLife.find_install)
+			dark_souls_dialog = FileDialog.new()
+			dark_souls_path_input = _folder_setting("DarkSoulsPath", "Dark Souls PTDE", view_settings.dark_souls_path,
+				dark_souls_dialog, Arena.Parish.Archive.find_install)
 			_button("Apply", "Apply", _save_view_settings)
 			_button("Back", "Back", _back)
 	notice = _label(message, ACCENT)
@@ -597,30 +608,33 @@ func _view_setting(id: String, caption: String, value: float, fov := false) -> S
 	return setting
 
 
-func _half_life_folder_setting() -> void:
-	_label("Half-Life folder", MUTED)
+func _folder_setting(id: String, game: String, path: String, dialog: FileDialog, find_install: Callable) -> LineEdit:
 	var row := HBoxContainer.new()
 	menu.add_child(row)
-	half_life_path_input = LineEdit.new()
-	half_life_path_input.name = "HalfLifePath"
-	half_life_path_input.placeholder_text = "Automatic detection"
-	half_life_path_input.text = view_settings.half_life_path
-	half_life_path_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(half_life_path_input)
+	var label := Label.new()
+	label.text = game + " folder"
+	label.add_theme_color_override("font_color", MUTED)
+	row.add_child(label)
+	var field := LineEdit.new()
+	field.name = id
+	field.placeholder_text = "Automatic detection"
+	field.text = path
+	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(field)
 	var browse := Button.new()
 	browse.text = "Browse…"
 	row.add_child(browse)
-	half_life_dialog = FileDialog.new()
-	half_life_dialog.title = "Select the Half-Life or valve folder"
-	half_life_dialog.access = FileDialog.ACCESS_FILESYSTEM
-	half_life_dialog.file_mode = FileDialog.FILE_MODE_OPEN_DIR
-	menu.add_child(half_life_dialog)
-	half_life_dialog.dir_selected.connect(func(directory: String): half_life_path_input.text = directory)
+	dialog.title = "Select the %s folder" % game
+	dialog.access = FileDialog.ACCESS_FILESYSTEM
+	dialog.file_mode = FileDialog.FILE_MODE_OPEN_DIR
+	menu.add_child(dialog)
+	dialog.dir_selected.connect(func(directory: String): field.text = directory)
 	browse.pressed.connect(func():
-		var directory := HalfLife.find_install(half_life_path_input.text.strip_edges())
+		var directory: String = find_install.call(field.text.strip_edges())
 		if not directory.is_empty():
-			half_life_dialog.current_dir = directory
-		half_life_dialog.popup_centered_clamped(Vector2i(760, 480)))
+			dialog.current_dir = directory
+		dialog.popup_centered_clamped(Vector2i(760, 480)))
+	return field
 
 
 func _apply_weapon_settings() -> void:
@@ -643,12 +657,17 @@ func _save_view_settings() -> void:
 	if not directory.is_empty() and HalfLife.valve_dir(directory).is_empty():
 		_error("Choose a Half-Life installation or clear the folder to detect it automatically.")
 		return
+	var dark_souls := dark_souls_path_input.text.strip_edges()
+	if not dark_souls.is_empty() and Arena.Parish.Archive.data_dir(dark_souls).is_empty():
+		_error("Choose the Prepare to Die Edition folder or clear it for automatic detection.")
+		return
 	var audio := {}
 	for bus in volume_inputs:
 		audio[bus] = volume_inputs[bus].value
 	var result := view_settings.save(default_fov_input.value, zoom_fov_input.value, jump_effect_input.value,
-		land_effect_input.value, half_life_input.button_pressed, directory, audio)
+		land_effect_input.value, half_life_input.button_pressed, directory, audio, dark_souls)
 	if result == OK:
+		Arena.Parish.configured_path = view_settings.dark_souls_path
 		view_settings.apply_volume()
 		_apply_weapon_settings()
 		zoom_fov_input.value = view_settings.zoom_fov
@@ -693,11 +712,12 @@ func _escape() -> void:
 		"main": _exit_game()
 
 
-func _retry_carmick() -> void:
+func _retry_mission() -> void:
+	var map_id := session.arena.map_id
 	session.stop()
-	var result := session.start_server(Session.Mode.SINGLEPLAYER, launch_port, Arena.MapId.CARMICK)
+	var result := session.start_server(Session.Mode.SINGLEPLAYER, launch_port, map_id)
 	if result != OK:
-		_error("Could not restart Fort Carmick. " + error_string(result))
+		_error("Could not restart %s. %s" % [MAP_TITLES[map_id], error_string(result)])
 
 
 func _start(mode: Session.Mode, map_select: OptionButton) -> void:
@@ -716,8 +736,8 @@ func _start(mode: Session.Mode, map_select: OptionButton) -> void:
 			_error("Could not open the walkthrough. " + error_string(scene_result))
 		return
 	var result := session.start_server(mode, launch_port, map_id as Arena.MapId)
-	if result == ERR_FILE_NOT_FOUND and map_id == Arena.MapId.ALDER_LANDING:
-		_error(Arena.AlderLanding.INSTALL_MESSAGE)
+	if result == ERR_FILE_NOT_FOUND:
+		_error(Arena.install_message(map_id))
 	elif result != OK:
 		_error("Could not start the session. " + error_string(result))
 
@@ -777,6 +797,11 @@ func _entered() -> void:
 	session.view.set_half_life(half_life)
 	message = ""
 	yaw = 0.0
+	if session.arena.map_id == Arena.MapId.UNDEAD_PARISH:
+		var spawn := session.predicted.position if session.predicted else session.arena.actors[session.own].spawn
+		var slot := Arena.Parish.PLAYER_SPAWNS.find(spawn)
+		if slot >= 0:
+			yaw = Arena.Parish.SPAWN_YAWS[slot]
 	pitch = 0.0
 	weapon = Arena.Attack.REVOLVER
 	selection = 0
@@ -806,7 +831,8 @@ func _refresh_help() -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if not session or not camera or (is_instance_valid(half_life_dialog) and half_life_dialog.visible):
+	if not session or not camera or (is_instance_valid(half_life_dialog) and half_life_dialog.visible) \
+			or (is_instance_valid(dark_souls_dialog) and dark_souls_dialog.visible):
 		return
 	if not waiting_for.is_empty():
 		if event is InputEventKey and event.pressed and not event.echo:
@@ -948,6 +974,8 @@ func _process(delta: float) -> void:
 	if objectives_visible:
 		if objectives["phase"] == Arena.CarmickMission.Phase.EXTRACTION:
 			hud_objectives.text = "Hold the extraction zone for 5 seconds"
+			if session.arena.map_id == Arena.MapId.UNDEAD_PARISH:
+				hud_objectives.text = "Take the east yard stairs to the church roof  ·  Hold for 5 seconds"
 		else:
 			hud_objectives.text = "Capture points  %d / %d  ·  Hold each zone for 3 seconds" % [
 				objectives["captured"], Arena.CarmickMission.CAPTURE_LIMIT]

@@ -31,28 +31,7 @@ static func find_install(configured := "") -> String:
 		return valve_dir(configured)
 	if OS.has_environment("DHGP2_HALF_LIFE"):
 		return valve_dir(OS.get_environment("DHGP2_HALF_LIFE"))
-	var home := OS.get_environment("HOME")
-	var roots: Array[String] = []
-	if OS.get_name() == "Windows":
-		roots.append(OS.get_environment("ProgramFiles(x86)").path_join("Steam"))
-	elif not home.is_empty():
-		for folder in [".steam/steam", ".local/share/Steam", ".var/app/com.valvesoftware.Steam/data/Steam",
-				"Library/Application Support/Steam"]:
-			roots.append(home.path_join(folder))
-	for root in roots:
-		var libraries := [root]
-		var file := FileAccess.open(root.path_join("steamapps/libraryfolders.vdf"), FileAccess.READ)
-		if file:
-			while not file.eof_reached():
-				var line := file.get_line().strip_edges()
-				if line.begins_with('"path"'):
-					var path := line.trim_prefix('"path"').strip_edges().trim_prefix('"').trim_suffix('"')
-					libraries.append(path.replace("\\\\", "/"))
-		for library: String in libraries:
-			var result := valve_dir(library.path_join("steamapps/common/Half-Life"))
-			if not result.is_empty():
-				return result
-	return ""
+	return preload("res://game/steam_install.gd").find_folder("Half-Life", valve_dir)
 
 
 static func valve_dir(install: String) -> String:

@@ -15,6 +15,7 @@ var path := PackedVector3Array()
 var corner := 0
 var next_route := 0
 var route_goal := Vector3.INF
+var simplify_epsilon := 0.0
 var progress_at := 0
 var progress_position := Vector3.ZERO
 var motor: Motor
@@ -57,12 +58,16 @@ func chase(map: RID, at: Vector3, goal: Vector3, now: int, take_path_turn: Calla
 			if needs_path:
 				var started := Time.get_ticks_usec() if profile_paths else 0
 				var route := _route(map, at, goal)
+				if simplify_epsilon > 0.0:
+					route = NavigationServer3D.simplify_path(route, simplify_epsilon)
 				if profile_paths:
 					path_queries += 1
 					path_query_usec += Time.get_ticks_usec() - started
 				# Keep the original segment entry for right of way when replanning
 				# from inside a passage returns the same remaining corners.
-				if corner == 0 or route.size() < 2 or route.slice(1) != path.slice(corner):
+				# A simplified route can hide the turn back onto the mesh.
+				var reenter := stalled and simplify_epsilon > 0.0
+				if reenter or corner == 0 or route.size() < 2 or route.slice(1) != path.slice(corner):
 					path = route
 					corner = 0
 				route_goal = goal
@@ -103,6 +108,12 @@ static func _route(map: RID, at: Vector3, goal: Vector3) -> PackedVector3Array:
 
 
 func _advance(at: Vector3) -> void:
-	while corner < path.size() and absf(path[corner].y - at.y) < 0.45 \
-			and Motor.horizontal(path[corner] - at).length_squared() < CORNER_RADIUS ** 2:
+	while corner < path.size() and absf(path[corner].y - at.y) < 0.45:
+		# The first point brings a displaced hull back onto the mesh. Cutting
+		# this corner can keep steering it into the same wall after a replan.
+		var radius := CORNER_RADIUS
+		if corner == 0 and simplify_epsilon > 0.0:
+			radius = minf(radius, simplify_epsilon)
+		if Motor.horizontal(path[corner] - at).length_squared() >= radius * radius:
+			break
 		corner += 1

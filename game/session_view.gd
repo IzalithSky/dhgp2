@@ -181,29 +181,39 @@ func show_objectives(mission: Arena.CarmickMission, state: Dictionary) -> void:
 			capture_pad.top_radius = Arena.CarmickMission.CAPTURE_RADIUS
 			capture_pad.bottom_radius = capture_pad.top_radius
 			capture_pad.height = 0.04
-			capture_markers.append(_objective_marker(point.global_position, capture_pad, Color("#72dafa")))
+			capture_markers.append(_objective_marker(point.global_position, capture_pad,
+				Color("#72dafa"), mission.use_point_names))
 		var pad := BoxMesh.new()
 		var width := Arena.CarmickMission.EXTRACTION_HALF_WIDTH * 2.0
 		pad.size = Vector3(width, 0.04, width)
-		extraction_marker = _objective_marker(mission.extraction.global_position, pad, Color("#aaf288"))
+		extraction_marker = _objective_marker(mission.extraction.global_position, pad,
+			Color("#aaf288"), mission.use_point_names)
 	var points: Dictionary = state["points"]
 	for index in capture_markers.size():
 		var marker := capture_markers[index]
 		marker.visible = points.has(index)
 		if marker.visible:
-			marker.text = "Capture %02d  ·  %d%%" % [index + 1, points[index] * 100.0 / Arena.CarmickMission.CAPTURE_TICKS]
+			var title := "Capture %02d" % (index + 1)
+			if mission.use_point_names:
+				title = mission.capture_points.get_child(index).name.capitalize()
+			if mission.use_point_names and points[index] == 0:
+				marker.text = title
+			else:
+				marker.text = "%s  ·  %d%%" % [title, points[index] * 100.0 / Arena.CarmickMission.CAPTURE_TICKS]
 	extraction_marker.visible = state["phase"] == Arena.CarmickMission.Phase.EXTRACTION
 	if extraction_marker.visible:
 		extraction_marker.text = "Extraction  ·  %d%%" % [state["extraction"] * 100.0 / Arena.CarmickMission.EXTRACTION_TICKS]
 
 
-func _objective_marker(at: Vector3, pad: Mesh, color: Color) -> Label3D:
+func _objective_marker(at: Vector3, pad: Mesh, color: Color, named_site: bool) -> Label3D:
 	var label := Label3D.new()
 	label.position = to_local(at + Vector3.UP * 2.1)
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.no_depth_test = true
 	label.font_size = 40
-	label.pixel_size = 0.016
+	# Parish sites can be over 100 m apart. Keep names legible at any range.
+	label.fixed_size = named_site
+	label.pixel_size = 0.00085 if named_site else 0.016
 	label.modulate = color
 	add_child(label)
 	var surface := _mesh(pad, Color(color, 0.24), label, true)

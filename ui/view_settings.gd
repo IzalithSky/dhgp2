@@ -16,6 +16,7 @@ var jump_effect := DEFAULT_JUMP_EFFECT
 var land_effect := DEFAULT_LAND_EFFECT
 var use_half_life := true
 var half_life_path := ""
+var dark_souls_path := ""
 var volumes := {}
 
 
@@ -33,9 +34,12 @@ func load_saved() -> void:
 		use_half_life = enabled if enabled is bool else true
 		var install: Variant = config.get_value("view", "half_life_path", "")
 		half_life_path = install if install is String else ""
+		var dark_souls: Variant = config.get_value("view", "dark_souls_path", "")
+		dark_souls_path = dark_souls if dark_souls is String else ""
 
 
-func save(normal: float, held: float, jump: float, land: float, half_life: bool, install: String, audio: Dictionary) -> Error:
+func save(normal: float, held: float, jump: float, land: float, half_life: bool, install: String,
+		audio: Dictionary, dark_souls := "") -> Error:
 	var config := ConfigFile.new()
 	config.set_value("view", "normal_fov", normal)
 	config.set_value("view", "zoom_fov", minf(normal, held))
@@ -43,6 +47,7 @@ func save(normal: float, held: float, jump: float, land: float, half_life: bool,
 	config.set_value("view", "land_effect", land)
 	config.set_value("view", "use_half_life", half_life)
 	config.set_value("view", "half_life_path", install)
+	config.set_value("view", "dark_souls_path", dark_souls)
 	for bus in BUS_TRIM:
 		config.set_value("audio", bus, audio[bus])
 	var result := config.save(PATH)

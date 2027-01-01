@@ -6,6 +6,7 @@ const Weapon = preload("res://game/weapon.gd")
 const Command = preload("res://game/command.gd")
 const Inventory = preload("res://game/inventory.gd")
 const AlderLanding = preload("res://game/maps/alder_landing.gd")
+const Parish = preload("res://game/maps/undead_parish.gd")
 const CarmickMission = preload("res://game/maps/carmick_mission.gd")
 const Mob = preload("res://game/mob.gd")
 const CrowdDirector = preload("res://game/crowd_director.gd")
@@ -14,7 +15,7 @@ enum Kind { PLAYER, MELEE_AI, RANGED_AI }
 enum Attack { NONE, REVOLVER, SHOTGUN, MELEE, CROSSBOW, BOW }
 enum ShotgunReload { NONE, START, INSERT, PUMP }
 enum Cue { REVOLVER, SHOTGUN, SWING, BOW, BODY_HIT, WORLD_HIT, PICKUP, MELEE_CONTACT, HEAL }
-enum MapId { TEST, CARMICK, ALDER_LANDING }
+enum MapId { TEST, CARMICK, ALDER_LANDING, UNDEAD_PARISH }
 
 const CARMICK_SPAWNS := [
 	Vector3(-50, 2.39, -35), Vector3(9, 2.39, -35),
@@ -149,6 +150,9 @@ var sound_events: Array[Array] = []
 var next_sound := 1
 var spawn_probe := PhysicsShapeQueryParameters3D.new()
 var map_id := MapId.TEST
+var dedicated := false
+var predicting := false
+var map_loaded := true
 var pad := Map.PAD
 var mission: CarmickMission
 var navigation_region: NavigationRegion3D
@@ -166,6 +170,8 @@ static func player_spawns(id: MapId) -> Array:
 			return CARMICK_SPAWNS
 		MapId.ALDER_LANDING:
 			return AlderLanding.PLAYER_SPAWNS
+		MapId.UNDEAD_PARISH:
+			return Parish.PLAYER_SPAWNS
 	return Map.PLAYER_SPAWNS
 
 
@@ -177,7 +183,7 @@ func player_spawn_slot(reserved: Array) -> int:
 			available.append(slot)
 	if available.is_empty():
 		return -1
-	if map_id == MapId.CARMICK:
+	if mission:
 		available.shuffle()
 		for slot in available:
 			if _spawn_clear(spawns[slot], Motor.ACTOR_LAYER):
@@ -191,7 +197,18 @@ static func map_available(id: MapId) -> bool:
 			return true
 		MapId.ALDER_LANDING:
 			return AlderLanding.available()
+		MapId.UNDEAD_PARISH:
+			return Parish.available()
 	return false
+
+
+static func install_message(id: MapId) -> String:
+	match id:
+		MapId.ALDER_LANDING:
+			return AlderLanding.INSTALL_MESSAGE
+		MapId.UNDEAD_PARISH:
+			return Parish.INSTALL_MESSAGE
+	return "The server is running an unknown map."
 
 
 func _ready() -> void:
@@ -213,12 +230,20 @@ func _load_map() -> void:
 	match map_id:
 		MapId.CARMICK:
 			navigation_region = preload("res://game/maps/carmick.tscn").instantiate()
-			add_child(navigation_region)
-			mission = navigation_region.get_node("SpawnerController")
+		MapId.UNDEAD_PARISH:
+			var parish: Parish = preload("res://game/maps/undead_parish.tscn").instantiate()
+			if not parish.prepare(not dedicated and DisplayServer.get_name() != "headless", not predicting):
+				parish.free()
+				map_loaded = false
+				return
+			navigation_region = parish
 		MapId.ALDER_LANDING:
 			add_child(preload("res://game/maps/alder_landing.tscn").instantiate())
 		_:
 			add_child(preload("res://game/test_map.tscn").instantiate())
+	if navigation_region:
+		add_child(navigation_region)
+		mission = navigation_region.get_node("SpawnerController")
 
 
 func spawn_bots() -> void:
@@ -277,6 +302,10 @@ func _try_spawn(actor: Actor) -> bool:
 	else:
 		actor.nav = Mob.new()
 		actor.nav.motor = actor.motor
+		if map_id == MapId.UNDEAD_PARISH:
+			# Drop tiny turns between stair triangles before the crowd
+			# director interprets each pair of corners as a separate lane.
+			actor.nav.simplify_epsilon = 0.10
 		actor.nav.profile_paths = profile_mob_paths
 		actor.next_attack = tick_number
 	return true
@@ -363,22 +392,22 @@ func tick() -> void:
 		if tick_number >= traces[id][2]:
 			traces.erase(id)
 	if mission:
-		_tick_carmick()
+		_tick_mission()
 
 
-func _tick_carmick() -> void:
+func _tick_mission() -> void:
 	var players: Array[Vector3] = []
 	for actor in actors.values():
 		if actor.kind == Kind.PLAYER and actor.health > 0:
 			players.append(actor.motor.global_position)
 	if mission.tick(players, tick_number):
-		_spawn_carmick_wave()
+		_spawn_wave()
 	if mission.phase >= CarmickMission.Phase.VICTORY:
 		projectiles.clear()
 		traces.clear()
 
 
-func _spawn_carmick_wave() -> void:
+func _spawn_wave() -> void:
 	var slots_per_spawn := CarmickMission.MELEE_PER_SPAWN + CarmickMission.RANGED_PER_SPAWN
 	for marker: Marker3D in mission.enemy_spawns.get_children():
 		var center := to_local(marker.global_position)
@@ -391,7 +420,7 @@ func _spawn_carmick_wave() -> void:
 			if actors.has(id) and actors[id].health > 0:
 				continue
 			while not candidates.is_empty():
-				var at := _carmick_spawn_position(candidates.pop_front())
+				var at := _wave_spawn_position(candidates.pop_front())
 				if at == Vector3.INF or not _spawn_clear(at, Motor.SOLID_LAYERS):
 					continue
 				if actors.has(id):
@@ -403,7 +432,7 @@ func _spawn_carmick_wave() -> void:
 				break
 
 
-func _carmick_spawn_position(near: Vector3) -> Vector3:
+func _wave_spawn_position(near: Vector3) -> Vector3:
 	var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(
 		to_global(near + Vector3.UP * 0.45), to_global(near - Vector3.UP * 0.8), Motor.WORLD_LAYER))
 	# Keep the wave on the marker's walking level when a ring crosses a floor edge.
@@ -1032,7 +1061,7 @@ func _mob_side_clearance(motor: Motor, offset: Vector3, mask := Motor.WORLD_LAYE
 
 func _mob_target(actor: Actor) -> Actor:
 	var closest: Actor
-	# The movement fixtures only engage nearby players. Carmick pursues across the map.
+	# The movement fixtures only engage nearby players. Mission mobs pursue across the map.
 	var nearest := INF if navigation_region else FIXTURE_AGGRO_RANGE ** 2
 	for target in actors.values():
 		if target.kind != Kind.PLAYER or target.health <= 0:

@@ -43,6 +43,14 @@ The runtime reader targets the original [Half-Life](https://store.steampowered.c
 - The [Studio format definitions](https://github.com/ValveSoftware/halflife/blob/master/engine/studio.h) and [weapon capacities](https://github.com/ValveSoftware/halflife/blob/master/dlls/weapons.h) are references for the original GDScript implementation.
 - DHGP2 uses timing and capacity values from Valve’s [revolver](https://github.com/ValveSoftware/halflife/blob/master/dlls/python.cpp), [single shotgun shot and shell reload](https://github.com/ValveSoftware/halflife/blob/master/dlls/shotgun.cpp), [crossbow](https://github.com/ValveSoftware/halflife/blob/master/dlls/crossbow.cpp), and [crowbar](https://github.com/ValveSoftware/halflife/blob/master/dlls/crowbar.cpp) as behavioral references.
 
+## Local Undead Parish
+
+The read-only GDScript loader targets the supplied PC Dark Souls Prepare to Die Edition, Steam app `211420`, build `1480646`. FromSoftware and Bandai Namco’s proprietary game data remains under its original terms. The repository contains the original reader, mission layout and Godot adaptations. It includes no game archives, extracted meshes, textures, converted collision, baked navigation data or third-party reader code.
+
+- Under `DATA/`, the reader indexes `dvdbnd0.bhd5` and reads ranges from `dvdbnd0.bdt`. The supported build’s index and selected packed records are checked before interpreting their fixed layouts.
+- In `map/m10_01_00_00/`, the [scenery list](../game/maps/parish/scenery.gd) selects static `m…B1A10.flver.dcx` parts with identity placement in `map/MapStudio/m10_01_00_00.msb`. The local renderer uses diffuse textures and lightmaps in `map/m10/m10_0000` through `m10_0003` (`.tpfbhd` and `.tpfbdt`).
+- Both endpoints use `map/m10_01_00_00/h10_01_00_00.hkxbhd` and its `.hkxbdt` companion. The [arena](../game/maps/undead_parish.gd) adds smooth collision over selected steps, closes exits and provides a timber roof stair for the shared movement hull. Navigation is built locally on the authority. Multiplayer transmits DHGP2 state only.
+
 ## Local map art
 
 DHGP2's `visuals` revision `e943ddbbaa840fb53669f1ae78f23a26cf3d994f` supplies the Alder Landing arena under `game/maps/`, the walkthroughs and lighting under `locations/synty_demos/`, and the import tools. The Synty packs and generated scenes stay in the ignored `Assets/Synty/` directory under their original licenses. The README records the required editions, source paths, and installation commands. [DHGP2 visuals revision](https://github.com/IzalithSky/dhgp2/commit/e943ddbbaa840fb53669f1ae78f23a26cf3d994f) · [Synty licensing](https://syntystore.com/pages/licences-overview)

@@ -12,6 +12,8 @@ const RANGED_PER_SPAWN := 1
 const CAPTURE_RADIUS := 2.0
 const EXTRACTION_HALF_WIDTH := 2.1617
 
+@export var use_point_names := false
+
 @onready var capture_points := $CapturePoints
 @onready var extraction: Marker3D = $Extraction
 @onready var enemy_spawns := $EnemySpawns

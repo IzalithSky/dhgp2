@@ -44,6 +44,14 @@ func _run() -> void:
 	var first: Session = one.session
 	var second: Session = two.session
 
+	if "--parish" in OS.get_cmdline_user_args():
+		if Arena.Parish.available():
+			await _check_parish(server, first, second)
+			await _finish_network("Undead Parish dedicated server and two clients")
+		else:
+			await _finish_network("Undead Parish network skipped without local assets")
+		return
+
 	var port := _port()
 	if port == 0 or server.start_server(Session.Mode.DEDICATED, port) != OK:
 		check(false, "bind dedicated ENet server")
@@ -393,8 +401,9 @@ func _run() -> void:
 	_press(host_ui, "Host")
 	var maps := host_ui.find_child("Map", true, false) as OptionButton
 	check(maps != null and maps.get_item_index(Arena.MapId.TEST) >= 0
-		and maps.get_item_index(Arena.MapId.CARMICK) >= 0 and maps.get_item_index(Arena.MapId.ALDER_LANDING) >= 0,
-		"Host offers all three maps")
+		and maps.get_item_index(Arena.MapId.CARMICK) >= 0 and maps.get_item_index(Arena.MapId.ALDER_LANDING) >= 0
+		and maps.get_item_index(Arena.MapId.UNDEAD_PARISH) >= 0,
+		"Host offers all four maps")
 	if maps:
 		maps.select(maps.get_item_index(Arena.MapId.CARMICK))
 	host_ui.port_edit.value = _port()
@@ -468,12 +477,68 @@ func _run() -> void:
 		await _check_carmick_defeat(server, second, host_ui, two)
 	two.session.stop()
 	server.stop()
+	await _finish_network("two ENet clients, prediction, loss, convergence, combat, leave/rejoin and Host/Join")
+
+
+func _finish_network(label: String) -> void:
 	for viewport in viewports:
 		set_multiplayer(null, viewport.get_path())
 		viewport.queue_free()
 	# Give the audio mixer time to release the stopped ambience streams.
 	await create_timer(0.15).timeout
-	finish("two ENet clients, prediction, loss, convergence, combat, leave/rejoin and Host/Join")
+	finish(label)
+
+
+func _check_parish(server: Session, first: Session, second: Session) -> void:
+	var port := _port()
+	var started := port > 0 and server.start_server(Session.Mode.DEDICATED, port, Arena.MapId.UNDEAD_PARISH) == OK
+	check(started, "dedicated Undead Parish loads local collision and navigation")
+	if not started:
+		return
+	for client in [first, second]:
+		client.local_input = Callable()
+		check(client.join("127.0.0.1", port) == OK, "start Parish client")
+	var joined := await _until(func(): return (first.own != 0 and second.own != 0
+		and second.latest_rows.has(first.own) and first.latest_rows.has(second.own)), 180)
+	check(joined, "both players join the Parish")
+	if joined:
+		for client in [first, second]:
+			check(client.arena.map_id == Arena.MapId.UNDEAD_PARISH and client.arena.has_node("UndeadParish/Masonry")
+				and client.mission_state.points.size() == 3 and client.latest_pickups.size() == 32
+				and client.latest_rows.size() == 11, "Parish collision, objectives, pickups and mobs replicate")
+		var arena := server.arena
+		for id in arena.actors.keys():
+			if id < 0:
+				arena.remove_actor(id)
+		var player := arena.actors[first.own].motor
+		player.reset(Vector3(52, 22.3, -107.5))
+		arena.actors[second.own].motor.reset(Vector3(10.75, 29.37, -99))
+		await frames(12)
+		first.local_input = func(seq: int) -> PackedFloat32Array:
+			return Command.make(seq, Vector2.LEFT, 0.0, 0.0, false, 0)
+		await frames(65)
+		first.local_input = Callable()
+		await frames(25)
+		check(player.position.x < 49 and player.grounded and first.predicted.grounded
+			and first.predicted.position.distance_to(player.position) < 0.12
+			and second.latest_rows[first.own][0][0].distance_to(player.position) < 0.12,
+			"bridge stairs agree on authority, prediction and remote view")
+		# Let the headless mixer release both ambience streams before
+		# the last disconnect synchronously rebuilds the server world.
+		for client in [first, second]:
+			for voice in client.view.audio.get_children():
+				voice.stop()
+				voice.stream = null
+		await create_timer(0.15).timeout
+		first.leave()
+		second.leave()
+		var reset := await _until(func(): return server.spawn_slots.is_empty(), 180)
+		check(reset and server.arena.map_id == Arena.MapId.UNDEAD_PARISH
+			and server.arena.mission.phase == Arena.CarmickMission.Phase.WAITING,
+			"an empty dedicated Parish resets to the same map")
+	first.stop()
+	second.stop()
+	server.stop()
 
 
 func _check_large_snapshot(server: Session, client: Session) -> void:
