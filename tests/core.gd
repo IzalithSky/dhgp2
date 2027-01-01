@@ -152,23 +152,39 @@ func _carmick_mission() -> void:
 			break
 		index = mission.active.keys()[0]
 		player.reset(mission.capture_points.get_child(index).position + Vector3.UP * 0.87)
-		for tick in rules.CAPTURE_TICKS - mission.active[index]:
+		var ticks_to_capture: int = rules.CAPTURE_TICKS - mission.active[index]
+		if i == rules.CAPTURE_LIMIT - 1:
+			arena.tick_number = mission.next_wave - ticks_to_capture
+		for tick in ticks_to_capture:
 			arena.tick()
 	check(mission.captured == rules.CAPTURE_LIMIT and mission.phase == rules.Phase.EXTRACTION and mission.active.is_empty(),
 		"ten completed captures unlock extraction and turn off the capture points")
-	var next_wave := mission.next_wave
-	arena.tick_number = next_wave
+	check(arena.actors.size() == 7 and mission.next_wave == arena.tick_number + rules.WAVE_TICKS,
+		"a wave due on the last capture still spawns")
+	for id in arena.actors.keys():
+		if id < 0:
+			arena._eliminate(arena.actors[id])
+	player.reset(Arena.CARMICK_SPAWNS[0])
+	arena.tick_number = mission.next_wave - 1
 	arena.tick()
-	check(arena.actors.size() == 1 and mission.next_wave == next_wave, "unlocking extraction stops new waves")
+	var living_mobs := arena.actors.values().filter(func(actor: Arena.Actor):
+		return actor.kind != Arena.Kind.PLAYER and actor.health > 0)
+	check(living_mobs.size() == 6 and mission.next_wave == arena.tick_number + rules.WAVE_TICKS,
+		"extraction refills vacant slots on the usual wave schedule")
+	for id in arena.actors.keys():
+		if id < 0:
+			arena.remove_actor(id)
 	player.reset(mission.extraction.position + Vector3.UP * 0.87)
 	arena.tick()
 	player.reset(Arena.CARMICK_SPAWNS[0])
 	arena.tick()
 	check(mission.extraction_ticks == 0, "leaving extraction resets the continuous hold")
 	player.reset(mission.extraction.position + Vector3.UP * 0.87)
+	mission.next_wave = arena.tick_number + rules.EXTRACTION_TICKS
 	for tick in rules.EXTRACTION_TICKS:
 		arena.tick()
-	check(mission.phase == rules.Phase.VICTORY, "holding extraction for five seconds wins the mission")
+	check(mission.phase == rules.Phase.VICTORY and arena.actors.size() == 1,
+		"holding extraction for five seconds wins the mission and stops the wave")
 	arena.free()
 
 	arena = Arena.new()
@@ -201,6 +217,7 @@ func _carmick_navigation() -> void:
 			break
 
 	arena.mission.phase = Arena.CarmickMission.Phase.EXTRACTION
+	arena.mission.next_wave = 100000
 	var curb_start := Vector3(-33.06, 2.37, 3.53)
 	var curb_top := Vector3(-33.06, 2.81, 6.13)
 	var routes := [
@@ -578,6 +595,7 @@ func _carmick_ranged() -> void:
 	arena.map_id = Arena.MapId.CARMICK
 	root.add_child(arena)
 	arena.mission.phase = Arena.CarmickMission.Phase.EXTRACTION
+	arena.mission.next_wave = 100000
 	var start := Vector3(-67, 2.37, 20)
 	arena.add_actor(-1, Arena.Kind.RANGED_AI, start)
 	arena.add_actor(1, Arena.Kind.PLAYER, start + Vector3.FORWARD * 8.0)

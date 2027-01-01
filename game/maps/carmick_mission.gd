@@ -51,11 +51,9 @@ func tick(players: Array[Vector3], now: int) -> bool:
 				if captured == CAPTURE_LIMIT:
 					active.clear()
 					phase = Phase.EXTRACTION
-					return false
-		_refill()
-		if now >= next_wave:
-			next_wave = now + WAVE_TICKS
-			return true
+					break
+		if phase == Phase.CAPTURE:
+			_refill()
 	elif phase == Phase.EXTRACTION:
 		if players.any(func(at: Vector3): return _in_extraction(at - extraction.global_position)):
 			extraction_ticks += 1
@@ -63,6 +61,9 @@ func tick(players: Array[Vector3], now: int) -> bool:
 				phase = Phase.VICTORY
 		else:
 			extraction_ticks = 0
+	if phase < Phase.VICTORY and now >= next_wave:
+		next_wave = now + WAVE_TICKS
+		return true
 	return false
 
 

@@ -48,7 +48,7 @@ Fort Carmick is a port of the Unity prototype's fort with grid markings and glas
 
 Players start at randomly chosen positions along the four edges of the map.
 
-Three capture points are active at a time. Hold a point for three seconds to capture it. Partial progress stays when you step out. After ten captures, enemy reinforcements stop and the rooftop extraction opens. Hold extraction for five seconds to win. Dying ends a solo run. In multiplayer, progress is shared and the last player's death ends the mission. The death view stays visible for three seconds before Game Over.
+Three capture points are active at a time. Hold a point for three seconds to capture it. Partial progress stays when you step out. After ten captures, the rooftop extraction opens. Hold extraction for five seconds to win. Enemy reinforcements continue until the mission ends. Dying ends a solo run. In multiplayer, progress is shared and the last player's death ends the mission. The death view stays visible for three seconds before Game Over.
 
 Edit [Carmick in Blender](art/carmick/carmick.blend) and export it as glTF Binary to `game/maps/carmick.glb`. Export the whole scene with **+Y Up** and keep the `-col` suffix on solid meshes so Godot creates their static collision during import. The Godot scene supplies lighting, and the arena supplies spawn points. [Godot collision import suffixes](https://docs.godotengine.org/en/4.8/tutorials/assets_pipeline/importing_3d_scenes/node_type_customization.html#create-collisions-col-convcol-colonly-convcolonly)
 
@@ -73,7 +73,7 @@ DHGP2_DARK_SOULS="/path/to/Dark Souls Prepare to Die Edition" "$GODOT_BIN" --pat
 
 Approach the church from the boar courtyard through the open gate, follow the covered side passage to the east yard, or climb from André’s workshop and cross the bridge. The church galleries are accessible from inside. The timber switchback in the east yard leads to the rooftop extraction.
 
-The mission follows Fort Carmick’s rules. Three of sixteen named sites are active at a time. Hold each for three seconds, capture ten, then hold the roof for five seconds. Two of the three spawners supply four melee enemies and two archers in the opening wave. Vacant slots at active spawners refill every minute until extraction opens. Each of the eight player starts has cartridges, shells, crossbow ammunition and a medkit.
+The mission follows Fort Carmick’s rules. Three of sixteen named sites are active at a time. Hold each for three seconds, capture ten, then hold the roof for five seconds. Two of the three spawners supply four melee enemies and two archers in the opening wave. Vacant slots at active spawners refill every minute through extraction. Each of the eight player starts has cartridges, shells, crossbow ammunition and a medkit.
 
 The server bakes navigation in memory from the same local collision used for client prediction. It keeps the triangles connected to the church nave by shared edges, so enemies target reachable floors instead of nearby isolated ledges. The bake allows extra clearance around the gatehouse pillar while keeping the narrow workshop stairs open.
 
