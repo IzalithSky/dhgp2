@@ -129,7 +129,7 @@ Use only installations you have permission to use for this purpose. Keep the gam
 
 ### Optional Dark Souls enemies
 
-When the game detects a supported Dark Souls Prepare to Die Edition installation, all arenas use the local Hollow archer and the armored Hollow Soldier with sword and shield. The game animates the two rigs from DHGP2’s movement and attack state. Use the same **Dark Souls PTDE folder** setting or `DHGP2_DARK_SOULS` override as for Undead Parish. The game checks the installation when you enter an arena.
+When the game detects a supported Dark Souls Prepare to Die Edition installation, all arenas use the local Hollow archer and the armored Hollow Soldier with a longsword. The game animates the two rigs from DHGP2’s movement and attack state. Use the same **Dark Souls PTDE folder** setting or `DHGP2_DARK_SOULS` override as for Undead Parish. The game checks the installation when you enter an arena.
 
 Each player sees the art available on their machine. Missing enemy data falls back to the Synty models or the built-in placeholders. A dedicated server only needs Dark Souls files to host Undead Parish.
 

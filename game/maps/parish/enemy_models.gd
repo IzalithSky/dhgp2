@@ -11,9 +11,9 @@ const BINDER_HASHES := {
 	SWORDSMAN: "4c67fa9233fcd63ac91515192e80b89bad4f08f22260455d01d6d7e65be316e1",
 	ARCHER_SKIN: "d439a648d10a71530f2d0d5dfc2960a23d8fb5e0f95a2d14a60568c8b92cf629",
 }
-# Keep body surfaces, then the archer's bow or the soldier's shield and sword.
+# Keep body surfaces, then the archer's bow or the soldier's longsword.
 const ARCHER_MATERIALS := [0, 1, 4]
-const SWORDSMAN_MATERIALS := [0, 1, 2, 3, 4, 6, 7]
+const SWORDSMAN_MATERIALS := [0, 1, 2, 3, 4, 7]
 const REFLECT_Z := Basis(Vector3.RIGHT, Vector3.UP, Vector3.FORWARD)
 
 var archive := Archive.new()

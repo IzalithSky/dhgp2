@@ -604,6 +604,7 @@ func _check_synty_weapons(game: Node) -> void:
 			break
 	check(game.view_weapon.attack_weapon == Arena.Attack.MELEE, "the active first-person weapon animates on attack")
 
+
 func _check_mob_models(game: Node) -> void:
 	var view: Node = game.session.view
 	var has_dark_souls := Arena.Parish.available()
@@ -618,6 +619,15 @@ func _check_mob_models(game: Node) -> void:
 			var model_name := "HollowArcher" if ranged else "HollowSwordsman"
 			check(mob is HollowArt and mob.has_node(model_name) and not hull.visible
 				and mob.ranged == ranged, "test arena uses the local %s" % model_name)
+			if mob is HollowArt and not ranged:
+				var mesh: ArrayMesh = mob.skeleton.get_node("Character").mesh
+				var sword := false
+				var shield := false
+				for surface in mesh.get_surface_count():
+					var bones: PackedInt32Array = mesh.surface_get_arrays(surface)[Mesh.ARRAY_BONES]
+					sword = sword or mob.skeleton.find_bone("R_weapon3") in bones
+					shield = shield or mob.skeleton.find_bone("L_shield") in bones
+				check(sword and not shield, "the Hollow Soldier carries a longsword without a shield")
 		elif has_synty:
 			check(mob != null and mob.player != null and not hull.visible and mob.ranged == ranged,
 				"test arena uses the Synty %s fallback" % asset)

@@ -22,17 +22,18 @@ func attach(model: Node3D, is_ranged: bool) -> void:
 	add_child(model)
 	skeleton = model.get_node("Skeleton3D") as Skeleton3D
 	for bone_name in ["Pelvis", "Spine1", "Head", "L Thigh", "R Thigh", "L Calf", "R Calf",
-			"L UpperArm", "R UpperArm", "L Forearm", "R Forearm", "L Hand", "R Hand",
-			"L ForeTwist", "R ForeTwist", "LCalfTwist", "RCalfTwist",
-			"bpw_00" if ranged else "L_shield"]:
+			"L UpperArm", "R UpperArm", "L Forearm", "R Forearm", "R Hand",
+			"L ForeTwist", "R ForeTwist", "LCalfTwist", "RCalfTwist"]:
 		var bone := skeleton.find_bone(bone_name)
 		joints[bone_name] = bone
 		rests[bone_name] = skeleton.get_bone_global_rest(bone).basis.orthonormalized()
 	hips = joints["Pelvis"]
 	pelvis_position = skeleton.get_bone_rest(hips).origin
 	if ranged:
-		joints["sword"] = skeleton.find_bone("sword")
-		rests["sword"] = skeleton.get_bone_global_rest(joints["sword"]).basis.orthonormalized()
+		for bone_name in ["bpw_00", "sword"]:
+			var bone := skeleton.find_bone(bone_name)
+			joints[bone_name] = bone
+			rests[bone_name] = skeleton.get_bone_global_rest(bone).basis.orthonormalized()
 		joints["bow_string"] = skeleton.find_bone("bow_string")
 		bow_string_position = skeleton.get_bone_rest(joints["bow_string"]).origin
 		right_arm_length = skeleton.get_bone_rest(joints["R Forearm"]).origin.length()
@@ -113,9 +114,8 @@ func _pose_sword(stride: float, step: float, elapsed: float) -> void:
 	_aim("R UpperArm", Vector3(-0.32 + swing * 0.85, -0.9 + swing * 0.65, 0.08 + step * 0.42 + swing))
 	_aim("R Forearm", Vector3(-0.25 + swing, -0.45, 1.0))
 	_pose_rotation("R Hand", Basis(Vector3.UP, swing * 1.1 - 0.25) * Basis(Vector3.RIGHT, 0.35 - swing * 0.4))
-	_aim("L UpperArm", Vector3(0.42, -1.0, 0.3))
-	_aim("L Forearm", Vector3(-0.75, -0.12, 0.65))
-	_pose_rotation("L_shield", Basis(Vector3.UP, 0.18) * Basis(Vector3.RIGHT, 1.35))
+	_aim("L UpperArm", Vector3(0.26, -1.0, 0.08 - step * 0.45 - swing * 0.32))
+	_aim("L Forearm", Vector3(0.10, -0.8, 0.34 - step * 0.52))
 
 
 func present_death(crouch: float, progress: float) -> void:
