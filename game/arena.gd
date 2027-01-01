@@ -23,8 +23,14 @@ const CARMICK_SPAWNS := [
 	Vector3(-67, 2.39, -19), Vector3(-67, 2.39, 40),
 	Vector3(25, 2.39, -19), Vector3(25, 2.39, 21),
 ]
-const DAMAGE := [0, 28, 6, 22, 32, 36]
-const MOB_DAMAGE := {Attack.REVOLVER: 50, Attack.SHOTGUN: 25, Attack.CROSSBOW: 100}
+const REVOLVER_DAMAGE := 28
+const REVOLVER_MOB_DAMAGE := 50
+const MOB_MELEE_DAMAGE := 22
+const DAMAGE := [0, REVOLVER_DAMAGE, 6, REVOLVER_DAMAGE, 32, 36]
+const MOB_DAMAGE := {
+	Attack.REVOLVER: REVOLVER_MOB_DAMAGE, Attack.SHOTGUN: 25,
+	Attack.MELEE: REVOLVER_MOB_DAMAGE, Attack.CROSSBOW: 100,
+}
 const AMMO_CAPACITY := [0, 6, 8, 0, 5, 0]
 const AMMO_TYPE := [Inventory.Ammo.NONE, Inventory.Ammo.CARTRIDGE, Inventory.Ammo.SHELL,
 	Inventory.Ammo.NONE, Inventory.Ammo.BALL, Inventory.Ammo.NONE]
@@ -63,6 +69,7 @@ const PROJECTILE_GRAVITY := Vector3(0, -9.81, 0)
 const PROJECTILE_DRAG := [0.0, 0.0015, 0.009, 0.0, 0.012, ARROW_DRAG]
 const PROJECTILE_SPEED := [0.0, REVOLVER_SPEED, SHOTGUN_SPEED, 0.0, CROSSBOW_SPEED, ARROW_SPEED]
 const MAX_HEALTH := 100
+const MOB_HEALTH := {Kind.MELEE_AI: 100, Kind.RANGED_AI: 50}
 const MEDKIT_HEAL := 25
 const MOB_STEP_HEIGHT := 0.55
 const RESPAWN_TICKS := 120
@@ -89,7 +96,7 @@ class Actor:
 	var newest := 0
 	var pending := {}
 	var missing_ticks := 0
-	var health := MAX_HEALTH
+	var health := 0
 	var damage_from := Vector3.ZERO
 	var damage_tick := -1
 	var respawn_at := 0
@@ -286,7 +293,7 @@ func _try_spawn(actor: Actor) -> bool:
 	if not _spawn_clear(actor.spawn, Motor.ACTOR_LAYER, [actor.motor.solid_body.get_rid()]):
 		return false
 	actor.motor.reset(actor.spawn)
-	actor.health = MAX_HEALTH
+	actor.health = MOB_HEALTH.get(actor.kind, MAX_HEALTH)
 	actor.damage_from = Vector3.ZERO
 	actor.damage_tick = -1
 	actor.motor.set_solid(true)
@@ -401,15 +408,26 @@ func _tick_mission() -> void:
 		if actor.kind == Kind.PLAYER and actor.health > 0:
 			players.append(actor.motor.global_position)
 	if mission.tick(players, tick_number):
-		_spawn_wave()
+		_spawn_wave(players)
 	if mission.phase >= CarmickMission.Phase.VICTORY:
 		projectiles.clear()
 		traces.clear()
 
 
-func _spawn_wave() -> void:
+func _spawn_wave(players: Array[Vector3]) -> void:
+	var spawners := mission.enemy_spawns.get_children()
+	var closest: Marker3D
+	var closest_distance := INF
+	for marker: Marker3D in spawners:
+		for player in players:
+			var distance := marker.global_position.distance_squared_to(player)
+			if distance < closest_distance:
+				closest = marker
+				closest_distance = distance
 	var slots_per_spawn := CarmickMission.MELEE_PER_SPAWN + CarmickMission.RANGED_PER_SPAWN
-	for marker: Marker3D in mission.enemy_spawns.get_children():
+	for marker: Marker3D in spawners:
+		if marker == closest:
+			continue
 		var center := to_local(marker.global_position)
 		var candidates: Array[Vector3] = [center]
 		for radius in [1.3, 2.7, 4.1]:
@@ -1308,7 +1326,9 @@ func _damage_hit(hit: Dictionary, weapon: int, attacker := 0, damage_from := Vec
 	if target.health <= 0:
 		return id
 	var damage: int = DAMAGE[weapon]
-	if target.kind != Kind.PLAYER:
+	if weapon == Attack.MELEE and actors.has(attacker) and actors[attacker].kind != Kind.PLAYER:
+		damage = MOB_MELEE_DAMAGE
+	elif target.kind != Kind.PLAYER:
 		damage = MOB_DAMAGE.get(weapon, damage)
 	target.health = maxi(0, target.health - damage)
 	target.damage_from = damage_from

@@ -23,6 +23,7 @@ class Clip:
 
 
 var mesh := ArrayMesh.new()
+var bone_names := PackedStringArray()
 var parents := PackedInt32Array()
 var clips: Dictionary[String, Clip] = {}
 var _data: PackedByteArray
@@ -56,9 +57,11 @@ func parse(path: String, sequences: Array) -> bool:
 	if bones < 1 or bones > 128 or not _fits(start, bones * 112):
 		return false
 	for bone in bones:
-		var parent := _data.decode_s32(start + 112 * bone + 32)
+		var header := start + 112 * bone
+		var parent := _data.decode_s32(header + 32)
 		if parent < -1 or parent >= bone:
 			return false
+		bone_names.append(_data.slice(header, header + 32).get_string_from_ascii())
 		parents.append(parent)
 	var count := _data.decode_s32(164)
 	var offset := _data.decode_s32(168)

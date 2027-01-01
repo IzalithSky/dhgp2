@@ -47,8 +47,8 @@ func _run() -> void:
 	var arena := session.arena
 	await _wait_for_navigation(arena.navigation_region)
 	session.set_physics_process(false)
-	check(arena.actors.size() == 10 and arena.pickups.size() == 32 and arena.actors[1].motor.grounded,
-		"nine enemies, three ammo types and a medkit at each of eight player starts")
+	check(arena.actors.size() == 7 and arena.pickups.size() == 32 and arena.actors[1].motor.grounded,
+		"six enemies, three ammo types and a medkit at each of eight player starts")
 	for id in arena.pickups:
 		var at: Vector3 = arena.pickups[id][0]
 		var in_reach := false
@@ -143,17 +143,21 @@ func _check_chase(arena: Arena, start: Vector3, goal: Vector3, label: String) ->
 		arena.tick()
 		if player.health < Arena.MAX_HEALTH:
 			break
-	check(player.health == Arena.MAX_HEALTH - Arena.DAMAGE[Arena.Attack.MELEE],
+	check(player.health == Arena.MAX_HEALTH - Arena.MOB_MELEE_DAMAGE,
 		"a chaser reaches %s and lands a melee hit" % label)
 	arena.remove_actor(-1)
 
 
 func _check_rampart_wave(arena: Arena) -> void:
-	# The full wave used to jam at the gatehouse pillar and the short
+	# The reinforcements used to jam at the gatehouse pillar and the short
 	# waypoints on the rising stair even when a lone chaser could pass.
+	for id in arena.actors.keys():
+		if id < 0:
+			arena.remove_actor(id)
 	var player := arena.actors[1]
 	var rampart: Vector3 = arena.mission.capture_points.get_node("Rampart").position
 	player.motor.reset(rampart + Vector3.UP * 0.9)
+	arena.mission.next_wave = arena.tick_number + 1
 	var arrived := {}
 	for tick in 1900:
 		player.health = Arena.MAX_HEALTH
@@ -162,9 +166,10 @@ func _check_rampart_wave(arena: Arena) -> void:
 			var actor := arena.actors[id]
 			if actor.kind == Arena.Kind.MELEE_AI and actor.motor.position.distance_to(player.motor.position) < 3.5:
 				arrived[id] = true
-		if arrived.size() == 6:
+		if arrived.size() == 4:
 			break
-	check(arrived.size() == 6, "all six chasers can reach the rampart (%d arrived)" % arrived.size())
+	check(not arena.actors.has(-1) and arrived.size() == 4,
+		"the four chasers from the farther spawners can reach the rampart (%d arrived)" % arrived.size())
 
 
 func _check_walks(motor: Motor) -> void:

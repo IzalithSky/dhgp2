@@ -360,7 +360,7 @@ func _run() -> void:
 	await frames(15)
 	fire = Arena.Attack.MELEE
 	await frames(26)
-	_health(server, first, second, second_id, 14)
+	_health(server, first, second, second_id, 8)
 	check(server.arena.next_effect == effect + 2 + Arena.PELLET_COUNT, "redundant command sends create each attack only once")
 
 	fire = Arena.Attack.REVOLVER
@@ -424,8 +424,8 @@ func _run() -> void:
 			return id < 0 and second.latest_rows[id][10] == Arena.Kind.MELEE_AI)
 		var ranged_ids := second.latest_rows.keys().filter(func(id: int):
 			return id < 0 and second.latest_rows[id][10] == Arena.Kind.RANGED_AI)
-		check(second.mission_state.get("points", {}).size() == 3 and melee_ids.size() == 6 and ranged_ids.size() == 3,
-			"Carmick's capture points, six melee mobs and three archers replicate to the joining client")
+		check(second.mission_state.get("points", {}).size() == 3 and melee_ids.size() == 4 and ranged_ids.size() == 2,
+			"Carmick's capture points, four melee mobs and two archers replicate to the joining client")
 		var has_melee_art := not OS.has_environment("DHGP2_PLACEHOLDERS") \
 			and ResourceLoader.exists("res://local_assets/synty/melee.scn", "PackedScene")
 		for id in melee_ids:
@@ -505,7 +505,7 @@ func _check_parish(server: Session, first: Session, second: Session) -> void:
 		for client in [first, second]:
 			check(client.arena.map_id == Arena.MapId.UNDEAD_PARISH and client.arena.has_node("UndeadParish/Masonry")
 				and client.mission_state.points.size() == 3 and client.latest_pickups.size() == 32
-				and client.latest_rows.size() == 11, "Parish collision, objectives, pickups and mobs replicate")
+				and client.latest_rows.size() == 8, "Parish collision, objectives, pickups and mobs replicate")
 		var arena := server.arena
 		for id in arena.actors.keys():
 			if id < 0:

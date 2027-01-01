@@ -102,7 +102,7 @@ func _carmick_mission() -> void:
 	arena.tick()
 	check(mission.capture_points.get_child_count() == 16
 		and mission.active.size() == rules.ACTIVE_POINTS, "Carmick starts three of the sixteen original capture points")
-	check(arena.actors.size() == 10, "Carmick's first wave contains nine enemies")
+	check(arena.actors.size() == 7, "Carmick's first wave contains six enemies")
 	for marker: Marker3D in mission.enemy_spawns.get_children():
 		var melee := 0
 		var ranged := 0
@@ -113,23 +113,29 @@ func _carmick_mission() -> void:
 				melee += 1
 			elif actor.kind == Arena.Kind.RANGED_AI:
 				ranged += 1
-		check(melee == 2 and ranged == 1, "%s produces two melee mobs and one archer (got %d and %d)" % [
-			marker.name, melee, ranged])
-	if not arena.actors.has_all([-1, -4, -9]) or mission.active.is_empty():
+		var enabled := marker.get_index() != 0
+		check(melee == (2 if enabled else 0) and ranged == (1 if enabled else 0),
+			"the opening wave skips the closest spawner (%s got %d melee and %d ranged)" % [marker.name, melee, ranged])
+	if not arena.actors.has_all([-4, -5, -9]) or mission.active.is_empty():
 		arena.free()
 		return
 	var enemy := arena.actors[-4]
 	var archer := arena.actors[-9]
-	var survivor := arena.actors[-1]
+	var survivor := arena.actors[-5]
 	var survivor_life := survivor.life
 	arena._eliminate(enemy)
 	arena._eliminate(archer)
+	# This teammate starts closer to spawner 1 than player 1 is to spawner 0.
+	arena.add_actor(2, Arena.Kind.PLAYER, Arena.CARMICK_SPAWNS[3])
 	arena.tick_number = mission.next_wave - 2
 	arena.tick()
 	check(enemy.health == 0 and archer.health == 0, "both Carmick enemies wait for the next wave")
 	arena.tick()
-	check(enemy.health > 0 and archer.health > 0 and arena.actors.size() == 10 and survivor.life == survivor_life,
-		"the next cycle replenishes vacant melee and ranged slots and keeps survivors")
+	check(enemy.health == 0
+		and archer.health == Arena.MOB_HEALTH[Arena.Kind.RANGED_AI]
+		and arena.actors.has_all([-1, -2, -3]) and survivor.life == survivor_life and survivor.health > 0,
+		"the next wave skips the spawner closest to either player, keeps survivors and refills active slots")
+	arena.remove_actor(2)
 	for id in arena.actors.keys():
 		if id < 0:
 			arena.remove_actor(id)
@@ -230,7 +236,7 @@ func _carmick_navigation() -> void:
 			arena.tick()
 			if route_target.health < Arena.MAX_HEALTH:
 				break
-		check(route_target.health == Arena.MAX_HEALTH - Arena.DAMAGE[Arena.Attack.MELEE]
+		check(route_target.health == Arena.MAX_HEALTH - Arena.MOB_MELEE_DAMAGE
 			and absf(mob.motor.position.y - route_target.motor.position.y) < Arena.MOB_STEP_HEIGHT,
 			"a Carmick chaser follows the player %s and lands a melee hit (mob %s, target %s, health %s)" % [
 				route[2], mob.motor.position, route_target.motor.position, route_target.health])
@@ -275,7 +281,7 @@ func _carmick_navigation() -> void:
 		arena.tick()
 	check(player.health == Arena.MAX_HEALTH, "a Carmick chaser waits for its melee windup")
 	arena.tick()
-	var hit := Arena.MAX_HEALTH - Arena.DAMAGE[Arena.Attack.MELEE]
+	var hit := Arena.MAX_HEALTH - Arena.MOB_MELEE_DAMAGE
 	check(player.health == hit and enemy.weapon == Arena.Attack.MELEE and arena.projectiles.is_empty(),
 		"a Carmick chaser deals melee damage at a 0.99 m diagonal hitbox gap")
 	for i in Arena.Mob.COOLDOWN_TICKS - 1:
@@ -1128,7 +1134,7 @@ func _combat() -> void:
 	await frames(2)
 	shooter.ready_at.fill(0)
 	world.attack(1, Arena.Attack.MELEE)
-	check(melee.health == 78, "player melee deals full damage to AI")
+	check(melee.health == 50, "player melee deals the same damage as the revolver to AI")
 	melee.next_attack = 0
 	ranged.next_attack = world.tick_number + 200
 	for i in Arena.Mob.WINDUP_TICKS:
@@ -1159,28 +1165,49 @@ func _combat() -> void:
 	await frames(2)
 	ranged.yaw = 0.0
 	world.attack(-2, Arena.Attack.MELEE)
-	check(melee.health == 56, "AI hit on another AI deals full damage")
+	check(melee.health == 28, "a mob swing against another mob deals the mob's melee damage")
+	world.remove_actor(-1)
+	shooter.motor.reset(Vector3(14, 0.87, 6))
+	shooter.yaw = PI
+	shooter.pitch = 0.0
+	ranged.motor.reset(ranged.spawn)
+	ranged.next_attack = world.tick_number + 200
+	await frames(2)
+	shooter.ready_at[Arena.Attack.REVOLVER] = 0
+	world.attack(1, Arena.Attack.REVOLVER)
+	for i in range(4):
+		world.tick()
+	check(ranged.health == 0, "one revolver bullet kills a full-health archer")
+	if ranged.health == 0:
+		world.tick_number = ranged.respawn_at - 1
+		world.tick()
+		check(ranged.health == Arena.MOB_HEALTH[Arena.Kind.RANGED_AI], "the archer respawns with its configured health")
 	world.queue_free()
 
 
 func _mob_damage() -> void:
 	var arena := Arena.new()
 	root.add_child(arena)
+	arena.add_actor(1, Arena.Kind.PLAYER, Vector3(14, 0.87, 6))
 	var cases := {
-		Arena.Attack.REVOLVER: 2,
-		Arena.Attack.SHOTGUN: 4,
-		Arena.Attack.CROSSBOW: 1,
+		Arena.Kind.MELEE_AI: {
+			Arena.Attack.REVOLVER: 2, Arena.Attack.SHOTGUN: 4, Arena.Attack.MELEE: 2, Arena.Attack.CROSSBOW: 1,
+		},
+		Arena.Kind.RANGED_AI: {
+			Arena.Attack.SHOTGUN: 2, Arena.Attack.MELEE: 1, Arena.Attack.CROSSBOW: 1,
+		},
 	}
 	var id := -1
-	for kind in [Arena.Kind.MELEE_AI, Arena.Kind.RANGED_AI]:
-		for weapon in cases:
+	for kind in cases:
+		for weapon in cases[kind]:
 			arena.add_actor(id, kind, Vector3(12 + id * 2, 0.87, 5))
 			var mob := arena.actors[id]
 			var hit := {"collider": mob.motor.solid_body, "position": mob.motor.position}
 			var pellets := Arena.PelletImpacts.new() if weapon == Arena.Attack.SHOTGUN else null
-			for index in cases[weapon]:
-				arena._impact(hit, weapon, 0, Vector3.BACK, pellets)
-				var lethal: bool = index + 1 == cases[weapon]
+			var hits_to_kill: int = cases[kind][weapon]
+			for index in hits_to_kill:
+				arena._impact(hit, weapon, 1, Vector3.BACK, pellets)
+				var lethal := index + 1 == hits_to_kill
 				check((mob.health == 0) == lethal and (not mob.death.is_empty()) == lethal,
 					"mob kind %d, weapon %d, hit %d has the expected outcome" % [kind, weapon, index + 1])
 			id -= 1

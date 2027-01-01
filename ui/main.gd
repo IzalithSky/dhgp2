@@ -1000,7 +1000,8 @@ func _process(delta: float) -> void:
 		camera.position = eye + Vector3.UP * motion.x
 		camera.rotation = aim + Vector3(motion.y, 0.0, motion.z)
 		weapon_camera.global_transform = camera.global_transform
-		view_weapon.global_transform = Transform3D(Basis.from_euler(aim), eye)
+		var weapon_origin := eye + Vector3.UP * session.view.step_camera_offset
+		view_weapon.global_transform = Transform3D(Basis.from_euler(aim), weapon_origin)
 		# Project the unshaken aim direction so flinching never shifts the shot.
 		var aim_point := eye + Arena.aim(yaw, pitch) * 90.0
 		hud_crosshair.position = camera.unproject_position(aim_point) - get_viewport().get_visible_rect().get_center()

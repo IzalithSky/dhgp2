@@ -5,6 +5,7 @@ DHGP2 starts with a Godot 4.8 technical test scene for CPM-style movement, basic
 | Document | What it covers |
 | --- | --- |
 | [Technical slice](docs/game-design.md) | Test map, movement, combat fixtures, and menus |
+| [Gameplay tuning](docs/gameplay-tuning.md) | Where to edit health, damage, speed, respawns, and supplies |
 | [Prototype roster](docs/prototype-roster.md) | Unity enemy and weapon archetypes for later development |
 | [Multiplayer](docs/multiplayer.md) | Server authority, Quake III–style networking, and verification |
 | [Source and licensing decisions](docs/source-decisions.md) | Upstream references, reuse options, and the proposed MIT license |
@@ -51,7 +52,7 @@ Three capture points are active at a time. Hold a point for three seconds to cap
 
 Edit [Carmick in Blender](art/carmick/carmick.blend) and export it as glTF Binary to `game/maps/carmick.glb`. Export the whole scene with **+Y Up** and keep the `-col` suffix on solid meshes so Godot creates their static collision during import. The Godot scene supplies lighting, and the arena supplies spawn points. [Godot collision import suffixes](https://docs.godotengine.org/en/4.8/tutorials/assets_pipeline/importing_3d_scenes/node_type_customization.html#create-collisions-col-convcol-colonly-convcolonly)
 
-Each of the three enemy spawners starts the mission with two melee skeletons and one archer. Every 60 seconds the spawners fill slots vacated by killed mobs. The server routes mobs toward the nearest living player across a baked navmesh at up to 320 u/s.
+The opening wave and each 60-second reinforcement wave activate two of the three enemy spawners. The spawner closest to any living player sits out that wave. Each active spawner fills vacant slots for two melee skeletons and one archer. The server routes mobs toward the nearest living player across a baked navmesh at up to 320 u/s.
 
 The crowd director grants one path query per tick. Followers brake to leave a 0.6 m gap in a stopped queue. When two groups approach an empty passage from opposite ends, the closer group enters first. The other group moves aside until the exit clears. If mobs jam, the director gives one mob right of way. A stalled leader gives up its turn.
 
@@ -72,7 +73,7 @@ DHGP2_DARK_SOULS="/path/to/Dark Souls Prepare to Die Edition" "$GODOT_BIN" --pat
 
 Approach the church from the boar courtyard through the open gate, follow the covered side passage to the east yard, or climb from André’s workshop and cross the bridge. The church galleries are accessible from inside. The timber switchback in the east yard leads to the rooftop extraction.
 
-The mission follows Fort Carmick’s rules. Three of sixteen named sites are active at a time. Hold each for three seconds, capture ten, then hold the roof for five seconds. Three spawners supply six melee enemies and three archers. Vacant slots refill every minute until extraction opens. Each of the eight player starts has cartridges, shells, crossbow ammunition and a medkit.
+The mission follows Fort Carmick’s rules. Three of sixteen named sites are active at a time. Hold each for three seconds, capture ten, then hold the roof for five seconds. Two of the three spawners supply four melee enemies and two archers in the opening wave. Vacant slots at active spawners refill every minute until extraction opens. Each of the eight player starts has cartridges, shells, crossbow ammunition and a medkit.
 
 The server bakes navigation in memory from the same local collision used for client prediction. It keeps the triangles connected to the church nave by shared edges, so enemies target reachable floors instead of nearby isolated ledges. The bake allows extra clearance around the gatehouse pillar while keeping the narrow workshop stairs open.
 

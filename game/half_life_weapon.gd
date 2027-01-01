@@ -15,6 +15,7 @@ var elapsed := 0.0
 var rate := 1.0
 var reloading := false
 var swing := 0
+var shell_bone := -1
 var effect := AudioStreamPlayer.new()
 
 
@@ -22,6 +23,8 @@ func _init(assets: HalfLife, weapon: int) -> void:
 	pack = assets
 	slot = weapon
 	model = pack.view_model(slot)
+	if slot == 2:
+		shell_bone = model.bone_names.find("shell")
 	basis = Model.AXES.scaled(Vector3.ONE * 0.03)
 	var skin := Skin.new()
 	for i in model.parents.size():
@@ -69,7 +72,7 @@ func reload_weapon(seconds: float, label: String, offset: float) -> void:
 	reloading = true
 	rate = model.clips[sequence].duration() / seconds
 	elapsed = offset * rate
-	model.clips[sequence].apply(self, elapsed)
+	_apply_pose()
 	if slot == 2 and label != "start_reload":
 		_sound("scock1" if label == "pump" else "reload1")
 
@@ -89,7 +92,7 @@ func _play(label: String) -> void:
 	rate = 1.0
 	elapsed = 0.0
 	sequence = label
-	model.clips[sequence].apply(self, 0.0)
+	_apply_pose()
 
 
 func _process(delta: float) -> void:
@@ -110,7 +113,15 @@ func _process(delta: float) -> void:
 		sequence = _idle_name()
 	elif sequence.begins_with("idle") and sequence != _idle_name():
 		idle()
+	_apply_pose()
+
+
+func _apply_pose() -> void:
 	model.clips[sequence].apply(self, elapsed)
+	# The shotgun parks the loose shell at the eye outside the insertion clip.
+	# Collapse its skinned triangles until the next insertion.
+	if shell_bone >= 0 and sequence != "reload":
+		set_bone_pose_scale(shell_bone, Vector3.ZERO)
 
 
 func _sound(stem: String) -> void:

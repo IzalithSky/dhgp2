@@ -376,6 +376,7 @@ func _check_carmick_stairs(game: Node, player: Arena.Motor, key: Key, end: Vecto
 	var grounded := true
 	var min_speed := speed
 	var camera_lag := 0.0
+	var weapon_offset := 0.0
 	_send_key(key, true)
 	for i in range(240):
 		await physics_frame
@@ -383,6 +384,7 @@ func _check_carmick_stairs(game: Node, player: Arena.Motor, key: Key, end: Vecto
 		if direction * (player.position.z - start_z) > 0.85:
 			min_speed = minf(min_speed, direction * player.velocity.z)
 		camera_lag = maxf(camera_lag, -direction * game.session.view.step_camera_offset)
+		weapon_offset = maxf(weapon_offset, absf(game.view_weapon.position.y))
 		if direction * (player.position.z - end.x) >= 0.0:
 			break
 	_send_key(key, false)
@@ -391,6 +393,7 @@ func _check_carmick_stairs(game: Node, player: Arena.Motor, key: Key, end: Vecto
 		and grounded and min_speed > speed * 0.95,
 		"Carmick stair %s stays grounded at pace (slowest %.2f m/s)" % [route, min_speed])
 	check(camera_lag > 0.10, "the camera smooths Carmick stair %s" % route)
+	check(weapon_offset < 0.04, "the hands share stair smoothing during %s (offset %.3f m)" % [route, weapon_offset])
 
 
 func _check_carmick_bridges(arena: Arena, player: Arena.Motor) -> void:
@@ -496,6 +499,10 @@ func _check_half_life(game: Node) -> void:
 
 func _check_half_life_shotgun(game: Node, gun: Node, pack: HalfLife) -> void:
 	check(game.hud_status.text.contains("Shotgun   8 / 8"), "the shotgun HUD starts at eight shells")
+	var shell_bone: int = gun.shell_bone
+	check(shell_bone >= 0, "the stock shotgun exposes a reload shell bone")
+	if shell_bone >= 0:
+		check(gun.get_bone_pose_scale(shell_bone).is_zero_approx(), "idle hides the shotgun shell parked by the camera")
 	var fired := []
 	var listen := func(node: Node):
 		if node is AudioStreamPlayer:
@@ -514,6 +521,8 @@ func _check_half_life_shotgun(game: Node, gun: Node, pack: HalfLife) -> void:
 		await frames(5)
 		await process_frame
 		check(gun.sequence == "shoot", "the confirmed shotgun volley uses the single-shot animation")
+		if shell_bone >= 0:
+			check(gun.get_bone_pose_scale(shell_bone).is_zero_approx(), "firing keeps the loose shell hidden")
 		await frames(Arena.ATTACK_TICKS[Arena.Attack.SHOTGUN])
 	audio.child_entered_tree.disconnect(listen)
 	var single := pack.sound("weapons/sbarrel1")
@@ -541,6 +550,8 @@ func _check_half_life_shotgun(game: Node, gun: Node, pack: HalfLife) -> void:
 			and game.hud_status.text.contains("Shotgun   %d / 8" % loaded)
 			and Inventory.count(game.session.local_inventory(), inventory) == reserve - (loaded - 6),
 			"each visible shell insertion starts with the matching loaded and reserve counts")
+		if shell_bone >= 0:
+			check(gun.get_bone_pose_scale(shell_bone).is_equal_approx(Vector3.ONE), "insertion shows the shell in the hand")
 		deadline = game.view_weapon.reload_deadline
 	for i in range(55):
 		await physics_frame
@@ -549,6 +560,8 @@ func _check_half_life_shotgun(game: Node, gun: Node, pack: HalfLife) -> void:
 	check(gun.sequence == "pump" and game.hud_status.text.contains("Shotgun   8 / 8")
 		and Inventory.count(game.session.local_inventory(), inventory) == reserve - 2,
 		"only the final insertion pumps the shotgun and the HUD shows both transferred shells")
+	if shell_bone >= 0:
+		check(gun.get_bone_pose_scale(shell_bone).is_zero_approx(), "the pump hides the inserted shell")
 	await frames(Arena.SHOTGUN_RELOAD_TICKS[Arena.ShotgunReload.PUMP] + 6)
 	check(not game.view_weapon.reloading and gun.sequence == "sm_idle", "the shotgun returns to idle after pumping")
 
