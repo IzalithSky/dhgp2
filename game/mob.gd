@@ -2,8 +2,10 @@ extends RefCounted
 
 const Motor = preload("res://game/motor.gd")
 const ATTACK_GAP := 1.0
-const WINDUP_TICKS := 18
-const COOLDOWN_TICKS := 48
+const CHASE_SPEED := 4.5
+# 30 fps longsword swing. Contact at frame 27, recovery ends at frame 74.
+const WINDUP_TICKS := 54
+const COOLDOWN_TICKS := 94
 const CORNER_RADIUS := 0.22
 const REPATH_TICKS := 15
 const PROGRESS_TICKS := 45
@@ -81,7 +83,7 @@ func chase(map: RID, at: Vector3, goal: Vector3, now: int, take_path_turn: Calla
 		return Vector3.ZERO
 	var offset := Motor.horizontal(path[corner] - at)
 	# Ground friction needs more room to brake as the movement speed increases.
-	var slow_radius := Motor.SPRINT_SPEED / Motor.GROUND_FRICTION
+	var slow_radius := CHASE_SPEED / Motor.GROUND_FRICTION
 	var direction := offset.normalized()
 	var distance := offset.length()
 	# Triangulation adds points even along straight stretches. Brake for the turn.

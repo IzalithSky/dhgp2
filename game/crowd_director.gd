@@ -8,8 +8,8 @@ const PROGRESS_DISTANCE := 0.25
 const BLOCK_DISTANCE := 0.4
 const YIELD_DISTANCE := 2.4
 const FOLLOW_GAP := 0.6
-# Allow for a sprint between checks, braking, and room for exiting traffic.
-const APPROACH_DISTANCE := Motor.SPRINT_SPEED * (CHECK_TICKS * Motor.DT + 1.0 / Motor.GROUND_FRICTION) \
+# Allow for chasing between checks, braking, and room for exiting traffic.
+const APPROACH_DISTANCE := Mob.CHASE_SPEED * (CHECK_TICKS * Motor.DT + 1.0 / Motor.GROUND_FRICTION) \
 	+ Motor.BODY_WIDTH + FOLLOW_GAP
 const FLOW_ALIGNMENT := 0.5
 

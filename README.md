@@ -32,7 +32,7 @@ In the arena, use WASD and the mouse to move and look. Hold Shift to sprint, Spa
 
 Open the inventory with Tab. Every item uses the same grid, and the held weapon has a gold outline. The crowbar uses 4 × 1 cells, the revolver 3 × 1, the shotgun 4 × 2, and the crossbow 4 × 3. Use number keys or double-click a weapon to equip it in place. Click an item and then its destination, or drag it to move it.
 
-Right-click an item to drop it. Aim at a weapon, ammo box, or medkit and press F to pick it up. Guns keep their loaded rounds and equip automatically if your hands are empty. Ammo stacks by type and medkits stack up to five per cell. Press V to spend one medkit and restore up to 25 HP. At full health, V leaves the medkit in your inventory. With Half-Life enabled and installed, a successful heal plays its medkit sound. The Test Arena has supplies ahead of spawn and near the combat lane.
+Right-click an item to drop it. Dropped items tumble, collide with the map and settle where they land. Aim at a weapon, ammo box, or medkit and press F to pick it up. Guns keep their loaded rounds and equip automatically if your hands are empty. Ammo stacks by type and medkits stack up to five per cell. Press V to spend one medkit and restore up to 25 HP. At full health, V leaves the medkit in your inventory. With Half-Life enabled and installed, a successful heal plays its medkit sound. The Test Arena has supplies ahead of spawn and near the combat lane.
 
 Escape opens or closes the game menu during play, goes back or cancels in submenus, and exits from the main menu. The game menu and its submenus pause Singleplayer. Multiplayer continues while the menus are open. Settings also saves separate jump and landing camera strengths. Set either to 0% to disable its effect. Key Bindings saves two slots per action and accepts mouse buttons and scroll. During binding capture, Escape cancels and Backspace clears the selected slot.
 
@@ -52,11 +52,11 @@ Three capture points are active at a time. Hold a point for three seconds to cap
 
 Edit [Carmick in Blender](art/carmick/carmick.blend) and export it as glTF Binary to `game/maps/carmick.glb`. Export the whole scene with **+Y Up** and keep the `-col` suffix on solid meshes so Godot creates their static collision during import. The Godot scene supplies lighting, and the arena supplies spawn points. [Godot collision import suffixes](https://docs.godotengine.org/en/4.8/tutorials/assets_pipeline/importing_3d_scenes/node_type_customization.html#create-collisions-col-convcol-colonly-convcolonly)
 
-The opening wave and each 60-second reinforcement wave activate two of the three enemy spawners. The spawner closest to any living player sits out that wave. Each active spawner fills vacant slots for two melee skeletons and one archer. The server routes mobs toward the nearest living player across a baked navmesh at up to 320 u/s.
+The opening wave and each 60-second reinforcement wave activate two of the three enemy spawners. The spawner closest to any living player sits out that wave. Each active spawner fills vacant slots for two melee skeletons and one archer. The server routes mobs toward the nearest living player across a baked navmesh at up to 150 u/s.
 
 The crowd director grants one path query per tick. Followers brake to leave a 0.6 m gap in a stopped queue. When two groups approach an empty passage from opposite ends, the closer group enters first. The other group moves aside until the exit clears. If mobs jam, the director gives one mob right of way. A stalled leader gives up its turn.
 
-Melee mobs seek separate attack positions around the player. They wind up for 0.3 seconds when the hitbox gap is at most 1 m and the swing can reach the target. Archers draw for one second within 20 m and release only if the arrow’s path stays clear. They sidestep around other mobs, try to keep 5 m from the target, and move through contested exits before stopping to shoot. Switching targets restarts either attack’s windup.
+Melee mobs seek separate attack positions around the player. They wind up for 0.9 seconds when the hitbox gap is at most 1 m and the swing can reach the target. Archers draw for 1.7 seconds within 20 m and release only if the arrow’s path stays clear. They sidestep around other mobs, try to keep 5 m from the target, and move through contested exits before stopping to shoot. Switching targets restarts either attack’s windup.
 
 For debugging, run `DHGP2_DEBUG_MOBS=1 "$GODOT_BIN" --path .` to see translucent mob hitboxes through walls in a debug build. The overlay is local to the game instance.
 
@@ -117,19 +117,19 @@ To verify an installation, run `"$GODOT_BIN" --headless --path . --script res://
 
 ### Local Half-Life weapons
 
-**Settings → Use Half-Life weapons and ammo when installed** is on by default. Apply changes from the main menu or during play. Use **Settings → Half-Life folder → Browse** to select the game directory or its `valve/` subdirectory, then click **Apply**. Clear the folder field to detect local Steam installs automatically. With the field blank, `DHGP2_HALF_LIFE` can specify an install before launching.
+**Settings → Use Half-Life weapons, ammo and HUD when installed** is on by default. Apply changes from the main menu or during play. Use **Settings → Half-Life folder → Browse** to select the game directory or its `valve/` subdirectory, then click **Apply**. Clear the folder field to detect local Steam installs automatically. With the field blank, `DHGP2_HALF_LIFE` can specify an install before launching.
 
 ```sh
 DHGP2_HALF_LIFE="/path/to/Half-Life" "$GODOT_BIN" --path .
 ```
 
-The client reads the .357, shotgun, crowbar and crossbow models, animations, sound effects, dropped weapons, ammo boxes, medkit and crossbow bolt into memory. The inventory uses the local weapon selection and ammo pickup sprites when available. Missing files fall back to the bundled art or sounds. The setting leaves the server's timing, inventory, projectile types and damage unchanged. The Half-Life crossbow displays a bolt in flight. The bundled crossbow displays a ball. Both use the same collision sweep. Right-click still zooms. The dedicated server needs no Half-Life files.
+The client reads the .357, shotgun, crowbar and crossbow models, animations, sound effects, dropped weapons, ammo boxes, medkit and crossbow bolt into memory. The inventory uses the local weapon selection and ammo pickup sprites when available. The HUD uses the local health cross, digits and ammo icons to display health, loaded rounds and reserves. Missing files fall back to the bundled art or sounds. The setting leaves the server's timing, inventory, projectile types and damage unchanged. The Half-Life crossbow displays a bolt in flight. The bundled crossbow displays a ball. Both use the same collision sweep. Right-click still zooms. The dedicated server needs no Half-Life files.
 
 Use only installations you have permission to use for this purpose. Keep the game data external to the checkout and exports. See [local asset sources](docs/source-decisions.md#local-half-life-weapons).
 
 ### Optional Dark Souls enemies
 
-When the game detects a supported Dark Souls Prepare to Die Edition installation, all arenas use the local Hollow archer and the armored Hollow Soldier with a longsword. The game animates the two rigs from DHGP2’s movement and attack state. Use the same **Dark Souls PTDE folder** setting or `DHGP2_DARK_SOULS` override as for Undead Parish. The game checks the installation when you enter an arena.
+When the game detects a supported Dark Souls Prepare to Die Edition installation, all arenas use the local Hollow archer and the armored Hollow Soldier with a longsword. The game plays their original idle, walk, run and attack animations from the local archives. The sword swing and bow release line up with the server’s attack ticks. Mobs become ragdolls on death. Use the same **Dark Souls PTDE folder** setting or `DHGP2_DARK_SOULS` override as for Undead Parish. The game checks the installation when you enter an arena.
 
 Each player sees the art available on their machine. Missing enemy data falls back to the Synty models or the built-in placeholders. A dedicated server only needs Dark Souls files to host Undead Parish.
 

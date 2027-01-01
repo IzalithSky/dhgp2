@@ -123,16 +123,18 @@ func inventory_icon(item: int, equipped: bool) -> Texture2D:
 		var weapon := Inventory.weapon_type(item)
 		var icon: Vector3i = WEAPON_ICONS[weapon] if weapon else AMMO_ICONS[item]
 		var atlas_id := icon.x + (3 if weapon and equipped else 0)
-		if not hud_atlases.has(atlas_id):
-			hud_atlases[atlas_id] = _hud_atlas(atlas_id)
-		var atlas := hud_atlases[atlas_id]
 		var extent := Vector2i(170, 45) if weapon else Vector2i(24, 24)
-		var region := Rect2i(Vector2i(icon.y, icon.z), extent)
-		var texture: Texture2D
-		if atlas and Rect2i(Vector2i.ZERO, atlas.get_size()).encloses(region):
-			texture = ImageTexture.create_from_image(atlas.get_region(region))
-		hud_icons[key] = texture
+		hud_icons[key] = hud_texture(atlas_id, Rect2i(Vector2i(icon.y, icon.z), extent))
 	return hud_icons[key]
+
+
+func hud_texture(atlas_id: int, region: Rect2i) -> Texture2D:
+	if not hud_atlases.has(atlas_id):
+		hud_atlases[atlas_id] = _hud_atlas(atlas_id)
+	var atlas := hud_atlases[atlas_id]
+	if atlas and Rect2i(Vector2i.ZERO, atlas.get_size()).encloses(region):
+		return ImageTexture.create_from_image(atlas.get_region(region))
+	return null
 
 
 func _hud_atlas(id: int) -> Image:

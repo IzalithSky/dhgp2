@@ -31,7 +31,8 @@ func _run() -> void:
 	motor.free()
 	_command_stream()
 	await _actor_collisions_and_spawn()
-	_spawn_presentation()
+	await _spawn_presentation()
+	_native_attacks()
 	_camera_effects()
 	await _combat()
 	_mob_damage()
@@ -249,12 +250,14 @@ func _carmick_navigation() -> void:
 		arena.add_actor(1, Arena.Kind.PLAYER, route[1])
 		var mob := arena.actors[-1]
 		var route_target := arena.actors[1]
-		for i in route[3]:
+		# The original route budgets were measured at player sprint speed.
+		var chase_ticks := ceili(route[3] * Motor.SPRINT_SPEED / Arena.Mob.CHASE_SPEED) + Arena.Mob.WINDUP_TICKS
+		for i in chase_ticks:
 			arena.tick()
 			if route_target.health < Arena.MAX_HEALTH:
 				break
 		check(route_target.health == Arena.MAX_HEALTH - Arena.MOB_MELEE_DAMAGE
-			and absf(mob.motor.position.y - route_target.motor.position.y) < Arena.MOB_STEP_HEIGHT,
+			and absf(mob.motor.position.y - route_target.motor.position.y) < Arena.Mob.ATTACK_GAP,
 			"a Carmick chaser follows the player %s and lands a melee hit (mob %s, target %s, health %s)" % [
 				route[2], mob.motor.position, route_target.motor.position, route_target.health])
 		arena.remove_actor(1)
@@ -280,8 +283,8 @@ func _carmick_navigation() -> void:
 	for i in 30:
 		arena.tick()
 		chase_speed = maxf(chase_speed, Motor.horizontal(enemy.motor.velocity).length())
-	check(absf(chase_speed - Motor.SPRINT_SPEED) < 0.02 and enemy.motor.position.z > start.z + 2.0,
-		"a wounded Carmick chaser pursues a player behind it at the original sprint speed")
+	check(absf(chase_speed - Arena.Mob.CHASE_SPEED) < 0.02 and enemy.motor.position.z > start.z + Arena.Mob.CHASE_SPEED * 0.35,
+		"a wounded Carmick chaser pursues a player behind it at the mob chase speed")
 
 	for direction in [Vector3.FORWARD, Vector3(1.0, 0.0, -1.0).normalized()]:
 		var hull_spacing := Motor.BODY_WIDTH * (absf(direction.x) + absf(direction.z))
@@ -614,7 +617,8 @@ func _carmick_ranged() -> void:
 	var map := region.get_navigation_map()
 	for i in 90:
 		await physics_frame
-		if NavigationServer3D.map_get_closest_point_owner(map, start) == region.get_rid():
+		if NavigationServer3D.map_get_iteration_id(map) > 0 \
+				and NavigationServer3D.map_get_closest_point_owner(map, start) == region.get_rid():
 			break
 
 	var eye := archer.motor.eye_position()
@@ -637,7 +641,7 @@ func _carmick_ranged() -> void:
 		arena.tick()
 	check(archer.shot_tick < 0 and arena.projectiles.is_empty(), "the bow cannot release early")
 	arena.tick()
-	check(archer.shot_tick == arena.tick_number, "the archer releases after one second of drawing")
+	check(archer.shot_tick == arena.tick_number, "the archer releases on the bow release frame")
 	var fired_at := archer.shot_tick
 	for i in 30:
 		arena.tick()
@@ -987,11 +991,13 @@ func _actor_collisions_and_spawn() -> void:
 
 
 func _spawn_presentation() -> void:
+	var arena := Arena.new()
+	root.add_child(arena)
 	var view := View.new()
 	root.add_child(view)
 	view.set_process(false)
 	var roster := {2: Arena.Kind.PLAYER, -1: Arena.Kind.MELEE_AI}
-	var old := Vector3(5, 0.85, 5)
+	var old := Vector3(14, 0.85, 6)
 	var spawn := Vector3(-7, 0.85, -5)
 	var death := [[old, Vector3.ZERO, Vector3.UP, 0], 0.0, 0.0, 0, Arena.Attack.REVOLVER, 1, -1,
 		[28, 0.0, 0.0], Vector3.ZERO, 28, Arena.Kind.MELEE_AI, -1, {}, 0, Arena.Attack.NONE]
@@ -1009,13 +1015,50 @@ func _spawn_presentation() -> void:
 	check(view.actors[2].visible and view.actors[2].position.is_equal_approx(old) and view.actors[-1].visible,
 		"both the old pose and the corpse stay visible until respawn")
 	var body: Node3D = view.mobs.get(-1, view.actors[-1].get_node("Hull"))
-	check(body.rotation.x > 1.4 and not view.weapons[-1].visible, "a dead mob settles into a fallen pose")
+	var ragdoll := view.ragdolls[-1]
+	check(ragdoll.bodies.size() == (10 if view.mobs.has(-1) else 1) and not view.weapons[-1].visible,
+		"the first death snapshot starts a physical corpse without a held player weapon")
+	var torso := ragdoll.bodies.values()[0] as RigidBody3D
+	await frames(70)
+	view._process(0.0)
+	check(torso.collision_layer == 0 and torso.position.y > 0.0 and torso.position.y < 0.55
+		and torso.position.z > old.z, "the corpse falls away from the killer and rests on world collision")
 	view.clock = 63.0
 	view._process(0.0)
 	for id in roster:
 		check(view.actors[id].visible and view.actors[id].position.is_equal_approx(spawn),
 			"respawned actor appears directly at the new lifetime position")
-	check(is_zero_approx(body.rotation.x), "respawn restores the upright mob pose")
+	check(view.ragdolls.is_empty() and is_zero_approx(body.rotation.x), "respawn restores the upright mob pose")
+	view.free()
+	arena.free()
+
+
+func _native_attacks() -> void:
+	var view := View.new()
+	root.add_child(view)
+	if view.enemy_models:
+		for ranged in [false, true]:
+			var mob := view._mob_art(view, ranged) as View.HollowArt
+			check(mob != null, "verified local enemy clips load")
+			if not mob:
+				continue
+			var windup := Arena.BOW_WINDUP_TICKS if ranged else Arena.Mob.WINDUP_TICKS
+			var recovery := Arena.RANGED_COOLDOWN_TICKS if ranged else Arena.Mob.COOLDOWN_TICKS
+			for clip in [&"idle", &"walk", &"run", &"attack"]:
+				check(mob.player.has_animation(clip), "the local rig has its %s clip" % clip)
+			mob.present(0.0, 0.0, 0.0, 1, -1, 0.0, 0.5)
+			check(mob.player.current_animation == &"attack"
+				and is_equal_approx(mob.player.current_animation_position, windup * Motor.DT * 0.5),
+				"the windup seeks straight to the replicated frame")
+			mob.present(0.02, Arena.Mob.CHASE_SPEED, 0.0, 1, -1, 1.0, -1.0)
+			check(mob.player.current_animation == &"run", "cancelling an attack resumes locomotion")
+			mob.present(0.0, 0.0, 0.0, 1, 10, 10.0, -1.0)
+			check(is_equal_approx(mob.player.current_animation_position, windup * Motor.DT)
+				and is_equal_approx(mob.player.current_animation_length, (windup + recovery) * Motor.DT),
+				"attack contact and recovery match the simulation")
+			if ranged:
+				check(mob.skeleton.get_bone_pose_scale(mob.joints["sword"]).x < 0.01,
+					"the nocked arrow disappears on release")
 	view.free()
 
 
@@ -1172,7 +1215,7 @@ func _combat() -> void:
 	for i in Arena.BOW_WINDUP_TICKS:
 		world.tick()
 	check(ranged.shot_tick < 0 and ranged.nav.windup_until == world.tick_number + 1,
-		"the test arena archer draws for a full second")
+		"the test arena archer waits for the full draw")
 	var heard_arrow := false
 	for i in range(25):
 		world.tick()
@@ -1287,6 +1330,14 @@ func _weapon_inventory() -> void:
 	arena._inventory_action(actor, gun.z, Inventory.DROP)
 	check(actor.weapon == Arena.Attack.NONE and actor.reload_until == 0 and arena.pickups.size() == 1
 		and arena.pickups[dropped][2] == 3, "dropping the gun cancels its reload and preserves its load once")
+	var released: Vector3 = arena.pickups[dropped][0]
+	var rotation: Quaternion = arena.pickups[dropped][3]
+	await frames(45)
+	arena.tick()
+	var landed: Vector3 = arena.pickups[dropped][0]
+	check(landed.y > 0.0 and landed.y < 0.2 and released.y - landed.y > 0.5
+		and not rotation.is_equal_approx(arena.pickups[dropped][3]),
+		"a dropped weapon tumbles under gravity and lands on the map")
 	var before := arena.next_effect
 	arena.attack(1, shotgun)
 	check(actor.weapon == Arena.Attack.NONE and arena.next_effect == before,
@@ -1296,6 +1347,7 @@ func _weapon_inventory() -> void:
 	actor.pitch = asin(direction.y)
 	actor.yaw = atan2(-direction.x, -direction.z)
 	arena._collect_item(1, actor)
+	check(not arena.dropped_bodies.has(dropped), "collecting a dropped weapon removes its physics body")
 	slot = Inventory.weapon_slot(items, shotgun)
 	check(slot >= 0 and items[slot].y == 3 and items[slot].z != gun.z
 		and actor.weapon == Arena.Attack.REVOLVER, "a retrieved gun keeps its load and receives a fresh ID in storage")

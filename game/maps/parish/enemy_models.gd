@@ -3,6 +3,7 @@ extends RefCounted
 
 const Archive = preload("res://game/maps/parish/archive.gd")
 const Flver = preload("res://game/maps/parish/flver.gd")
+const Motion = preload("res://game/maps/parish/havok_motion.gd")
 const ARCHER := "c2500"
 const SWORDSMAN := "c2550"
 const ARCHER_SKIN := "c2509"
@@ -46,6 +47,16 @@ func _load_model(ranged: bool) -> PackedScene:
 	root.add_child(skeleton)
 	skeleton.owner = root
 	skeleton.reset_bone_poses()
+	var clips := Motion.new().load_clips(archive, ARCHER if ranged else SWORDSMAN, skeleton)
+	if not clips:
+		root.free()
+		return null
+	var player := AnimationPlayer.new()
+	player.name = "AnimationPlayer"
+	player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+	player.add_animation_library(&"", clips)
+	root.add_child(player)
+	player.owner = root
 	var model := MeshInstance3D.new()
 	model.name = "Character"
 	model.mesh = _mesh(f, texture_packs, ARCHER_MATERIALS if ranged else SWORDSMAN_MATERIALS)

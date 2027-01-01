@@ -44,6 +44,8 @@ const SHOTGUN_RELOAD_TICKS := [0, 60, 30, 46]
 const PICKUP_REACH := 3.0
 const PICKUP_AIM := 0.89
 const PICKUP_HEIGHT := 0.10
+const DROP_LAYER := 4
+const BOX_SIZE := Vector3(0.42, 0.19, 0.26)
 const MAX_PICKUPS := 256
 const PELLET_COUNT := 6
 const PELLET_ANGLE := deg_to_rad(2.2)
@@ -60,10 +62,11 @@ const ARROW_CLEARANCE_MARGIN := 0.01
 const FIXTURE_AGGRO_RANGE := 17.0
 const RANGED_ATTACK_RANGE := 20.0
 const BOW_STANDOFF := 5.0
-const BOW_WINDUP_TICKS := 60
+# 30 fps bow shot. Release at frame 51, recovery ends at frame 80.
+const BOW_WINDUP_TICKS := 102
 const MELEE_SLOTS := 8
 const MELEE_SLOT_RADIUS := 1.4
-const RANGED_COOLDOWN_TICKS := 82
+const RANGED_COOLDOWN_TICKS := 58
 const MELEE_TRACE_LENGTH := 2.05
 const PROJECTILE_GRAVITY := Vector3(0, -9.81, 0)
 const PROJECTILE_DRAG := [0.0, 0.0015, 0.009, 0.0, 0.012, ARROW_DRAG]
@@ -147,6 +150,7 @@ class Projectile:
 var actors: Dictionary[int, Actor] = {}
 var projectiles: Dictionary[int, Projectile] = {}
 var pickups: Dictionary[int, Array] = {}
+var dropped_bodies: Dictionary[int, RigidBody3D] = {}
 var next_pickup := 1
 var supplies_placed := false
 var traces := {}
@@ -357,6 +361,7 @@ func submit(id: int, batch: PackedFloat32Array) -> void:
 
 func tick() -> void:
 	tick_number += 1
+	_sync_drops()
 	if not supplies_placed:
 		supplies_placed = true
 		_place_supplies()
@@ -656,9 +661,9 @@ func _collect_item(player: int, actor: Actor) -> void:
 			return
 	_sound(Cue.PICKUP, pickup[0], player)
 	if remaining == 0:
-		pickups.erase(id)
+		_remove_pickup(id)
 	else:
-		pickups[id] = [pickup[0], pickup[1], remaining]
+		pickup[2] = remaining
 
 
 func _inventory_action(actor: Actor, stack_id: int, destination: int) -> void:
@@ -671,36 +676,74 @@ func _inventory_action(actor: Actor, stack_id: int, destination: int) -> void:
 			_equip_weapon(actor, box.z)
 	elif destination != Inventory.DROP:
 		actor.inventory.move_item(slot, destination)
-	elif pickups.size() < MAX_PICKUPS:
-		var ground := _drop_position(actor)
-		if ground != Vector3.INF:
-			_add_pickup(ground, box.x, box.y)
-			actor.inventory.stacks.erase(slot)
-			if box.z == actor.inventory.equipped_id:
-				_equip_weapon(actor, 0)
+	elif pickups.size() < MAX_PICKUPS and _drop_item(actor, box.x, box.y):
+		actor.inventory.stacks.erase(slot)
+		if box.z == actor.inventory.equipped_id:
+			_equip_weapon(actor, 0)
 
 
-func _drop_position(actor: Actor) -> Vector3:
-	var eye := actor.motor.eye_position()
-	var forward := aim(actor.yaw, 0.0)
+func _drop_item(actor: Actor, item: int, amount: int) -> bool:
+	var shape := BoxShape3D.new()
+	shape.size = BOX_SIZE
+	match Inventory.weapon_type(item):
+		Attack.REVOLVER:
+			shape.size = Vector3(0.18, 0.13, 0.35)
+		Attack.MELEE, Attack.SHOTGUN:
+			shape.size = Vector3(0.21, 0.14, 0.84)
+		Attack.CROSSBOW:
+			shape.size = Vector3(0.35, 0.2, 0.75)
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = shape
+	query.collision_mask = Motor.WORLD_LAYER | DROP_LAYER
 	var space := get_world_3d().direct_space_state
-	for angle in [0.0, -0.55, 0.55, -1.05, 1.05]:
-		var end := eye + forward.rotated(Vector3.UP, angle) * 1.35
-		var ground := _ammo_floor(end, 2.4)
-		if ground == Vector3.INF:
+	var start := actor.motor.eye_position() - Vector3.UP * 0.48
+	# Sweep the entire item out of the player's hands, including over ledges.
+	# Keep the stack in inventory if there is no room to release it.
+	for offset: float in [0.0, -0.6, 0.6, -1.2, 1.2]:
+		var facing := Basis(Vector3.UP, actor.yaw + offset)
+		query.transform = Transform3D(facing, start)
+		query.motion = Vector3.ZERO
+		if not space.intersect_shape(query, 1).is_empty():
 			continue
-		var ray := PhysicsRayQueryParameters3D.create(eye, ground, Motor.WORLD_LAYER)
-		if not space.intersect_ray(ray).is_empty():
+		query.motion = -facing.z * 0.6
+		if space.cast_motion(query)[0] < 1.0:
 			continue
-		var occupied := false
-		for pickup in pickups.values():
-			var at: Vector3 = pickup[0]
-			if at.distance_squared_to(ground) < 0.30 ** 2:
-				occupied = true
-				break
-		if not occupied:
-			return ground
-	return Vector3.INF
+		var body := RigidBody3D.new()
+		body.collision_layer = DROP_LAYER
+		body.collision_mask = query.collision_mask
+		body.continuous_cd = true
+		body.transform = Transform3D(facing, start + query.motion)
+		body.linear_velocity = actor.motor.velocity - facing.z * 1.55
+		body.angular_velocity = facing * Vector3(1.6, 2.0, 0.6)
+		var collider := CollisionShape3D.new()
+		collider.shape = shape
+		body.add_child(collider)
+		add_child(body)
+		dropped_bodies[next_pickup] = body
+		pickups[next_pickup] = [body.position, item, amount, body.quaternion]
+		next_pickup += 1
+		return true
+	return false
+
+
+func _sync_drops() -> void:
+	for id in dropped_bodies.keys():
+		var body := dropped_bodies[id]
+		if body.position.y < Map.FALL_LIMIT:
+			_remove_pickup(id)
+			continue
+		pickups[id][0] = body.position
+		pickups[id][3] = body.quaternion
+
+
+func _remove_pickup(id: int) -> void:
+	pickups.erase(id)
+	if dropped_bodies.has(id):
+		var body := dropped_bodies[id]
+		body.collision_layer = 0
+		body.collision_mask = 0
+		body.queue_free()
+		dropped_bodies.erase(id)
 
 
 func _mob_tick(id: int, actor: Actor) -> void:
@@ -750,11 +793,11 @@ func _mob_tick(id: int, actor: Actor) -> void:
 			heading = _mob_clear_exit(nav)
 		elif not group or group.leader != id:
 			# Leaders already have right of way. Braking for a yielding mob can deadlock the group.
-			heading = _mob_pass(actor, heading, Motor.SPRINT_SPEED)
+			heading = _mob_pass(actor, heading, Mob.CHASE_SPEED)
 	if not heading.is_zero_approx():
 		actor.yaw = atan2(-heading.x, -heading.z)
 	actor.pitch = 0.0
-	actor.motor.tick(Vector2(0.0, -heading.length()), actor.yaw, false, pad, Motor.SPRINT_SPEED)
+	actor.motor.tick(Vector2(0.0, -heading.length()), actor.yaw, false, pad, Mob.CHASE_SPEED)
 
 
 func _mob_clear_exit(nav: Mob) -> Vector3:
@@ -768,7 +811,7 @@ func _mob_clear_exit(nav: Mob) -> Vector3:
 	if across < 0.0:
 		side = -side
 	var clear := _mob_side_clearance(nav.motor, side * shift, Motor.SOLID_LAYERS)
-	return side * minf(clear * Motor.GROUND_FRICTION, Motor.WALK_SPEED) / Motor.SPRINT_SPEED
+	return side * minf(clear * Motor.GROUND_FRICTION, Motor.WALK_SPEED) / Mob.CHASE_SPEED
 
 
 func _yield_to_leader(actor: Actor, leader: Mob, heading: Vector3) -> bool:
@@ -950,7 +993,7 @@ func _mob_find_angle(actor: Actor, target: Actor, blocker: Vector3) -> bool:
 	var forward := offset.normalized()
 	var right := forward.cross(Vector3.UP)
 	var room := offset.length() - BOW_STANDOFF
-	var can_approach := room > Motor.SPRINT_SPEED / Motor.GROUND_FRICTION
+	var can_approach := room > Mob.CHASE_SPEED / Motor.GROUND_FRICTION
 	actor.yaw = atan2(-forward.x, -forward.z)
 	# While closing, step away from the blocker and ease out of narrow doorways.
 	# Near the target keep the same side even if the sight ray alternates between mobs.

@@ -5,6 +5,7 @@ const Motor = preload("res://game/motor.gd")
 const Arena = preload("res://game/arena.gd")
 const CombatArt = preload("res://game/combat_art.gd")
 const MobArt = preload("res://game/mob_art.gd")
+const MobRagdoll = preload("res://game/mob_ragdoll.gd")
 const HollowArt = preload("res://game/hollow_art.gd")
 const EnemyModels = preload("res://game/maps/parish/enemy_models.gd")
 const ArenaAudio = preload("res://game/arena_audio.gd")
@@ -27,6 +28,7 @@ var clock := -1.0
 var actors := {}
 var weapons: Dictionary[int, Weapon] = {}
 var mobs: Dictionary[int, MobArt] = {}
+var ragdolls: Dictionary[int, MobRagdoll] = {}
 var enemy_models: EnemyModels
 var mob_hit_meshes: Dictionary[int, Array] = {}
 var mob_hit_material := StandardMaterial3D.new()
@@ -297,6 +299,7 @@ func push(tick: int, own: int, roster: Dictionary, rows: Dictionary, shots: Dict
 	for id in actors:
 		if not poses.has(id):
 			weapons.erase(id)
+			ragdolls.erase(id)
 			mobs.erase(id)
 			mob_hit_meshes.erase(id)
 			seen_shot.erase(id)
@@ -358,7 +361,7 @@ func push(tick: int, own: int, roster: Dictionary, rows: Dictionary, shots: Dict
 		traces[id] = shape
 	_prune(traces, beams)
 
-	frames.append([tick, poses, shots])
+	frames.append([tick, poses, shots, {}])
 	if frames.size() > 32:
 		frames.pop_front()
 	if clock < 0.0:
@@ -382,6 +385,10 @@ func _process(delta: float) -> void:
 	var first: Array = frames[0]
 	var second: Array = frames[1] if frames.size() > 1 else first
 	var weight := clampf((clock - first[0]) / maxf(second[0] - first[0], 1.0), 0.0, 1.0)
+	for id in first[3]:
+		if pickup_models.has(id):
+			var start: Transform3D = first[3][id]
+			pickup_models[id].transform = start.interpolate_with(second[3].get(id, start), weight)
 	for id in actors:
 		var actor: Node3D = actors[id]
 		var a: Array = first[1].get(id, [])
@@ -393,6 +400,12 @@ func _process(delta: float) -> void:
 		elif a.is_empty() or not a[4] or not b[4] or a[5] != b[5]:
 			b = a
 		actor.visible = not a.is_empty() and (a[4] or not a[9].is_empty())
+		if ragdolls.has(id) and (not actor.visible or a[4] or a[5] != ragdolls[id].life):
+			ragdolls[id].queue_free()
+			ragdolls.erase(id)
+			if mobs.has(id):
+				mobs[id].skeleton.reset_bone_poses()
+				mobs[id].life = -1
 		if not actor.visible:
 			audio.forget_actor(id)
 			continue
@@ -412,6 +425,20 @@ func _process(delta: float) -> void:
 		if not a[4]:
 			audio.forget_actor(id)
 			var death: Array = a[9]
+			if a[12]:
+				actor.position = body_position
+				if not ragdolls.has(id):
+					var mob := mobs.get(id) as MobArt
+					if mob and mob.life != a[5]:
+						mob.present(0.0, 0.0, crouch, a[5], -1, clock, -1.0)
+						mob.player.advance(0.0)
+					weapons[id].hide()
+					var ragdoll := MobRagdoll.new()
+					actor.add_child(ragdoll)
+					ragdoll.start(mob, actor.get_node("Hull"), a[5], death[2])
+					ragdolls[id] = ragdoll
+				ragdolls[id].update_pose()
+				continue
 			var elapsed := maxf(0.0, (clock - death[0]) / TICKS_PER_SECOND)
 			var progress := smoothstep(0.0, CORPSE_FALL_SECONDS, elapsed)
 			actor.position = body_position
@@ -422,11 +449,18 @@ func _process(delta: float) -> void:
 		var speed := lerpf(a[8], b[8], weight)
 		audio.remote_step(id, body_position, a[5], a[11], speed, crouch > 0.5, a[12])
 		if mobs.has(id):
-			var draw_until: int = a[13]
-			var draw_progress := -1.0
-			if draw_until > 0:
-				draw_progress = clampf(1.0 - (draw_until - clock) / Arena.BOW_WINDUP_TICKS, 0.0, 1.0)
-			mobs[id].present(delta, speed, crouch, a[5], a[7], clock, draw_progress)
+			var windup_until: int = a[13]
+			var shot_tick: int = a[7]
+			# Contact can fall between the two snapshots. Switch at the exact
+			# tick so the arrow leaves the hand when the projectile appears.
+			if b[7] > shot_tick and b[7] <= clock:
+				shot_tick = b[7]
+				windup_until = 0
+			var windup_progress := -1.0
+			if windup_until > 0:
+				var duration := Arena.BOW_WINDUP_TICKS if mobs[id].ranged else Arena.Mob.WINDUP_TICKS
+				windup_progress = clampf(1.0 - (windup_until - clock) / duration, 0.0, 1.0)
+			mobs[id].present(delta, speed, crouch, a[5], shot_tick, clock, windup_progress)
 		else:
 			var held: Weapon = weapons.get(id)
 			if held:
@@ -473,9 +507,6 @@ func _process(delta: float) -> void:
 
 
 func _present_corpse(id: int, actor: Node3D, crouch: float, progress: float) -> void:
-	if mobs.has(id):
-		mobs[id].present_death(crouch, progress)
-		return
 	if weapons.has(id):
 		weapons[id].hide()
 	var hull := actor.get_node("Hull") as MeshInstance3D
@@ -521,13 +552,22 @@ func show_hitmarks(marks: Dictionary) -> void:
 func show_pickups(items: Dictionary) -> void:
 	_prune(pickup_models, items)
 	for id in items:
-		if pickup_models.has(id):
-			continue
 		var pickup: Array = items[id]
-		var model := Node3D.new()
-		add_child(model)
-		model.global_position = pickup[0]
-		pickup_models[id] = model
+		var model := pickup_models.get(id) as Node3D
+		var fresh := model == null
+		if fresh:
+			model = Node3D.new()
+			add_child(model)
+			pickup_models[id] = model
+		if pickup.size() > 3:
+			var pose := Transform3D(Basis(pickup[3]), pickup[0])
+			if not frames.is_empty():
+				frames.back()[3][id] = pose
+			if fresh or frames.is_empty():
+				model.transform = pose
+		if not fresh:
+			continue
+		model.position = pickup[0]
 		if half_life:
 			var item := half_life.pickup(pickup[1], Arena.PICKUP_HEIGHT)
 			if item:
@@ -540,7 +580,7 @@ func show_pickups(items: Dictionary) -> void:
 		var medkit: bool = pickup[1] == Inventory.MEDKIT
 		var color: Color = AmmoArt.MEDKIT_COLOR if medkit else AmmoArt.COLORS[pickup[1]]
 		var box := BoxMesh.new()
-		box.size = Vector3(0.42, 0.19, 0.26)
+		box.size = Arena.BOX_SIZE
 		_mesh(box, color.darkened(0.60), model)
 		var lid := BoxMesh.new()
 		lid.size = Vector3(0.44, 0.035, 0.28)

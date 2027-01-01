@@ -37,9 +37,9 @@ To keep archers at one revolver hit, set `MOB_HEALTH[Kind.RANGED_AI]` at or belo
 | --- | --- |
 | `WALK_SPEED`, `CROUCH_SPEED`, `SPRINT_SPEED` in [game/motor.gd](../game/motor.gd) | Base player speeds of 150, about 63, and 320 u/s. `WALK_CAP` and `SPRINT_CAP` derive from the base speeds at 115%, currently 172.5 and 368 u/s. The launch pad can send players above these input caps. |
 | `GROUND_ACCEL`, `GROUND_FRICTION`, `JUMP_SPEED`, `GRAVITY`, `LAUNCH` in [game/motor.gd](../game/motor.gd) | Acceleration, braking, jumping, downward acceleration, and the Test Arena launch impulse. Check ground movement and repeated strafe jumps after changing these. |
-| `Motor.SPRINT_SPEED` and `Motor.WALK_SPEED` references in [game/arena.gd](../game/arena.gd) and [game/mob.gd](../game/mob.gd) | Mobs share the player sprint speed for chasing and use the walk speed for slower maneuvers. To tune mob speed independently, update the chase speed together with the corner braking, passing, and sidestep calculations that use it. |
-| `FIXTURE_AGGRO_RANGE`, `RANGED_ATTACK_RANGE`, `BOW_STANDOFF`, `BOW_WINDUP_TICKS`, `RANGED_COOLDOWN_TICKS` in [game/arena.gd](../game/arena.gd) | Test Arena and Alder Landing aggro (17 m), archer attack range (20 m), preferred spacing (5 m), draw (60 ticks), and cooldown after release (82 ticks). |
-| `ATTACK_GAP`, `WINDUP_TICKS`, `COOLDOWN_TICKS` in [game/mob.gd](../game/mob.gd) | Skeleton attack gap between hitboxes (1 m), windup (18 ticks), and cooldown after a swing (48 ticks). The swing also requires a clear melee trace. |
+| `CHASE_SPEED` in [game/mob.gd](../game/mob.gd) | Mobs chase at 4.5 m/s (150 u/s). Navigation braking and crowd spacing use this speed. Native walk and run clips play at rates based on measured movement. |
+| `FIXTURE_AGGRO_RANGE`, `RANGED_ATTACK_RANGE`, `BOW_STANDOFF`, `BOW_WINDUP_TICKS`, `RANGED_COOLDOWN_TICKS` in [game/arena.gd](../game/arena.gd) | Test Arena and Alder Landing aggro (17 m), archer attack range (20 m), preferred spacing (5 m), draw (102 ticks), and recovery after release (58 ticks). |
+| `ATTACK_GAP`, `WINDUP_TICKS`, `COOLDOWN_TICKS` in [game/mob.gd](../game/mob.gd) | Skeleton attack gap between hitboxes (1 m), windup (54 ticks), and recovery after a swing (94 ticks). The swing also requires a clear melee trace. |
 
 ## Respawns and objectives
 

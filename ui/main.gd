@@ -3,6 +3,7 @@ extends Node
 const Bindings = preload("res://ui/bindings.gd")
 const ViewSettings = preload("res://ui/view_settings.gd")
 const Weapon = preload("res://game/weapon.gd")
+const HalfLifeHud = preload("res://ui/half_life_hud.gd")
 const HalfLife = preload("res://game/half_life.gd")
 const Session = preload("res://game/session.gd")
 const Arena = preload("res://game/arena.gd")
@@ -54,6 +55,7 @@ var center: CenterContainer
 var menu: VBoxContainer
 var hud: Control
 var hud_status: Label
+var sprite_hud: HalfLifeHud
 var hud_help: Label
 var hud_objectives: Label
 var hud_crosshair: Label
@@ -257,6 +259,10 @@ func _build_canvas() -> void:
 	hud_crosshair = cross
 	cross.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	cross.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sprite_hud = HalfLifeHud.new()
+	sprite_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(sprite_hud)
+	sprite_hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hud_status = _hud_panel(Control.PRESET_BOTTOM_LEFT, Vector2(24, -88))
 	hud_help = _hud_panel(Control.PRESET_TOP_LEFT, Vector2(24, 24))
 	hud_objectives = _hud_panel(Control.PRESET_TOP_LEFT, Vector2(24, 68))
@@ -502,7 +508,7 @@ func _show(next: String) -> void:
 				volume_inputs[bus] = _view_setting(bus + "Volume", bus + " volume", view_settings.volumes[bus])
 			half_life_input = CheckBox.new()
 			half_life_input.name = "HalfLife"
-			half_life_input.text = "Use Half-Life weapons and ammo when installed"
+			half_life_input.text = "Use Half-Life weapons, ammo and HUD when installed"
 			half_life_input.button_pressed = view_settings.use_half_life
 			menu.add_child(half_life_input)
 			half_life_dialog = FileDialog.new()
@@ -643,6 +649,7 @@ func _apply_weapon_settings() -> void:
 		half_life = null
 	elif not half_life or half_life.directory != directory:
 		half_life = HalfLife.new(directory)
+	sprite_hud.set_pack(half_life)
 	view_weapon.set_half_life(half_life)
 	inventory_grid.half_life = half_life
 	inventory_grid.bolts = half_life != null and half_life.view_model(Arena.Attack.CROSSBOW) != null
@@ -1040,18 +1047,26 @@ func _process(delta: float) -> void:
 	var held_weapon: String = Inventory.WEAPON_NAMES[weapon]
 	if weapon == Arena.Attack.MELEE and view_weapon.studio:
 		held_weapon = "Crowbar"
-	if health > 0 and Arena.AMMO_CAPACITY[weapon] > 0:
+	sprite_hud.update_values(health, Arena.AMMO_TYPE[weapon], loaded, reserve)
+	if health > 0 and Arena.AMMO_CAPACITY[weapon] > 0 and not sprite_hud.shows_ammo():
 		held_weapon += "   %d / %d" % [loaded, Arena.AMMO_CAPACITY[weapon]]
 		if reloading:
 			held_weapon += "   Reloading…"
 		held_weapon += "   ·   %d reserve" % reserve
-	var health_text := "%d HP" % health if health > 0 else ("Eliminated" if session.arena.mission else "Respawning…")
+	elif reloading:
+		held_weapon += "   Reloading…"
+	var status := PackedStringArray()
+	if health <= 0:
+		status.append("Eliminated" if session.arena.mission else "Respawning…")
+	elif not sprite_hud.shows_health():
+		status.append("%d HP" % health)
 	var medkits := Inventory.count(items, Inventory.MEDKIT)
 	if health > 0 and medkits > 0:
-		health_text += "   ·   %d medkits" % medkits
-	hud_status.text = "%s   |   %s   |   %.0f u/s   |   %d FPS" % [
-		health_text, held_weapon,
-		session.local_speed() / Motor.QUAKE_UNIT, Engine.get_frames_per_second()]
+		status.append("%d medkits" % medkits)
+	status.append(held_weapon)
+	status.append("%.0f u/s" % (session.local_speed() / Motor.QUAKE_UNIT))
+	status.append("%d FPS" % Engine.get_frames_per_second())
+	hud_status.text = "   |   ".join(status)
 	var pickup := session.aimed_pickup(yaw, pitch) if health > 0 and page == "" and not inventory_layer.visible else []
 	hud_pickup.get_parent().visible = not pickup.is_empty()
 	if not pickup.is_empty():

@@ -96,6 +96,7 @@ func _run() -> void:
 		and status.text.trim_suffix(" FPS").rsplit(" ", false, 1)[-1].is_valid_int(),
 		"gameplay HUD shows a numeric FPS counter")
 	if game.half_life:
+		_check_half_life_hud(game)
 		await _check_half_life(game)
 	await _check_crossbow(game)
 	await _check_inventory(game, rendered)
@@ -449,6 +450,28 @@ func _send_key(code: Key, pressed: bool) -> void:
 	Input.parse_input_event(event)
 
 
+func _check_half_life_hud(game: Node) -> void:
+	var hud: Control = game.sprite_hud
+	var atlas: String = game.half_life.directory.path_join("sprites/640hud7.spr")
+	if not FileAccess.file_exists(atlas):
+		return
+	check(hud.shows_health() and hud.health == Arena.MAX_HEALTH and not game.hud_status.text.contains(" HP"),
+		"the local health cross and digits replace the text counter")
+	check(hud.shows_ammo() and hud.loaded == 6 and hud.reserve == Inventory.STARTER_AMMO[Inventory.Ammo.CARTRIDGE],
+		"the local ammo HUD shows the current weapon load and reserve")
+	hud.update_values(25, Inventory.Ammo.NONE, 0, 0)
+	check(hud.shows_health() and not hud.shows_ammo(), "a weapon without ammo hides only the ammo counter")
+	hud.update_values(0, Inventory.Ammo.CARTRIDGE, 0, 0)
+	check(not hud.shows_health() and not hud.shows_ammo(), "death hides both sprite counters")
+
+
+func _ammo_shown(game: Node, weapon: int, loaded: int) -> bool:
+	if game.sprite_hud.shows_ammo():
+		return game.sprite_hud.ammo == Arena.AMMO_TYPE[weapon] and game.sprite_hud.loaded == loaded
+	return game.hud_status.text.contains("%s   %d / %d" % [
+		Inventory.WEAPON_NAMES[weapon], loaded, Arena.AMMO_CAPACITY[weapon]])
+
+
 func _check_half_life(game: Node) -> void:
 	var pack: HalfLife = game.half_life
 	var view: Node = game.session.view
@@ -499,7 +522,7 @@ func _check_half_life(game: Node) -> void:
 
 
 func _check_half_life_shotgun(game: Node, gun: Node, pack: HalfLife) -> void:
-	check(game.hud_status.text.contains("Shotgun   8 / 8"), "the shotgun HUD starts at eight shells")
+	check(_ammo_shown(game, Arena.Attack.SHOTGUN, 8), "the shotgun HUD starts at eight shells")
 	var shell_bone: int = gun.shell_bone
 	check(shell_bone >= 0, "the stock shotgun exposes a reload shell bone")
 	if shell_bone >= 0:
@@ -548,7 +571,7 @@ func _check_half_life_shotgun(game: Node, gun: Node, pack: HalfLife) -> void:
 			if gun.sequence == "reload" and game.view_weapon.reload_deadline > deadline:
 				break
 		check(gun.sequence == "reload" and game.view_weapon.reload_deadline > deadline
-			and game.hud_status.text.contains("Shotgun   %d / 8" % loaded)
+			and _ammo_shown(game, Arena.Attack.SHOTGUN, loaded)
 			and Inventory.count(game.session.local_inventory(), inventory) == reserve - (loaded - 6),
 			"each visible shell insertion starts with the matching loaded and reserve counts")
 		if shell_bone >= 0:
@@ -558,7 +581,7 @@ func _check_half_life_shotgun(game: Node, gun: Node, pack: HalfLife) -> void:
 		await physics_frame
 		if gun.sequence == "pump":
 			break
-	check(gun.sequence == "pump" and game.hud_status.text.contains("Shotgun   8 / 8")
+	check(gun.sequence == "pump" and _ammo_shown(game, Arena.Attack.SHOTGUN, 8)
 		and Inventory.count(game.session.local_inventory(), inventory) == reserve - 2,
 		"only the final insertion pumps the shotgun and the HUD shows both transferred shells")
 	if shell_bone >= 0:
@@ -719,15 +742,15 @@ func _check_crossbow(game: Node) -> void:
 	game.session.view.child_entered_tree.disconnect(observe)
 	check(studio.sequence == "fire1" if studio else release_seen[0], "clicking plays the crossbow release")
 	check(projectile_seen[0], "the crossbow uses the installed bolt or the bundled ball")
-	check(game.hud_status.text.contains("Crossbow   4 / 5"), "the HUD shows one bolt spent")
+	check(_ammo_shown(game, Arena.Attack.CROSSBOW, 4), "the HUD shows one bolt spent")
 	_send_key(KEY_R, true)
 	_send_key(KEY_R, false)
 	await frames(6)
 	var reload_pose: bool = studio.sequence == "reload" if studio else game.view_weapon.visual.position.y < -0.4
-	check(game.hud_status.text.contains("4 / 5   Reloading") and reload_pose,
+	check(_ammo_shown(game, Arena.Attack.CROSSBOW, 4) and game.hud_status.text.contains("Reloading") and reload_pose,
 		"tapping R starts the first-person crossbow reload")
 	await frames(Arena.RELOAD_TICKS[Arena.Attack.CROSSBOW])
-	check(game.hud_status.text.contains("Crossbow   5 / 5") and not game.hud_status.text.contains("Reloading")
+	check(_ammo_shown(game, Arena.Attack.CROSSBOW, 5) and not game.hud_status.text.contains("Reloading")
 		and game.view_weapon.visual.position.is_zero_approx(),
 		"reload completion restores the loaded count and raises the crossbow")
 	_send_key(KEY_1, true)
