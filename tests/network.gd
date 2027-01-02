@@ -150,7 +150,9 @@ func _run() -> void:
 		peak = maxf(peak, Motor.horizontal(server.arena.actors[first_id].motor.velocity).length())
 		client_peak = maxf(client_peak, first.local_speed())
 	axis = Vector2.ZERO
-	check(peak > Motor.SPRINT_CAP and client_peak > Motor.SPRINT_CAP, "predicted and authoritative pad launch exceed the cap")
+	var launch_speed := Motor.horizontal(Motor.LAUNCH).length()
+	check(peak >= launch_speed - 0.4 and client_peak >= launch_speed - 0.4,
+		"predicted and authoritative movement both receive the pad impulse")
 	check(peak < 34.0 and client_peak < 34.0, "loss and replay never stack the launch impulse")
 	# CPM can carry the launch over the end ramp and out of the arena.
 	var settled := await _until(func(): return player.grounded and player.velocity.is_zero_approx(), 260)
@@ -173,7 +175,7 @@ func _run() -> void:
 		heading = wrapf(heading + 0.055, -PI, PI)
 		await physics_frame
 		hops += int(was_grounded and not body.grounded)
-		too_fast = too_fast or maxf(Motor.horizontal(body.velocity).length(), first.local_speed()) > Motor.WALK_CAP + 0.02
+		too_fast = too_fast or maxf(Motor.horizontal(body.velocity).length(), first.local_speed()) > Motor.BHOP_CAP + 0.02
 		saw_takeoff = saw_takeoff or first.view.jump_time < 0.10
 		saw_landing = saw_landing or first.view.land_time < 0.12
 	check(hops >= 2 and not too_fast, "CPM repeats held jumps and remains capped under loss")

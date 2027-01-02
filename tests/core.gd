@@ -732,8 +732,7 @@ func _movement() -> void:
 	check(motor.grounded and absf(motor.position.y - 0.85) < 0.02 and motor.velocity.is_zero_approx(),
 		"land and idle without creating speed")
 
-	check(is_equal_approx(Motor.SPRINT_CAP / Motor.QUAKE_UNIT, 368.0)
-		and is_equal_approx(Motor.WALK_CAP / Motor.QUAKE_UNIT, 172.5), "manual caps are 15 percent above walk and sprint speed")
+	check(is_equal_approx(Motor.BHOP_CAP / Motor.QUAKE_UNIT, 5000.0), "the shared bhop cap is 5,000 u/s")
 	motor.reset(Vector3(-4, 0.85, 1))
 	for i in range(30):
 		_move(Vector2.UP)
@@ -758,16 +757,18 @@ func _movement() -> void:
 	check(motor.velocity.x < 8.0, "CPM forward air control steers toward aim")
 
 	# Forward input still wants to accelerate when its projection is below walk speed.
-	for sprint in [false, true]:
-		var cap := Motor.SPRINT_CAP if sprint else Motor.WALK_CAP
+	var cap := Motor.BHOP_CAP
+	for sprint in [true, false]:
 		motor.reset(Vector3(-2, 4, 8))
 		motor.velocity = Vector3(sqrt(cap ** 2 - 9.0), 0.0, -3.0)
 		motor.tick(Vector2.UP, 0.0, false, Map.PAD, Motor.WALK_SPEED, false, false, sprint)
 		check(absf(Motor.horizontal(motor.velocity).length() - cap) < 0.001 and motor.velocity.z < -3.0,
-			"air input can steer at the selected speed cap (sprint %s)" % sprint)
-	_move(Vector2.UP)
-	check(Motor.horizontal(motor.velocity).length() <= Motor.WALK_CAP + 0.001,
-		"releasing sprint in the air limits manual momentum to the walking cap")
+			"air input can steer at the shared speed cap (sprint %s)" % sprint)
+		motor.reset(Vector3(-2, 4, 8))
+		motor.velocity = Vector3.FORWARD * (cap + 8.0)
+		motor.tick(Vector2.UP, 0.0, false, Map.PAD, Motor.WALK_SPEED, false, false, sprint)
+		check(absf(Motor.horizontal(motor.velocity).length() - cap) < 0.001,
+			"air input clamps unassisted overspeed to 5,000 u/s (sprint %s)" % sprint)
 
 	motor.reset(Vector3(-4, 0.85, 1))
 	motor.grounded = true
@@ -783,7 +784,7 @@ func _movement() -> void:
 	for i in range(240):
 		var was_grounded := motor.grounded
 		motor.tick(Vector2.RIGHT, i * 0.075, true, Map.PAD)
-		overspeed = overspeed or Motor.horizontal(motor.velocity).length() > Motor.WALK_CAP + 0.01
+		overspeed = overspeed or Motor.horizontal(motor.velocity).length() > cap + 0.01
 		if not was_grounded and motor.grounded:
 			landings += 1
 	check(landings >= 3, "holding jump repeats hops when landing")
@@ -794,8 +795,9 @@ func _movement() -> void:
 	var before := motor.save_state()
 	_move()
 	var after := motor.save_state()
-	check(Motor.horizontal(motor.velocity).length() > Motor.SPRINT_CAP and motor.velocity.y > 0,
-		"launch pad exceeds the input speed cap")
+	var launch_speed := Motor.horizontal(Motor.LAUNCH).length()
+	check(is_equal_approx(Motor.horizontal(motor.velocity).length(), launch_speed) and motor.velocity.y > 0,
+		"launch pad applies its full horizontal impulse and lifts the player")
 	_move(Vector2.RIGHT)
 	check(motor.velocity.length() < 25.0, "pad occupancy does not reapply impulse")
 	motor.restore(before)
@@ -803,14 +805,14 @@ func _movement() -> void:
 	check(after == motor.save_state(), "restore and replay applies the same impulse once")
 	motor.restore(after)
 	_move(Vector2.DOWN)
-	check(motor.velocity.z > -23.0 and motor.velocity.z < -Motor.SPRINT_CAP,
-		"above-cap launch can brake without being snapped to the cap")
+	check(motor.velocity.z > -launch_speed and motor.velocity.z < -Motor.SPRINT_SPEED,
+		"air input can brake the launch impulse")
 	motor.reset(Vector3(-2, 4, 8))
-	motor.velocity = Vector3.FORWARD * Motor.SPRINT_CAP
-	motor.external_speed = 6.0
+	motor.velocity = Vector3.FORWARD * (cap + 8.0)
+	motor.external_speed = cap + 5.0
 	_move(Vector2.UP)
-	check(is_equal_approx(Motor.horizontal(motor.velocity).length(), 6.0),
-		"releasing sprint preserves only the remaining external boost")
+	check(is_equal_approx(Motor.horizontal(motor.velocity).length(), cap + 5.0),
+		"the motor preserves the remaining external boost above the bhop cap")
 
 	motor.reset(Vector3(-4, 0.85, 1))
 	motor.grounded = true

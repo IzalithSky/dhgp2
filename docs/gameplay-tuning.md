@@ -35,7 +35,7 @@ To keep archers at one revolver hit, set `MOB_HEALTH[Kind.RANGED_AI]` at or belo
 
 | Edit | Effect |
 | --- | --- |
-| `WALK_SPEED`, `CROUCH_SPEED`, `SPRINT_SPEED` in [game/motor.gd](../game/motor.gd) | Base player speeds of 150, about 63, and 320 u/s. `WALK_CAP` and `SPRINT_CAP` derive from the base speeds at 115%, currently 172.5 and 368 u/s. The launch pad can send players above these input caps. |
+| `WALK_SPEED`, `CROUCH_SPEED`, `SPRINT_SPEED` in [game/motor.gd](../game/motor.gd) | Base player speeds of 150, about 63, and 320 u/s. `BHOP_CAP` currently limits input-driven momentum to 5,000 u/s with walk or sprint input. The launch pad applies its impulse separately. |
 | `GROUND_ACCEL`, `GROUND_FRICTION`, `JUMP_SPEED`, `GRAVITY`, `LAUNCH` in [game/motor.gd](../game/motor.gd) | Acceleration, braking, jumping, downward acceleration, and the Test Arena launch impulse. Check ground movement and repeated strafe jumps after changing these. |
 | `CHASE_SPEED` in [game/mob.gd](../game/mob.gd) | Mobs chase at 4.5 m/s (150 u/s). Navigation braking and crowd spacing use this speed. Native walk and run clips play at rates based on measured movement. |
 | `FIXTURE_AGGRO_RANGE`, `RANGED_ATTACK_RANGE`, `BOW_STANDOFF`, `BOW_WINDUP_TICKS`, `RANGED_COOLDOWN_TICKS` in [game/arena.gd](../game/arena.gd) | Test Arena and Alder Landing aggro (17 m), archer attack range (20 m), preferred spacing (5 m), draw (102 ticks), and recovery after release (58 ticks). |

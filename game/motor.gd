@@ -10,8 +10,9 @@ const QUAKE_UNIT := 0.03
 const WALK_SPEED := 150.0 * QUAKE_UNIT
 const CROUCH_SPEED := (190.0 / 3.0) * QUAKE_UNIT
 const SPRINT_SPEED := 320.0 * QUAKE_UNIT
-const WALK_CAP := WALK_SPEED * 1.15
-const SPRINT_CAP := SPRINT_SPEED * 1.15
+const BHOP_CAP := 5000.0 * QUAKE_UNIT
+const AI_SPEED_LIMIT := SPRINT_SPEED * 1.15
+const STEEP_SLIDE_SPEED_LIMIT := SPRINT_SPEED * 1.15
 const GROUND_ACCEL := 12.0
 const GROUND_FRICTION := 8.0
 const STOP_SPEED := 0.4
@@ -28,7 +29,7 @@ const HEIGHT_CHANGE := STANDING_HEIGHT - CROUCH_HEIGHT
 const GROUNDED_STATE := 1
 const CROUCH_STATE := 8
 const SPRINT_STATE := 16
-const SPRINT_CAP_STATE := 32
+const SPRINT_INPUT_STATE := 32
 const EYE_DROP := STANDING_HEIGHT * (14.0 / 56.0)
 const EYE := Vector3(0, 0.61, 0)
 const PITCH_LIMIT := 1.55
@@ -39,7 +40,7 @@ var step_height := STEP_HEIGHT
 var on_pad := false
 var crouched := false
 var sprinting := false
-var sprint_cap := false
+var sprint_input := false
 var external_speed := 0.0
 var ai_controlled := false
 var hull: CollisionShape3D
@@ -90,7 +91,7 @@ func reset(at: Vector3) -> void:
 	ground_normal = Vector3.UP
 	on_pad = false
 	sprinting = false
-	sprint_cap = false
+	sprint_input = false
 	external_speed = 0.0
 	_set_crouched(false)
 	solid_body.force_update_transform()
@@ -98,7 +99,7 @@ func reset(at: Vector3) -> void:
 
 func save_state() -> Array:
 	var flags := int(grounded) * GROUNDED_STATE | (int(on_pad) << 2) | int(crouched) * CROUCH_STATE
-	flags |= int(sprinting) * SPRINT_STATE | int(sprint_cap) * SPRINT_CAP_STATE
+	flags |= int(sprinting) * SPRINT_STATE | int(sprint_input) * SPRINT_INPUT_STATE
 	return [position, velocity, ground_normal, flags, external_speed]
 
 
@@ -110,7 +111,7 @@ func restore(state: Array) -> void:
 	grounded = bool(flags & GROUNDED_STATE)
 	on_pad = bool(flags & 4)
 	sprinting = bool(flags & SPRINT_STATE)
-	sprint_cap = bool(flags & SPRINT_CAP_STATE)
+	sprint_input = bool(flags & SPRINT_INPUT_STATE)
 	external_speed = state[4]
 	_set_crouched(bool(flags & CROUCH_STATE))
 	solid_body.force_update_transform()
@@ -154,22 +155,22 @@ func apply_command(command: PackedFloat32Array, pad: AABB) -> void:
 
 
 func coast(pad: AABB) -> void:
-	tick(Vector2.ZERO, 0.0, false, pad, WALK_SPEED, false, crouched, sprint_cap)
+	tick(Vector2.ZERO, 0.0, false, pad, WALK_SPEED, false, crouched, sprint_input)
 
 
 func tick(axis: Vector2, yaw: float, jump: bool, pad: AABB, speed := WALK_SPEED, jump_press := false,
 		crouch := false, sprint := false) -> void:
 	if crouch or (crouched and _can_stand()):
 		_set_crouched(crouch)
-	sprint_cap = sprint and not crouched
-	var cap := SPRINT_CAP if sprint_cap or ai_controlled else WALK_CAP
+	sprint_input = sprint and not crouched
+	var cap := AI_SPEED_LIMIT if ai_controlled else BHOP_CAP
 	var flat := horizontal(velocity)
 	var speed_budget := maxf(cap, flat.length() if ai_controlled else external_speed)
 	if grounded and (jump or jump_press):
 		velocity.y = JUMP_SPEED + maxf(velocity.y, 0.0)
 		grounded = false
 
-	sprinting = sprint_cap and grounded and not axis.is_zero_approx()
+	sprinting = sprint_input and grounded and not axis.is_zero_approx()
 	var wish := Vector3(axis.x, 0, axis.y).rotated(Vector3.UP, yaw).normalized()
 	if grounded:
 		if crouched:
@@ -252,7 +253,7 @@ func tick(axis: Vector2, yaw: float, jump: bool, pad: AABB, speed := WALK_SPEED,
 	if not grounded:
 		if not ai_controlled and post_slide.length() > collision_speed_limit + 0.001:
 			external_speed = post_slide.length()
-		collision_speed_limit = maxf(collision_speed_limit, SPRINT_CAP)
+		collision_speed_limit = maxf(collision_speed_limit, STEEP_SLIDE_SPEED_LIMIT)
 	if post_slide.length() > collision_speed_limit:
 		post_slide = post_slide.limit_length(collision_speed_limit)
 		velocity.x = post_slide.x
