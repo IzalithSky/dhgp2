@@ -177,6 +177,11 @@ func _check_original_art() -> void:
 		mob.present(0.0, 0.0, 0.0, 1, -1, 10.0, 0.8)
 		check(mob.player.current_animation == &"attack"
 			and mob.player.get_current_animation_position() > 0.0, "sample the original attack during windup")
+		mob.present_stagger(0.0, 0.15, 1)
+		check(mob.player.current_animation == &"death"
+			and is_equal_approx(mob.player.get_current_animation_position(), 0.15), "stagger samples the opening of the original death clip")
+		mob.present_stagger(0.05, 0.31, 1)
+		check(mob.player.current_animation == &"idle", "the mob idles after the stagger clip ends")
 		mob.present_death(0.2)
 		check(mob.player.current_animation == &"death"
 			and is_equal_approx(mob.player.get_current_animation_position(), 0.2), "play the original death clip")

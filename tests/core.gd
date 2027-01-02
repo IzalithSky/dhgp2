@@ -36,6 +36,7 @@ func _run() -> void:
 	_camera_effects()
 	await _combat()
 	_mob_damage()
+	await _mob_stagger()
 	_inventory_grid()
 	await _weapon_inventory()
 	await _fire_intervals()
@@ -1198,6 +1199,8 @@ func _combat() -> void:
 	check(melee.health == 50, "player melee deals the same damage as the revolver to AI")
 	melee.next_attack = 0
 	ranged.next_attack = world.tick_number + 200
+	for i in Arena.Mob.STAGGER_TICKS - 1:
+		world.tick()
 	for i in Arena.Mob.WINDUP_TICKS:
 		world.tick()
 	check(shooter.health == 100 and melee.nav.windup_until == world.tick_number + 1,
@@ -1273,6 +1276,63 @@ func _mob_damage() -> void:
 					"mob kind %d, weapon %d, hit %d has the expected outcome" % [kind, weapon, index + 1])
 			id -= 1
 	arena.queue_free()
+
+
+func _mob_stagger() -> void:
+	await frames(1)
+	var arena := Arena.new()
+	root.add_child(arena)
+	var start := Vector3(14, 0.87, 6)
+	arena.add_actor(-1, Arena.Kind.MELEE_AI, start)
+	arena.add_actor(1, Arena.Kind.PLAYER, start + Vector3.FORWARD * 24.0)
+	await frames(2)
+	var mob := arena.actors[-1]
+	var player := arena.actors[1]
+	var hit := {"collider": mob.motor.solid_body}
+	arena._damage_hit(hit, Arena.Attack.SHOTGUN, 1)
+	check(mob.health == 75 and mob.nav.stagger_until == 0, "one pellet wounds a melee mob below its stagger threshold")
+	for tick in Arena.Mob.STAGGER_TICKS:
+		arena.tick()
+	check(mob.nav.stagger_damage == 0 and mob.health == 75, "stagger damage decays to zero independently of health")
+
+	arena._try_spawn(mob)
+	arena._damage_hit(hit, Arena.Attack.SHOTGUN, 1)
+	for tick in 30:
+		arena.tick()
+	player.motor.reset(start + Vector3.FORWARD * 1.5)
+	mob.nav.track(1)
+	mob.nav.windup_until = arena.tick_number + 1
+	mob.motor.velocity = Vector3.FORWARD * 4.0
+	arena._damage_hit(hit, Arena.Attack.SHOTGUN, 1)
+	var deadline := arena.tick_number + Arena.Mob.STAGGER_TICKS
+	check(mob.health == 50 and mob.nav.stagger_until == deadline and mob.nav.windup_until == 0,
+		"two pellets half a second apart reach the threshold exactly and interrupt a windup")
+	var before := mob.nav.stagger_damage
+	arena.tick()
+	check(mob.nav.stagger_damage < before, "damage continues to decay during stagger")
+	arena._damage_hit(hit, Arena.Attack.SHOTGUN, 1)
+	check(mob.health == 25 and mob.nav.stagger_until == deadline, "staggered mobs still take damage without extending the stagger")
+	while arena.tick_number < deadline - 1:
+		arena.tick()
+	check(mob.nav.target_id == 0 and mob.nav.windup_until == 0 and mob.shot_tick < 0
+		and player.health == Arena.MAX_HEALTH and Motor.horizontal(mob.motor.position - start).length() < 0.02,
+		"stagger prevents attacks and pursuit through the tick before recovery")
+	arena.tick()
+	check(mob.nav.target_id == 1 and mob.nav.windup_until > deadline, "the mob starts a fresh windup at recovery")
+
+	arena.add_actor(-2, Arena.Kind.RANGED_AI, start + Vector3.RIGHT * 4.0)
+	var ranged := arena.actors[-2]
+	var ranged_hit := {"collider": ranged.motor.solid_body}
+	arena._damage_hit(ranged_hit, Arena.Attack.SHOTGUN, 1)
+	check(ranged.health == 25 and ranged.nav.stagger_until == arena.tick_number + Arena.Mob.STAGGER_TICKS,
+		"one pellet exceeds the lower ranged mob threshold")
+	arena._damage_hit(ranged_hit, Arena.Attack.SHOTGUN, 1)
+	check(ranged.health == 0 and ranged.nav.stagger_until == 0 and not ranged.death.is_empty(),
+		"lethal damage overrides stagger")
+	arena._try_spawn(ranged)
+	check(ranged.health == 50 and ranged.nav.stagger_damage == 0 and ranged.nav.stagger_until == 0,
+		"respawn clears stagger state")
+	arena.free()
 
 
 func _inventory_grid() -> void:

@@ -9,6 +9,9 @@ const COOLDOWN_TICKS := 94
 const CORNER_RADIUS := 0.22
 const REPATH_TICKS := 15
 const PROGRESS_TICKS := 45
+const STAGGER_TICKS := 60
+const STAGGER_DECAY_TICKS := 60
+const DAMAGE_UNITS_PER_HP := 3 * STAGGER_DECAY_TICKS
 
 var windup_until := 0
 var target_id := 0
@@ -29,6 +32,20 @@ var melee_goal := Vector3.INF
 var profile_paths := false
 var path_queries := 0
 var path_query_usec := 0
+var stagger_damage := 0
+var stagger_until := 0
+
+
+func register_damage(damage: int, max_hp: int, now: int) -> bool:
+	stagger_damage += damage * DAMAGE_UNITS_PER_HP
+	if now < stagger_until or stagger_damage < max_hp * STAGGER_DECAY_TICKS:
+		return false
+	stagger_until = now + STAGGER_TICKS
+	track(0)
+	windup_until = 0
+	heading = Vector3.ZERO
+	motor.velocity = Vector3.UP * motor.velocity.y
+	return true
 
 
 static func feet(body: Motor) -> Vector3:

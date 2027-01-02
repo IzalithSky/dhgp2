@@ -100,6 +100,14 @@ func present_death(elapsed: float) -> void:
 	_sample(&"death", minf(elapsed, player.get_animation(&"death").length))
 
 
+func present_stagger(delta: float, elapsed: float, current_life: int) -> void:
+	if elapsed < STAGGER_POSE_SECONDS:
+		life = current_life
+		present_death(elapsed)
+	else:
+		present(delta, 0.0, 0.0, current_life, -1, 0.0, -1.0)
+
+
 func _sample(clip: StringName, at: float) -> void:
 	if player.assigned_animation != clip or not player.is_playing():
 		player.play(clip)

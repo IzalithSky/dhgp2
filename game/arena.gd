@@ -400,7 +400,7 @@ func tick() -> void:
 		if tick_number % CrowdDirector.CHECK_TICKS == 0:
 			var bots: Dictionary[int, Mob] = {}
 			for id in actors:
-				if actors[id].nav and actors[id].health > 0:
+				if actors[id].nav and actors[id].health > 0 and tick_number >= actors[id].nav.stagger_until:
 					bots[id] = actors[id].nav
 			crowd_director.update(bots, tick_number)
 	for id in actors:
@@ -779,8 +779,12 @@ func _remove_pickup(id: int) -> void:
 
 
 func _mob_tick(id: int, actor: Actor) -> void:
-	var target := _mob_target(actor)
 	var nav := actor.nav
+	nav.stagger_damage = maxi(0, nav.stagger_damage - MOB_HEALTH[actor.kind])
+	if tick_number < nav.stagger_until:
+		actor.motor.coast(AABB())
+		return
+	var target := _mob_target(actor)
 	nav.track(target.motor.solid_body.get_meta("actor_id") if target else 0)
 	if not target:
 		nav.heading = Vector3.ZERO
@@ -1174,6 +1178,8 @@ func attack(id: int, weapon: int) -> void:
 	if weapon == Attack.NONE or not actors.has(id) or actors[id].health <= 0:
 		return
 	var actor := actors[id]
+	if actor.nav and tick_number < actor.nav.stagger_until:
+		return
 	if actor.inventory:
 		if not _select_weapon(actor, weapon) or tick_number < actor.ready_at[weapon]:
 			return
@@ -1414,6 +1420,8 @@ func _damage_hit(hit: Dictionary, weapon: int, attacker := 0, damage_from := Vec
 	target.damage_tick = tick_number
 	if target.health == 0:
 		_eliminate(target, attacker)
+	elif target.nav and target.nav.register_damage(damage, MOB_HEALTH[target.kind], tick_number):
+		crowd_director.forget(id)
 	return id
 
 
@@ -1421,6 +1429,7 @@ func _eliminate(actor: Actor, attacker := 0) -> void:
 	actor.health = 0
 	actor.cancel_reload()
 	if actor.nav:
+		actor.nav.stagger_until = 0
 		actor.nav.windup_until = 0
 		actor.nav.heading = Vector3.ZERO
 		crowd_director.forget(actor.motor.solid_body.get_meta("actor_id"))

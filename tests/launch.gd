@@ -178,7 +178,7 @@ func _run() -> void:
 		await _check_weapon_overlay(game)
 	await _check_combat_art(game)
 	await _check_wall_hitmark(game, rendered)
-	await _check_death_view(game, rendered)
+	await _check_death_view(game)
 
 	_send_key(KEY_ESCAPE, true)
 	_send_key(KEY_ESCAPE, false)
@@ -1005,7 +1005,7 @@ func _check_wall_hitmark(game: Node, rendered: bool) -> void:
 	game.yaw = 0.0
 
 
-func _check_death_view(game: Node, rendered: bool) -> void:
+func _check_death_view(game: Node) -> void:
 	var arena: Arena = game.session.arena
 	var actor := arena.actors[game.session.own]
 	# Isolate the scripted hits from live AI attacks through the respawn.
@@ -1015,7 +1015,7 @@ func _check_death_view(game: Node, rendered: bool) -> void:
 	actor.health = Arena.MAX_HEALTH
 	actor.motor.reset(Vector3(6, 0.87, 6))
 	await _check_enemy_steps(game, arena)
-	await _check_mob_flash(game, rendered)
+	await _check_mob_stagger(game)
 	arena.actors[-2].motor.reset(Vector3(12, 0.87, 6))
 	await frames(4)
 	var eye_before: float = game.camera.position.y
@@ -1075,38 +1075,30 @@ func _check_enemy_steps(game: Node, arena: Arena) -> void:
 	check(heard[0], "an approaching enemy plays a louder positional footstep in the arena")
 
 
-func _check_mob_flash(game: Node, rendered: bool) -> void:
+func _check_mob_stagger(game: Node) -> void:
 	var arena: Arena = game.session.arena
 	var mob := arena.actors[-2]
 	mob.motor.reset(Vector3(6, 0.87, 2))
 	await frames(15)
-	var center := Vector2i(game.camera.unproject_position(mob.motor.position + Vector3.UP * 0.2))
-	var before: Image
-	if rendered:
-		await RenderingServer.frame_post_draw
-		before = root.get_texture().get_image()
-	var mesh: MeshInstance3D = game.session.view.mob_hit_meshes[-2][0]
-	arena._damage_hit({"collider": mob.motor.solid_body}, Arena.Attack.REVOLVER, game.session.own)
-	for i in range(24):
-		if rendered:
-			await RenderingServer.frame_post_draw
-		else:
-			await physics_frame
-		if mesh.material_overlay:
-			break
-	check(mesh.material_overlay != null, "a damaged mob gets a red overlay")
-	if rendered and mesh.material_overlay:
-		var after := root.get_texture().get_image()
-		var redder_pixels := 0
-		for y in range(center.y - 70, center.y + 70, 4):
-			for x in range(center.x - 60, center.x + 60, 4):
-				var normal := before.get_pixel(x, y)
-				var hit := after.get_pixel(x, y)
-				if hit.r - hit.g > normal.r - normal.g + 0.15:
-					redder_pixels += 1
-		check(redder_pixels > 15, "the mob flash is visible in the rendered arena (%d redder samples)" % redder_pixels)
-	await frames(18)
-	check(mesh.material_overlay == null, "the injured mob returns to its ordinary material")
+	var view: Node = game.session.view
+	var body: Node3D = view.mobs.get(-2, view.actors[-2].get_node("Hull"))
+	view.set_process(false)
+	var start := arena.tick_number
+	arena._damage_hit({"collider": mob.motor.solid_body}, Arena.Attack.SHOTGUN, game.session.own)
+	await frames(14)
+	view.clock = start + 9
+	view._process(0.0)
+	check(body.rotation.x < -0.3, "the rendered mob recoils at the replicated stagger tick")
+	var mesh := body as MeshInstance3D
+	if not mesh:
+		mesh = body.find_children("*", "MeshInstance3D", true, false)[0] as MeshInstance3D
+	check(mesh.material_overlay == null, "stagger does not tint the mob")
+	await frames(12)
+	view.clock = start + 21
+	view._process(0.0)
+	check(is_zero_approx(body.rotation.x) and mob.nav.stagger_until > arena.tick_number,
+		"the mob returns to idle before stagger expires")
+	view.set_process(true)
 
 
 func _has_visible_content(frame: Image) -> bool:

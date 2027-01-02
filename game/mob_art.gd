@@ -2,6 +2,7 @@ extends Node3D
 
 const CombatArt = preload("res://game/combat_art.gd")
 const Motor = preload("res://game/motor.gd")
+const STAGGER_POSE_SECONDS := 0.3
 
 var player: AnimationPlayer
 var skeleton: Skeleton3D
@@ -64,3 +65,13 @@ func present(delta: float, speed: float, crouch: float, current_life: int, shot_
 
 func prepare_ragdoll() -> void:
 	player.pause()
+
+
+static func stagger_angle(elapsed: float) -> float:
+	return -0.48 * sin(PI * clampf(elapsed / STAGGER_POSE_SECONDS, 0.0, 1.0))
+
+
+func present_stagger(delta: float, elapsed: float, current_life: int) -> void:
+	attack_left = 0.0
+	present(delta, 0.0, 0.0, current_life, -1, 0.0, -1.0)
+	rotation.x = stagger_angle(elapsed)

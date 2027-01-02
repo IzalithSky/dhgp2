@@ -326,14 +326,12 @@ func _run() -> void:
 	check(shooter_audio == [1, 1] and victim_audio == [1, 1],
 		"confirmed shot and hit sounds play once and use the listener's perspective through packet loss")
 	var mob := server.arena.actors[-1]
-	var mob_mesh: MeshInstance3D = first.view.mob_hit_meshes[-1][0]
-	var normal_material := mob_mesh.material_override
 	server.arena._damage_hit({"collider": mob.motor.solid_body}, Arena.Attack.REVOLVER, first_id)
-	var mob_flashed := await _until(func(): return mob_mesh.material_overlay != null, 26)
-	check(mob_flashed and mob_mesh.material_override == normal_material and not one.damage_flash.visible,
-		"a confirmed mob hit shows a red overlay on the lossy client without flashing its screen")
-	await frames(18)
-	check(mob_mesh.material_overlay == null, "the mob reverts to its normal appearance while still injured")
+	var stagger_until := mob.nav.stagger_until
+	var stagger_arrived := await _until(func(): return (first.latest_rows[-1][16] == stagger_until
+		and second.latest_rows[-1][16] == stagger_until), 40)
+	check(stagger_until > 0 and stagger_arrived and not one.damage_flash.visible,
+		"both clients receive the same authoritative mob stagger through packet loss")
 	_health(server, first, second, -1, 50)
 	fire = Arena.Attack.SHOTGUN
 	var saw_projectile := [false, false]

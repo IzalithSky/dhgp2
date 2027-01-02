@@ -40,6 +40,7 @@ To keep archers at one revolver hit, set `MOB_HEALTH[Kind.RANGED_AI]` at or belo
 | `CHASE_SPEED` in [game/mob.gd](../game/mob.gd) | Mobs chase at 4.5 m/s (150 u/s). Navigation braking and crowd spacing use this speed. Native walk and run clips play at rates based on measured movement. |
 | `FIXTURE_AGGRO_RANGE`, `RANGED_ATTACK_RANGE`, `BOW_STANDOFF`, `BOW_WINDUP_TICKS`, `RANGED_COOLDOWN_TICKS` in [game/arena.gd](../game/arena.gd) | Test Arena and Alder Landing aggro (17 m), archer attack range (20 m), preferred spacing (5 m), draw (102 ticks), and recovery after release (58 ticks). |
 | `ATTACK_GAP`, `WINDUP_TICKS`, `COOLDOWN_TICKS` in [game/mob.gd](../game/mob.gd) | Skeleton attack gap between hitboxes (1 m), windup (54 ticks), and recovery after a swing (94 ticks). The swing also requires a clear melee trace. |
+| `STAGGER_TICKS`, `STAGGER_DECAY_TICKS` in [game/mob.gd](../game/mob.gd) | Stagger lasts 60 ticks. The separate damage meter triggers at one third of maximum health and drains that amount in 60 ticks. Further hits during stagger leave its deadline in place. |
 
 ## Respawns and objectives
 

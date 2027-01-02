@@ -19,7 +19,6 @@ const INTERPOLATION_TICKS := 6.0
 const CORPSE_FALL_SECONDS := 0.52
 const STEP_CAMERA_SECONDS := 0.05
 const DAMAGE_PEAK_SECONDS := 0.045
-const MOB_HIT_TICKS := 9.0
 const HITMARK_SHADER = preload("res://game/hitmark.gdshader")
 # Leave the descending camera below the top of the crouched hull.
 const STEP_CAMERA_HEADROOM := 0.17
@@ -32,8 +31,6 @@ var mobs: Dictionary[int, MobArt] = {}
 var ragdolls: Dictionary[int, MobRagdoll] = {}
 var enemy_models: EnemyModels
 var fortress_models: Dictionary[String, PackedScene] = {}
-var mob_hit_meshes: Dictionary[int, Array] = {}
-var mob_hit_material := StandardMaterial3D.new()
 var seen_shot := {}
 var projectiles := {}
 var projectile_samples := {}
@@ -72,9 +69,6 @@ func _ready() -> void:
 	var dark_souls := EnemyModels.new()
 	if dark_souls.archive.open(EnemyModels.Archive.find_install(Arena.Parish.configured_path)):
 		enemy_models = dark_souls
-	mob_hit_material.albedo_color = Color(1.0, 0.035, 0.045, 0.72)
-	mob_hit_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mob_hit_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	var material := ShaderMaterial.new()
 	material.shader = HITMARK_SHADER
 	hitmark_mesh.size = Vector2.ONE
@@ -322,22 +316,19 @@ func push(tick: int, own: int, roster: Dictionary, rows: Dictionary, shots: Dict
 				var mob := _mob_art(actor, kind == Arena.Kind.RANGED_AI, template)
 				if mob:
 					mobs[id] = mob
-					mob_hit_meshes[id] = mob.find_children("*", "MeshInstance3D", true, false)
 					shape.hide()
 					held.hide()
-				else:
-					mob_hit_meshes[id] = [shape, marker]
 		var crouch := float(bool(int(row[0][3]) & Motor.CROUCH_STATE))
 		var speed := Motor.horizontal(row[0][1]).length()
 		var grounded := bool(int(row[0][3]) & Motor.GROUNDED_STATE)
+		var stagger_until: int = row[16] if kind != Arena.Kind.PLAYER and row.size() > 16 else 0
 		poses[id] = [row[0][0], row[1], row[2], crouch, row[3] > 0, row[5], row[4], row[6], speed, row[7],
-			row[9], grounded, kind != Arena.Kind.PLAYER, row[11], row[13], row[14]]
+			stagger_until, grounded, kind != Arena.Kind.PLAYER, row[11], row[13], row[14]]
 	for id in actors:
 		if not poses.has(id):
 			weapons.erase(id)
 			ragdolls.erase(id)
 			mobs.erase(id)
-			mob_hit_meshes.erase(id)
 			seen_shot.erase(id)
 			audio.forget_actor(id)
 	_prune(actors, poses)
@@ -452,12 +443,6 @@ func _process(delta: float) -> void:
 			var overlay := actor.get_node_or_null("DebugMobHull") as MeshInstance3D
 			if overlay:
 				overlay.visible = a[4]
-		if mob_hit_meshes.has(id):
-			var hit_age: float = clock - a[10]
-			var overlay := mob_hit_material if a[10] >= 0 and hit_age >= 0.0 and hit_age < MOB_HIT_TICKS else null
-			for mesh: MeshInstance3D in mob_hit_meshes[id]:
-				if mesh.material_overlay != overlay:
-					mesh.material_overlay = overlay
 		if not a[4]:
 			audio.forget_actor(id)
 			var death: Array = a[9]
@@ -487,8 +472,19 @@ func _process(delta: float) -> void:
 			continue
 		actor.position = body_position
 		var speed := lerpf(a[8], b[8], weight)
-		audio.remote_step(id, body_position, a[5], a[11], speed, crouch > 0.5, a[12])
+		var stagger_until: int = a[10]
+		if b[10] > stagger_until and clock >= b[10] - Arena.Mob.STAGGER_TICKS:
+			stagger_until = b[10]
+		var stagger_start := stagger_until - Arena.Mob.STAGGER_TICKS
+		var staggered := stagger_until > 0 and clock >= stagger_start and clock < stagger_until
+		var stagger_elapsed := (clock - stagger_start) * Motor.DT
+		audio.remote_step(id, body_position, a[5], a[11], 0.0 if staggered else speed, crouch > 0.5, a[12])
 		if mobs.has(id):
+			var mob: MobArt = mobs[id]
+			if staggered:
+				mob.present_stagger(delta, stagger_elapsed, a[5])
+				continue
+			mob.rotation.x = 0.0
 			var windup_until: int = a[13]
 			var shot_tick: int = a[7]
 			# Contact can fall between the two snapshots. Switch at the exact
@@ -496,11 +492,13 @@ func _process(delta: float) -> void:
 			if b[7] > shot_tick and b[7] <= clock:
 				shot_tick = b[7]
 				windup_until = 0
+			if shot_tick < stagger_until:
+				shot_tick = -1
 			var windup_progress := -1.0
 			if windup_until > 0:
-				var duration := Arena.BOW_WINDUP_TICKS if mobs[id].ranged else Arena.Mob.WINDUP_TICKS
+				var duration := Arena.BOW_WINDUP_TICKS if mob.ranged else Arena.Mob.WINDUP_TICKS
 				windup_progress = clampf(1.0 - (windup_until - clock) / duration, 0.0, 1.0)
-			mobs[id].present(delta, speed, crouch, a[5], shot_tick, clock, windup_progress)
+			mob.present(delta, speed, crouch, a[5], shot_tick, clock, windup_progress)
 		else:
 			var held: Weapon = weapons.get(id)
 			if held:
@@ -512,10 +510,10 @@ func _process(delta: float) -> void:
 				held.position.y = Motor.EYE.y - crouch * Motor.EYE_DROP
 				if a[7] >= 0 and a[7] != seen_shot.get(id, -1) and a[7] <= clock:
 					seen_shot[id] = a[7]
-					if clock - a[7] < 12.0 and a[15] == a[6]:
+					if a[7] >= stagger_until and clock - a[7] < 12.0 and a[15] == a[6]:
 						held.play_attack(a[15])
 			var hull := actor.get_node("Hull") as MeshInstance3D
-			hull.rotation = Vector3.ZERO
+			hull.rotation = Vector3(MobArt.stagger_angle(stagger_elapsed) if staggered else 0.0, 0.0, 0.0)
 			hull.scale.y = 1.0 - crouch * Motor.HEIGHT_CHANGE / Motor.STANDING_HEIGHT
 			hull.position.y = -crouch * Motor.HEIGHT_CHANGE * 0.5
 	for id in projectiles.keys():
