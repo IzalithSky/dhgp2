@@ -96,7 +96,15 @@ Godot reads the dungeon into memory when you enter it. The server builds collisi
 
 Each of the eight starts has ammunition and a medkit. The fortress has four regions from west to east: West Towers, Cloister, Vault and Gatehouse. Each region has ten capture sites, with up to three active at a time. Hold each site for three seconds. Ten captures in a region open its extraction. Open extractions stay marked as the team clears other regions. Hold any open extraction for five seconds to win the team's mission.
 
-Each region has three enemy spawners. Its opening wave runs when a living player first enters. Reinforcements are due every minute, and a due wave waits for a living player to enter if the region is empty. At wave time, measure each spawner's distance to the nearest living player in that region. The closest spawner sits out and the other two fill vacant slots. Enemies pursue players within their home region. Eliminated players stay out until the next mission. A team wipe ends the run.
+Each region has three enemy spawners with six melee and three ranged slots apiece. Its opening wave runs when a living player first enters. Reinforcements are due every minute, and a due wave waits for a living player to enter if the region is empty. At wave time, measure each spawner's distance to the nearest living player in that region. The closest spawner sits out and the other two fill vacant slots, for 18 enemies in the opening wave. Enemies pursue players within their home region. Eliminated players stay out until the next mission. A team wipe ends the run.
+
+Fortress waves draw on the original regional population, including Dre Vanul, Sukar Wererats, Horrors, Baraq Orcs and Dungeon Skeletons. They use DHGP2's melee and ranged AI. To see their original models, equipment and idle, movement, attack and death animations, prepare the optional client art once using [UE Viewer](https://www.gildor.org/en/projects/umodel).
+
+```sh
+python3 tools/prepare_fortress_mobs.py "$DHGP2_LINEAGE2" --umodel /path/to/umodel
+```
+
+On Linux, add `--wine` if using UE Viewer's Windows executable. The command writes the art under the ignored `local_assets/lineage_mobs/` directory. Godot loads it when the fortress mobs appear. Clients without prepared art use the existing enemy models.
 
 ### Alder Landing
 
@@ -148,7 +156,7 @@ Use only installations you have permission to use for this purpose. Keep the gam
 
 ### Optional Dark Souls enemies
 
-When the game detects a supported Dark Souls Prepare to Die Edition installation, all arenas use the local Hollow archer and the armored Hollow Soldier with a longsword. The game plays their original idle, walk, run and attack animations from the local archives. The sword swing and bow release line up with the server’s attack ticks. Mobs become ragdolls on death. Use the same **Dark Souls PTDE folder** setting or `DHGP2_DARK_SOULS` override as for Undead Parish. The game checks the installation when you enter an arena.
+When the game detects a supported Dark Souls Prepare to Die Edition installation, the local Hollow archer and armored Hollow Soldier with a longsword supply the default enemy look. The game plays their original idle, walk, run and attack animations from the local archives. The sword swing and bow release line up with the server’s attack ticks. Hollows become ragdolls on death. Use the same **Dark Souls PTDE folder** setting or `DHGP2_DARK_SOULS` override as for Undead Parish. The game checks the installation when you enter an arena.
 
 Each player sees the art available on their machine. Missing enemy data falls back to the Synty models or the built-in placeholders. A dedicated server only needs Dark Souls files to host Undead Parish.
 

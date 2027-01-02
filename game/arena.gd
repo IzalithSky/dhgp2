@@ -123,6 +123,7 @@ class Actor:
 	var shotgun_reload := ShotgunReload.NONE
 	var nav: Mob
 	var home_region := -1
+	var npc_template := 0
 
 	func cancel_reload() -> void:
 		reload_queued = false
@@ -281,10 +282,11 @@ func spawn_bots() -> void:
 		add_actor(-2, Kind.RANGED_AI, Map.RANGED_SPAWN)
 
 
-func add_actor(id: int, kind: int, spawn: Vector3) -> void:
+func add_actor(id: int, kind: int, spawn: Vector3, npc_template := 0) -> void:
 	var actor := Actor.new()
 	actor.spawn = spawn
 	actor.kind = kind
+	actor.npc_template = npc_template
 	if kind != Kind.PLAYER and mission is FortressMission:
 		actor.home_region = mission.region_at(to_global(spawn))
 	actor.last_command_tick = tick_number
@@ -448,7 +450,10 @@ func _spawn_wave(wave: CarmickMission.Wave) -> void:
 			if distance < closest_distance:
 				closest = marker
 				closest_distance = distance
-	var slots_per_spawn := CarmickMission.MELEE_PER_SPAWN + CarmickMission.RANGED_PER_SPAWN
+	var fortress := map_id == MapId.ELVEN_FORTRESS and wave.region >= 0
+	var melee_slots := Fortress.Population.MELEE_PER_SPAWN if fortress else CarmickMission.MELEE_PER_SPAWN
+	var ranged_slots := Fortress.Population.RANGED_PER_SPAWN if fortress else CarmickMission.RANGED_PER_SPAWN
+	var slots_per_spawn := melee_slots + ranged_slots
 	var spawn_mask := Motor.SOLID_LAYERS
 	if wave.region >= 0:
 		spawn_mask |= FortressMission.MOB_BOUNDARY_LAYER
@@ -474,8 +479,11 @@ func _spawn_wave(wave: CarmickMission.Wave) -> void:
 					actors[id].spawn = at
 					_try_spawn(actors[id])
 				else:
-					var kind := Kind.MELEE_AI if slot < CarmickMission.MELEE_PER_SPAWN else Kind.RANGED_AI
-					add_actor(id, kind, at)
+					var kind := Kind.MELEE_AI if slot < melee_slots else Kind.RANGED_AI
+					var template := 0
+					if fortress:
+						template = Fortress.Population.template(wave.region, marker.get_index(), slot, kind == Kind.RANGED_AI)
+					add_actor(id, kind, at, template)
 				break
 
 

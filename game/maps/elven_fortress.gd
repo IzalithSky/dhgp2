@@ -2,6 +2,7 @@ extends "res://game/maps/runtime_region.gd"
 
 const Geometry = preload("res://game/maps/fortress/geometry.gd")
 const Packages = Geometry.Packages
+const Population = preload("res://game/maps/fortress/population.gd")
 const INSTALL_MESSAGE := "Elven Fortress needs Lineage II High Five, L2PE 2.3.3 and a JDK. Check Settings and DHGP2_L2PE."
 const NAV_CELL_SIZE := 0.25
 const NAV_AGENT_RADIUS := NAV_CELL_SIZE * 4

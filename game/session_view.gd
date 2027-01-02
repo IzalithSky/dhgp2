@@ -7,6 +7,7 @@ const CombatArt = preload("res://game/combat_art.gd")
 const MobArt = preload("res://game/mob_art.gd")
 const MobRagdoll = preload("res://game/mob_ragdoll.gd")
 const HollowArt = preload("res://game/hollow_art.gd")
+const FortressMobArt = preload("res://game/maps/fortress/mob_art.gd")
 const EnemyModels = preload("res://game/maps/parish/enemy_models.gd")
 const ArenaAudio = preload("res://game/arena_audio.gd")
 const Inventory = preload("res://game/inventory.gd")
@@ -30,6 +31,7 @@ var weapons: Dictionary[int, Weapon] = {}
 var mobs: Dictionary[int, MobArt] = {}
 var ragdolls: Dictionary[int, MobRagdoll] = {}
 var enemy_models: EnemyModels
+var fortress_models: Dictionary[String, PackedScene] = {}
 var mob_hit_meshes: Dictionary[int, Array] = {}
 var mob_hit_material := StandardMaterial3D.new()
 var seen_shot := {}
@@ -255,7 +257,16 @@ func _objective_marker(at: Vector3, pad: Mesh, color: Color, named_site: bool) -
 	return label
 
 
-func _mob_art(actor: Node3D, ranged: bool) -> MobArt:
+func _mob_art(actor: Node3D, ranged: bool, npc_template := 0) -> MobArt:
+	var model_name: String = Arena.Fortress.Population.MODELS.get(npc_template, "")
+	if not model_name.is_empty():
+		if not fortress_models.has(model_name):
+			fortress_models[model_name] = FortressMobArt.load_model(model_name)
+		if fortress_models[model_name]:
+			var fortress_mob := FortressMobArt.new()
+			actor.add_child(fortress_mob)
+			fortress_mob.attach(fortress_models[model_name].instantiate(), ranged)
+			return fortress_mob
 	if enemy_models:
 		var model := enemy_models.instantiate(ranged)
 		if model:
@@ -307,7 +318,8 @@ func push(tick: int, own: int, roster: Dictionary, rows: Dictionary, shots: Dict
 					var draw := overlay.material_override as StandardMaterial3D
 					draw.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 					draw.no_depth_test = true
-				var mob := _mob_art(actor, kind == Arena.Kind.RANGED_AI)
+				var template: int = row[15] if row.size() > 15 else 0
+				var mob := _mob_art(actor, kind == Arena.Kind.RANGED_AI, template)
 				if mob:
 					mobs[id] = mob
 					mob_hit_meshes[id] = mob.find_children("*", "MeshInstance3D", true, false)
@@ -451,6 +463,10 @@ func _process(delta: float) -> void:
 			var death: Array = a[9]
 			if a[12]:
 				actor.position = body_position
+				if mobs.get(id) is FortressMobArt:
+					actor.position.y = death[1] + Motor.STANDING_HEIGHT * 0.5
+					mobs[id].present_death(maxf(0.0, (clock - death[0]) * Motor.DT))
+					continue
 				if not ragdolls.has(id):
 					var mob := mobs.get(id) as MobArt
 					if mob and mob.life != a[5]:

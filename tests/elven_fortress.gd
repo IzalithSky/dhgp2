@@ -5,6 +5,7 @@ const Arena = preload("res://game/arena.gd")
 const Session = preload("res://game/session.gd")
 const Fortress = Arena.Fortress
 const Mission = Arena.CarmickMission
+const FortressMobArt = preload("res://game/maps/fortress/mob_art.gd")
 const MAP_ID := Arena.MapId.ELVEN_FORTRESS
 
 
@@ -46,9 +47,15 @@ func _run() -> void:
 	var mission := arena.mission
 	var player := arena.actors[1].motor
 	var start_region: int = mission.region_at(player.global_position)
-	check(player.grounded and arena.actors.size() == 7 and arena.pickups.size() == 32
+	check(player.grounded and arena.actors.size() == 19 and arena.pickups.size() == 32
 		and mission.regions.size() == 4 and mission.regions[start_region].active.size() == 3,
-		"the occupied region starts six mobs and three objectives, with supplies at all eight starts")
+		"the occupied region starts 18 mobs and three objectives, with supplies at all eight starts")
+	_check_population(arena)
+	for id in arena.actors:
+		var model_name: String = Fortress.Population.MODELS.get(arena.actors[id].npc_template, "")
+		var source := FortressMobArt.LOCAL_ART.path_join(model_name).path_join("model.gltf")
+		if not model_name.is_empty() and FileAccess.file_exists(source):
+			check(session.view.mobs.get(id) is FortressMobArt, "the view selects the NPC's original model")
 	var map := arena.navigation_region.get_navigation_map()
 	var anchor: Vector3 = mission.regions[2].enemy_spawns.get_node("Crypt").position
 	for frame in 90:
@@ -77,6 +84,7 @@ func _run() -> void:
 		check(reachable, "collect supplies from a start at %s" % at)
 
 	_check_waves(arena)
+	_check_all_spawners(arena)
 	_check_region_boundary(arena)
 	_check_vault_chase(arena, mission.regions[2])
 	var gatehouse: Mission = mission.regions[3]
@@ -131,7 +139,48 @@ func _run() -> void:
 			break
 	check(skeleton_height > 0.8 and skeleton_height < 0.9, "seated skeleton prop has the calibrated scale")
 	art.free()
+	_check_original_art()
 	finish("Elven Fortress navigation, waves, supplies, extraction, retry and local scenery")
+
+
+func _check_population(arena: Arena) -> void:
+	for id in arena.actors:
+		if id >= 0:
+			continue
+		var actor := arena.actors[id]
+		var pool: Array = Fortress.Population.REGIONS[actor.home_region][int(actor.kind == Arena.Kind.RANGED_AI)]
+		check(actor.npc_template in pool, "wave mobs use their region and combat role's NPC pool")
+
+
+func _check_original_art() -> void:
+	var checked := {}
+	for model_name: String in Fortress.Population.MODELS.values():
+		if checked.has(model_name):
+			continue
+		checked[model_name] = true
+		var folder := FortressMobArt.LOCAL_ART.path_join(model_name)
+		if not FileAccess.file_exists(folder.path_join("model.gltf")):
+			continue
+		var scene := FortressMobArt.load_model(model_name)
+		check(scene != null, "read original rig, materials and clips for " + model_name)
+		if not scene:
+			continue
+		var mob := FortressMobArt.new()
+		root.add_child(mob)
+		mob.attach(scene.instantiate(), model_name == "skeleton_archer")
+		if FileAccess.file_exists(folder.path_join("equipment.gltf")):
+			var socket := mob.find_child("EquipmentMount", true, false) as BoneAttachment3D
+			check(socket and socket.get_bone_idx() >= 0, "attach original equipment to the animated rig")
+		mob.present(0.1, 4.5, 0.0, 1, -1, 0.0, -1.0)
+		check(mob.player.current_animation == &"run"
+			and mob.player.get_current_animation_position() > 0.0, "play the original run clip")
+		mob.present(0.0, 0.0, 0.0, 1, -1, 10.0, 0.8)
+		check(mob.player.current_animation == &"attack"
+			and mob.player.get_current_animation_position() > 0.0, "sample the original attack during windup")
+		mob.present_death(0.2)
+		check(mob.player.current_animation == &"death"
+			and is_equal_approx(mob.player.get_current_animation_position(), 0.2), "play the original death clip")
+		mob.free()
 
 
 func _check_regional_captures(arena: Arena, region: Mission, player: Arena.Motor) -> void:
@@ -164,24 +213,56 @@ func _check_waves(arena: Arena) -> void:
 	var west: Mission = arena.mission.regions[0]
 	player.reset(west.enemy_spawns.get_child(0).position + Vector3.UP * 0.9)
 	arena.tick()
-	check(arena.actors.size() == 7 and arena.actors.has_all([-4, -5, -6, -7, -8, -9]),
-		"only the occupied region spawns and its nearest spawner sits out")
-	if not arena.actors.has_all([-4, -7]):
+	check(arena.actors.size() == 19 and not arena.actors.has(-1),
+		"only West Towers spawns its opening wave and the closest spawner sits out")
+	_check_spawner_slots(arena, 1)
+	_check_spawner_slots(arena, 2)
+	_check_population(arena)
+	if not arena.actors.has_all([-10, -19]):
 		return
-	var newly_nearest := arena.actors[-4]
-	var farther := arena.actors[-7]
+	var newly_nearest := arena.actors[-10]
+	var farther := arena.actors[-19]
 	arena._eliminate(newly_nearest)
 	arena._eliminate(farther)
 	player.reset(west.enemy_spawns.get_child(1).position + Vector3.UP * 0.9)
 	west.next_wave = arena.tick_number + 1
 	arena.tick()
-	check(arena.actors.has_all([-1, -2, -3]) and newly_nearest.health == 0 and farther.life == 2,
+	check(newly_nearest.health == 0 and farther.life == 2,
 		"the wave uses the player's new position, skips the newly nearest spawner and refills the others")
+	_check_spawner_slots(arena, 0)
+	_check_spawner_slots(arena, 2)
+	check(farther.npc_template == 20351 and farther.kind == Arena.Kind.MELEE_AI,
+		"refilling a vacant slot retains its original NPC and combat role")
 	for id in arena.actors.keys():
 		if id < 0:
 			arena.remove_actor(id)
 	for region: Mission in arena.mission.regions:
 		region.next_wave = 100000
+
+
+func _check_spawner_slots(arena: Arena, spawner_index: int) -> void:
+	for slot in 9:
+		var id := -1 - spawner_index * 9 - slot
+		var kind := Arena.Kind.MELEE_AI if slot < 6 else Arena.Kind.RANGED_AI
+		var actor: Arena.Actor = arena.actors.get(id)
+		check(actor != null and actor.kind == kind and actor.health > 0,
+			"spawner %d fills slot %d with the expected combat role" % [spawner_index, slot])
+
+
+func _check_all_spawners(arena: Arena) -> void:
+	var offset := 0
+	for region: Mission in arena.mission.regions:
+		for closest: Marker3D in region.enemy_spawns.get_children():
+			var players: Array[Vector3] = [closest.global_position]
+			arena._spawn_wave(Mission.Wave.new(region.enemy_spawns, players, offset, region.get_index()))
+			check(arena.actors.size() == 19, "%s opens with a full wave" % region.name)
+			for spawner: Marker3D in region.enemy_spawns.get_children():
+				if spawner != closest:
+					_check_spawner_slots(arena, offset + spawner.get_index())
+			for id in arena.actors.keys():
+				if id < 0:
+					arena.remove_actor(id)
+		offset += region.enemy_spawns.get_child_count()
 
 
 func _check_region_boundary(arena: Arena) -> void:

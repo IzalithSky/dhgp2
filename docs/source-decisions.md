@@ -60,6 +60,10 @@ The original [Java helper](../game/maps/fortress/FortressPackages.java) uses the
 
 Both endpoints read `MAPS/20_20.unr` and `StaticMeshes/Oren_HED_S.usx` for the dungeon interior. The renderer also reads prop packages and textures, adapts the materials and lights for Godot and animates the fire and water. The [mission scene](../game/maps/elven_fortress.tscn) supplies DHGP2 objectives and enemy spawners. Only the authority bakes navigation.
 
+The fortress enemy pools use NPC IDs and regional presence observed in the [L2J Server Datapack](https://bitbucket.org/l2jserver/l2j-server-datapack/) at revision `3ca488dd2bd0bfaca43e378886a3c2e37968153a` (GPL-3.0). The reference files are `src/main/resources/sql/spawnlist.sql` and `src/main/resources/data/stats/npcs/20*.xml`. DHGP2 defines its own spawn positions, wave sizes and combat roles. No Datapack code or spawn table is included.
+
+The optional enemy preparation script uses an external [UE Viewer](https://www.gildor.org/en/projects/umodel) executable (MIT, verified with build 1590) to read the local `LineageMonsters.ukx`, `LineageMonstersTex.utx`, `LineageWeapons.ukx` and `LineageWeaponsTex.utx` packages. The High Five `Npcgrp.dat` and `weapongrp.dat` records identify the meshes and skins. The script transfers the exported ActorX bone tracks into glTF for Godot and keeps locomotion in place. Godot anchors equipment to the original rig and retimes the attack presentation to the server's windup and contact. The Dark Horror uses its base texture in Godot. The executable and generated art remain local.
+
 ## Local map art
 
 DHGP2's `visuals` revision `e943ddbbaa840fb53669f1ae78f23a26cf3d994f` supplies the Alder Landing arena under `game/maps/`, the walkthroughs and lighting under `locations/synty_demos/`, and the import tools. The Synty packs and generated scenes stay in the ignored `Assets/Synty/` directory under their original licenses. The README records the required editions, source paths, and installation commands. [DHGP2 visuals revision](https://github.com/IzalithSky/dhgp2/commit/e943ddbbaa840fb53669f1ae78f23a26cf3d994f) · [Synty licensing](https://syntystore.com/pages/licences-overview)

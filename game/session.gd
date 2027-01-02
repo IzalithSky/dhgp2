@@ -352,6 +352,8 @@ func _publish() -> void:
 		if actor.inventory:
 			rows[id].append(actor.shotgun_reload)
 			rows[id].append(actor.inventory.equipped_id)
+		elif actor.npc_template != 0:
+			rows[id].append(actor.npc_template)
 	var shots := {}
 	for id in arena.projectiles:
 		var shot := arena.projectiles[id]

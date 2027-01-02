@@ -513,8 +513,15 @@ func _check_runtime_map(server: Session, first: Session, second: Session, map_id
 			check(client.arena.map_id == map_id and client.arena.navigation_region.has_node("Masonry")
 				and not client.arena.navigation_region.navigation_mesh
 				and client.local_objectives.points.size() == 3 and client.latest_pickups.size() == 32
-				and (client.latest_rows.size() in [8, 14] if fortress else client.latest_rows.size() == 8),
+				and (client.latest_rows.size() in [20, 38] if fortress else client.latest_rows.size() == 8),
 				"clients load collision and receive local objectives, pickups and mobs")
+			if fortress:
+				for id in client.latest_rows:
+					if id < 0:
+						var row: Array = client.latest_rows[id]
+						check(row.size() > 15 and row[15] == server.arena.actors[id].npc_template
+							and Arena.Fortress.Population.MODELS.has(row[15]),
+							"both clients receive the server's original fortress NPC template")
 		var arena := server.arena
 		for id in arena.actors.keys():
 			if id < 0:
