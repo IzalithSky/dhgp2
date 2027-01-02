@@ -1171,8 +1171,11 @@ func _combat() -> void:
 		for i in range(3):
 			world.tick()
 		check(target.health < previous_health, "point-blank weapon %d hits the aimed target" % weapon)
-		check(world.traces.has(effect) and world.traces[effect][0].z > world.traces[effect][1].z,
-			"weapon %d leaves a trace on a close impact" % weapon)
+		if weapon == Arena.Attack.MELEE:
+			check(not world.traces.has(effect), "a point-blank melee hit produces no beam")
+		else:
+			check(world.traces.has(effect) and world.traces[effect][0].z > world.traces[effect][1].z,
+				"weapon %d leaves a trace on a close impact" % weapon)
 		world.projectiles.clear()
 
 	# The eye clears the low combat barrier but the barrel does not.

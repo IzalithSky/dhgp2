@@ -55,13 +55,17 @@ var backdrop: ColorRect
 var center: CenterContainer
 var menu: VBoxContainer
 var hud: Control
-var hud_status: Label
+var hud_health: Label
+var hud_ammo: Label
 var sprite_hud: HalfLifeHud
-var hud_help: Label
-var hud_objectives: Label
 var hud_crosshair: Label
-var hud_pickup: Label
+var session_info: VBoxContainer
+var info_status: Label
+var info_help: Label
+var info_objectives: Label
+var info_pickup: Label
 var inventory_layer: ColorRect
+var inventory_content: VBoxContainer
 var inventory_grid: InventoryGrid
 var damage_flash: TextureRect
 var theme: Theme
@@ -269,13 +273,8 @@ func _build_canvas() -> void:
 	sprite_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(sprite_hud)
 	sprite_hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	hud_status = _hud_panel(Control.PRESET_BOTTOM_LEFT, Vector2(24, -88))
-	hud_help = _hud_panel(Control.PRESET_TOP_LEFT, Vector2(24, 24))
-	hud_objectives = _hud_panel(Control.PRESET_TOP_LEFT, Vector2(24, 68))
-	hud_objectives.get_parent().hide()
-	hud_pickup = _hud_panel(Control.PRESET_CENTER_BOTTOM, Vector2(0, -148))
-	hud_pickup.get_parent().grow_horizontal = Control.GROW_DIRECTION_BOTH
-	hud_pickup.get_parent().hide()
+	hud_health = _hud_counter(Control.PRESET_BOTTOM_LEFT, Vector2(24, -24))
+	hud_ammo = _hud_counter(Control.PRESET_BOTTOM_RIGHT, Vector2(-24, -24))
 	_build_inventory()
 
 	backdrop = ColorRect.new()
@@ -301,6 +300,7 @@ func _build_inventory() -> void:
 	panel.add_theme_stylebox_override("panel", _style(Color("#101f2d"), Color("#526f83")))
 	align.add_child(panel)
 	var content := VBoxContainer.new()
+	inventory_content = content
 	content.add_theme_constant_override("separation", 10)
 	panel.add_child(content)
 	var heading := Label.new()
@@ -315,6 +315,22 @@ func _build_inventory() -> void:
 	hint.add_theme_font_size_override("font_size", 16)
 	hint.add_theme_color_override("font_color", MUTED)
 	content.add_child(hint)
+	session_info = VBoxContainer.new()
+	session_info.add_theme_constant_override("separation", 4)
+	content.add_child(session_info)
+	info_status = _info_label(INK)
+	info_objectives = _info_label(ACCENT)
+	info_pickup = _info_label(INK)
+	info_help = _info_label(MUTED)
+
+
+func _info_label(color: Color) -> Label:
+	var label := Label.new()
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.add_theme_font_size_override("font_size", 15)
+	label.add_theme_color_override("font_color", color)
+	session_info.add_child(label)
+	return label
 
 
 func _set_inventory(open: bool) -> void:
@@ -328,6 +344,8 @@ func _set_inventory(open: bool) -> void:
 	reload_hold_ticks = -1
 	if open:
 		inventory_grid.show_items(session.local_inventory(), session.local_equipped_id())
+		_refresh_help()
+	session.view.set_objective_labels_visible(open)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if open else Input.MOUSE_MODE_CAPTURED
 
 
@@ -358,11 +376,13 @@ func _build_damage_flash() -> void:
 	damage_flash.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 
-func _hud_panel(anchor: int, offset: Vector2) -> Label:
+func _hud_counter(anchor: int, offset: Vector2) -> Label:
 	var panel := PanelContainer.new()
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(panel)
 	panel.set_anchors_and_offsets_preset(anchor, Control.PRESET_MODE_MINSIZE)
+	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN if anchor == Control.PRESET_BOTTOM_RIGHT else Control.GROW_DIRECTION_END
 	panel.position += offset
 	var label := Label.new()
 	label.add_theme_font_size_override("font_size", 16)
@@ -388,12 +408,15 @@ func _show(next: String) -> void:
 	inventory_layer.hide()
 	hud.visible = next == ""
 	backdrop.visible = next != ""
+	if session.view:
+		session.view.set_objective_labels_visible(next == "pause")
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if next == "" else Input.MOUSE_MODE_VISIBLE
+	if session_info.get_parent() != inventory_content:
+		session_info.reparent(inventory_content, false)
 	for child in center.get_children():
 		center.remove_child(child)
 		child.queue_free()
 	if next == "":
-		_refresh_help()
 		return
 	backdrop.color = Color("#091520d9") if session.own != 0 else Color("#0c1824")
 	var panel := PanelContainer.new()
@@ -464,11 +487,14 @@ func _show(next: String) -> void:
 			_button("Settings", "Settings", _open_submenu.bind("settings"))
 			_button("Leave", "Leave Session", session.leave)
 			_button("Exit", "Exit Game", _exit_game)
+			session_info.reparent(menu, false)
+			_refresh_help()
 		"result":
 			var won: bool = session.mission_state["phase"] == Arena.CarmickMission.Phase.VICTORY
 			_title("Victory" if won else "Game Over", "Extraction complete" if won else "No players survived")
 			if session.mode == Session.Mode.SINGLEPLAYER:
 				_button("Retry", "Retry", _retry_mission)
+			_button("GameMenu", "Game Menu", _show.bind("pause"))
 			_button("Leave", "Return to Main Menu", session.leave)
 		"bindings":
 			_title("Key Bindings", "Choose a slot, then press a key, click, or scroll.")
@@ -720,18 +746,15 @@ func _exit_game() -> void:
 func _escape() -> void:
 	match page:
 		"":
-			if inventory_layer.visible:
+			if inventory_layer.visible and session.local_health() > 0:
 				_set_inventory(false)
-				return
-			if session.mission_finished() or (session.mode == Session.Mode.SINGLEPLAYER
-					and session.arena.mission and session.local_health() <= 0):
 				return
 			_show("pause")
 		"pause": _show("")
 		"singleplayer", "host", "join": _show("main")
 		"bindings", "settings": _back()
 		"connecting": session.stop()
-		"result": session.leave()
+		"result": _show("pause")
 		"main": _exit_game()
 
 
@@ -847,10 +870,11 @@ func _ended(reason: String) -> void:
 
 
 func _refresh_help() -> void:
-	hud_help.text = "%s / %s / %s / %s   weapons    %s   reload / hold to unload    %s   inventory    %s   heal    %s   zoom    %s   crouch    %s   sprint    Esc   menu" % [
+	info_help.text = "%s / %s / %s / %s weapons  ·  %s reload (hold to unload)\n%s inventory  ·  %s pick up  ·  %s heal  ·  %s zoom  ·  %s crouch  ·  %s sprint  ·  Esc menu" % [
 		bindings.description("hitscan"), bindings.description("projectile"), bindings.description("melee"),
 		bindings.description("crossbow"), bindings.description("reload"), bindings.description("inventory"),
-		bindings.description("heal"), bindings.description("zoom"), bindings.description("crouch"), bindings.description("sprint")]
+		bindings.description("interact"), bindings.description("heal"), bindings.description("zoom"),
+		bindings.description("crouch"), bindings.description("sprint")]
 
 
 func _input(event: InputEvent) -> void:
@@ -867,7 +891,7 @@ func _input(event: InputEvent) -> void:
 		return
 	var escape: bool = event is InputEventKey and event.pressed and not event.echo and (
 		event.physical_keycode == KEY_ESCAPE or event.keycode == KEY_ESCAPE)
-	if escape or (page in ["", "pause"] and event.is_action_pressed("menu")):
+	if escape or (page in ["", "pause", "result"] and event.is_action_pressed("menu")):
 		get_viewport().set_input_as_handled()
 		_escape()
 	elif page == "" and session.own != 0 and session.local_health() > 0 \
@@ -979,34 +1003,19 @@ func _zoom_sensitivity() -> float:
 func _process(delta: float) -> void:
 	if not camera or session.own == 0 or page == "result":
 		return
-	var objectives := session.mission_state
-	var defeated: bool = objectives.get("phase") == Arena.CarmickMission.Phase.DEFEAT
-	if session.mission_finished():
-		if defeated:
-			if page != "":
-				_show("")
-			defeat_elapsed += delta
-		if not defeated or defeat_elapsed >= DEFEAT_SCREEN_DELAY:
-			weapon_layer.hide()
-			view_weapon.hide()
-			_show("result")
-			return
+	var defeated: bool = session.mission_state.get("phase") == Arena.CarmickMission.Phase.DEFEAT
+	if defeated:
+		defeat_elapsed += delta
+	if page == "" and session.mission_finished() and (not defeated or defeat_elapsed >= DEFEAT_SCREEN_DELAY):
+		weapon_layer.hide()
+		view_weapon.hide()
+		_show("result")
+		return
+	var health := session.local_health()
+	if page == "pause" or inventory_layer.visible:
+		_update_session_info(health)
 	if get_tree().paused:
 		return
-	var local_objectives := session.local_objectives
-	var objectives_visible := not local_objectives.is_empty() and not defeated
-	hud_objectives.get_parent().visible = objectives_visible
-	if objectives_visible:
-		if local_objectives["phase"] == Arena.CarmickMission.Phase.EXTRACTION:
-			hud_objectives.text = "Hold the extraction zone for 5 seconds"
-			if session.arena.map_id == Arena.MapId.UNDEAD_PARISH:
-				hud_objectives.text = "Take the east yard stairs to the church roof  ·  Hold for 5 seconds"
-		else:
-			hud_objectives.text = "Capture points  %d / %d  ·  Hold each zone for 3 seconds" % [
-				local_objectives["captured"], session.local_mission.capture_limit]
-		if session.arena.map_id == Arena.MapId.ELVEN_FORTRESS:
-			hud_objectives.text = "%s  ·  %s" % [session.local_mission.name.capitalize(), hud_objectives.text]
-	var health := session.local_health()
 	if inventory_layer.visible:
 		if health > 0:
 			inventory_grid.show_items(session.local_inventory(), session.local_equipped_id())
@@ -1037,7 +1046,6 @@ func _process(delta: float) -> void:
 		_fall_camera(death, delta)
 	# Predict number keys until acknowledged. Inventory actions and respawns
 	# then drive both the HUD and the view model from the equipped item.
-	var items := session.local_inventory()
 	if selection == 0 and (session.mode != Session.Mode.CLIENT or session.ack >= selection_seq):
 		weapon = session.local_weapon() as Arena.Attack
 	var loaded := session.local_ammo(weapon)
@@ -1049,7 +1057,6 @@ func _process(delta: float) -> void:
 	var sprinting: bool = health > 0 and Arena.AMMO_CAPACITY[weapon] > 0 and session.local_sprinting()
 	view_weapon.set_sprint_pose(sprinting, delta)
 	var reloading := health > 0 and not sprinting and weapon != Arena.Attack.NONE and session.local_reload_weapon() == weapon
-	var reserve := Inventory.count(items, Arena.AMMO_TYPE[weapon])
 	if reloading and weapon == Arena.Attack.SHOTGUN:
 		var stage := session.local_shotgun_reload()
 		var duration: int = Arena.SHOTGUN_RELOAD_TICKS[stage.x]
@@ -1064,21 +1071,43 @@ func _process(delta: float) -> void:
 		seen_local_shot = shot.x
 		if (view_weapon.visible or view_weapon.studio) and health > 0 and shot.y == weapon:
 			view_weapon.play_attack(shot.y, session.view.audio.local_contact_tick == shot.x)
-	var held_weapon: String = Inventory.WEAPON_NAMES[weapon]
-	if weapon == Arena.Attack.MELEE and view_weapon.studio:
+	var ammo_type: int = Arena.AMMO_TYPE[weapon]
+	var total := loaded + Inventory.count(session.local_inventory(), ammo_type)
+	sprite_hud.update_values(health, ammo_type, loaded, total)
+	hud_health.get_parent().visible = health > 0 and not sprite_hud.shows_health()
+	hud_health.text = "%d HP" % health
+	hud_ammo.get_parent().visible = health > 0 and ammo_type != Inventory.Ammo.NONE and not sprite_hud.shows_ammo()
+	hud_ammo.text = "%d / %d" % [loaded, total]
+
+
+func _update_session_info(health: int) -> void:
+	var objectives := session.local_objectives
+	info_objectives.visible = not objectives.is_empty() and not session.mission_finished()
+	if info_objectives.visible:
+		if objectives["phase"] == Arena.CarmickMission.Phase.EXTRACTION:
+			info_objectives.text = "Hold the extraction zone for 5 seconds"
+			if session.arena.map_id == Arena.MapId.UNDEAD_PARISH:
+				info_objectives.text = "Take the east yard stairs to the church roof  ·  Hold for 5 seconds"
+		else:
+			info_objectives.text = "Capture points  %d / %d  ·  Hold each zone for 3 seconds" % [
+				objectives["captured"], session.local_mission.capture_limit]
+		if session.arena.map_id == Arena.MapId.ELVEN_FORTRESS:
+			info_objectives.text = "%s  ·  %s" % [session.local_mission.name.capitalize(), info_objectives.text]
+	var items := session.local_inventory()
+	var equipped := session.local_weapon()
+	var held_weapon: String = Inventory.WEAPON_NAMES[equipped]
+	if equipped == Arena.Attack.MELEE and view_weapon.studio:
 		held_weapon = "Crowbar"
-	sprite_hud.update_values(health, Arena.AMMO_TYPE[weapon], loaded, reserve)
-	if health > 0 and Arena.AMMO_CAPACITY[weapon] > 0 and not sprite_hud.shows_ammo():
-		held_weapon += "   %d / %d" % [loaded, Arena.AMMO_CAPACITY[weapon]]
-		if reloading:
+	var capacity: int = Arena.AMMO_CAPACITY[equipped]
+	if health > 0 and capacity > 0:
+		var reserve := Inventory.count(items, Arena.AMMO_TYPE[equipped])
+		held_weapon += "   %d / %d   ·   %d reserve" % [session.local_ammo(equipped), capacity, reserve]
+		if session.local_reload_weapon() == equipped:
 			held_weapon += "   Reloading…"
-		held_weapon += "   ·   %d reserve" % reserve
-	elif reloading:
-		held_weapon += "   Reloading…"
 	var status := PackedStringArray()
 	if health <= 0:
 		status.append("Eliminated" if session.arena.mission else "Respawning…")
-	elif not sprite_hud.shows_health():
+	else:
 		status.append("%d HP" % health)
 	var medkits := Inventory.count(items, Inventory.MEDKIT)
 	if health > 0 and medkits > 0:
@@ -1086,9 +1115,9 @@ func _process(delta: float) -> void:
 	status.append(held_weapon)
 	status.append("%.0f u/s" % (session.local_speed() / Motor.QUAKE_UNIT))
 	status.append("%d FPS" % Engine.get_frames_per_second())
-	hud_status.text = "   |   ".join(status)
-	var pickup := session.aimed_pickup(yaw, pitch) if health > 0 and page == "" and not inventory_layer.visible else []
-	hud_pickup.get_parent().visible = not pickup.is_empty()
+	info_status.text = "   |   ".join(status)
+	var pickup := session.aimed_pickup(yaw, pitch) if health > 0 else []
+	info_pickup.visible = not pickup.is_empty()
 	if not pickup.is_empty():
 		var kind: int = pickup[1]
 		var dropped := Inventory.weapon_type(kind)
@@ -1102,7 +1131,7 @@ func _process(delta: float) -> void:
 			full = Inventory.room_for(items, kind) == 0
 			label += " ×%d" % pickup[2]
 		var prompt := "Inventory full   ·" if full else bindings.description("interact") + "   Pick up"
-		hud_pickup.text = "%s %s" % [prompt, label]
+		info_pickup.text = "%s %s" % [prompt, label]
 
 
 func _fall_camera(death: Array, delta: float) -> void:

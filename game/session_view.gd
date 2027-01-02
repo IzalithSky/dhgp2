@@ -59,6 +59,7 @@ var damage_angles := Vector2.ZERO
 var damage_strength := 0.0
 var capture_markers: Array[Label3D] = []
 var extraction_markers: Array[Label3D] = []
+var objective_labels_visible := false
 var displayed_mission: Arena.CarmickMission
 var debug_mobs := OS.is_debug_build() and OS.get_environment("DHGP2_DEBUG_MOBS") == "1"
 
@@ -243,12 +244,27 @@ func _objective_marker(at: Vector3, pad: Mesh, color: Color, named_site: bool) -
 	label.fixed_size = named_site
 	label.pixel_size = 0.00085 if named_site else 0.016
 	label.modulate = color
+	_set_objective_label_alpha(label)
 	add_child(label)
 	var surface := _mesh(pad, Color(color, 0.24), label, true)
 	surface.position.y = -2.07
 	surface.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	(surface.material_override as StandardMaterial3D).transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	return label
+
+
+func set_objective_labels_visible(show_labels: bool) -> void:
+	objective_labels_visible = show_labels
+	for marker in capture_markers:
+		_set_objective_label_alpha(marker)
+	for marker in extraction_markers:
+		_set_objective_label_alpha(marker)
+
+
+func _set_objective_label_alpha(label: Label3D) -> void:
+	# The floor zone is a child mesh with its own material.
+	label.modulate.a = float(objective_labels_visible)
+	label.outline_modulate.a = label.modulate.a
 
 
 func _mob_art(actor: Node3D, ranged: bool, npc_template := 0) -> MobArt:
@@ -379,9 +395,7 @@ func push(tick: int, own: int, roster: Dictionary, rows: Dictionary, shots: Dict
 			continue
 		var line := BoxMesh.new()
 		line.size = Vector3(0.025, 0.025, start.distance_to(end))
-		var tint := Color("#e6b5ff") if beam[3] == Arena.Attack.MELEE else Weapon.TRACER_COLOR
-		if beam[3] == Arena.Attack.BOW:
-			tint = Weapon.PROJECTILE_COLOR
+		var tint := Weapon.PROJECTILE_COLOR if beam[3] == Arena.Attack.BOW else Weapon.TRACER_COLOR
 		var shape := _mesh(line, tint, null, true)
 		shape.position = (start + end) / 2.0
 		shape.look_at(end, Vector3.FORWARD if absf((end - start).normalized().y) > 0.99 else Vector3.UP)

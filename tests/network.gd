@@ -684,12 +684,16 @@ func _check_carmick_defeat(server: Session, client: Session, host_ui: Node, clie
 	arena._eliminate(arena.actors[server.own])
 	await frames(40)
 	check(host_ui.page == "" and not server.mission_finished(), "the host's death camera plays while a teammate survives")
+	host_ui._escape()
+	check(host_ui.page == "pause", "the eliminated host can open the game menu while a teammate survives")
+	host_ui._escape()
 	client_ui._show("pause")
 	arena._eliminate(arena.actors[client.own])
 	await frames(45)
 	check(client.mission_state.get("phase") == Arena.CarmickMission.Phase.DEFEAT
-		and client_ui.page == "" and client_ui.camera.rotation.z > deg_to_rad(38),
-		"the last death closes the game menu and plays the client's death camera")
+		and client_ui.page == "pause" and client_ui.camera.rotation.z > deg_to_rad(38),
+		"the last death leaves the client's game menu open")
+	client_ui._escape()
 	await frames(100)
 	check(host_ui.page == "" and client_ui.page == "", "both death views stay visible during the defeat delay")
 	var finished := await _until(func(): return host_ui.page == "result" and client_ui.page == "result", 100)

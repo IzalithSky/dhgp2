@@ -12,7 +12,7 @@ var divider: Texture2D
 var ammo_icons: Dictionary[int, Texture2D] = {}
 var health := 0
 var loaded := 0
-var reserve := 0
+var total := 0
 var ammo := Inventory.Ammo.NONE
 
 
@@ -35,13 +35,13 @@ func set_pack(pack: HalfLife) -> void:
 	queue_redraw()
 
 
-func update_values(hp: int, kind: int, in_weapon: int, in_inventory: int) -> void:
-	if health == hp and ammo == kind and loaded == in_weapon and reserve == in_inventory:
+func update_values(hp: int, kind: int, in_weapon: int, total_rounds: int) -> void:
+	if health == hp and ammo == kind and loaded == in_weapon and total == total_rounds:
 		return
 	health = hp
 	ammo = kind as Inventory.Ammo
 	loaded = in_weapon
-	reserve = in_inventory
+	total = total_rounds
 	queue_redraw()
 
 
@@ -61,13 +61,13 @@ func _draw() -> void:
 		_draw_number(str(health), Vector2(62, baseline - 24), tint)
 	if shows_ammo():
 		var ammo_icon := ammo_icons[ammo]
-		var reserve_text := str(reserve)
+		var total_text := str(total)
 		var loaded_text := str(loaded)
 		var right := size.x - 24
-		var tint := LOW_HEALTH if loaded == 0 and reserve == 0 else AMBER
+		var tint := LOW_HEALTH if total == 0 else AMBER
 		_draw_glyph(ammo_icon, Vector2(right - 24, baseline - 24), tint)
-		right -= 30 + reserve_text.length() * 20
-		_draw_number(reserve_text, Vector2(right, baseline - 24), tint)
+		right -= 30 + total_text.length() * 20
+		_draw_number(total_text, Vector2(right, baseline - 24), tint)
 		right -= 10
 		_draw_glyph(divider, Vector2(right, baseline - 32), tint)
 		right -= 8 + loaded_text.length() * 20

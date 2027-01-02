@@ -1247,7 +1247,6 @@ func _swing(id: int, trace: AttackTrace) -> void:
 	_sound(cue, trace.muzzle, id, Attack.MELEE if player else Attack.NONE)
 	if not trace.hit.is_empty():
 		_impact(trace.hit, Attack.MELEE, id, trace.end.direction_to(trace.muzzle), null, next_effect)
-	traces[next_effect] = [trace.muzzle, trace.end, tick_number + 8, Attack.MELEE]
 	next_effect += 1
 
 

@@ -94,10 +94,9 @@ func _run() -> void:
 	check(ambience.playing and ambience.stream.loop and ambience.bus == &"Ambience"
 		and is_equal_approx(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("Ambience")), -13.0),
 		"entering the arena starts the quieter ambient loop")
-	var status := game.hud_status as Label
-	check(status.is_visible_in_tree() and status.text.ends_with(" FPS")
-		and status.text.trim_suffix(" FPS").rsplit(" ", false, 1)[-1].is_valid_int(),
-		"gameplay HUD shows a numeric FPS counter")
+	check((game.sprite_hud.shows_health() or game.hud_health.text == "100 HP")
+		and _ammo_shown(game, Arena.Attack.REVOLVER, 6) and game.hud_crosshair.is_visible_in_tree()
+		and not game.session_info.is_visible_in_tree(), "gameplay shows health, loaded and total ammo, and the crosshair")
 	if game.half_life:
 		_check_half_life_hud(game)
 		await _check_half_life(game)
@@ -184,7 +183,9 @@ func _run() -> void:
 	_send_key(KEY_ESCAPE, false)
 	await frames(2)
 	var resume := game.find_child("Resume", true, false) as Button
-	check(not status.is_visible_in_tree(), "the FPS counter hides with the gameplay HUD")
+	check(not game.hud.is_visible_in_tree() and game.info_status.is_visible_in_tree()
+		and game.info_status.text.ends_with(" FPS") and game.info_help.is_visible_in_tree(),
+		"the game menu shows performance counters and controls")
 	check(resume != null and resume.has_focus(), "Escape opens the game menu and focuses Resume")
 	if rendered:
 		var resized := Vector2i(1024, 768)
@@ -192,7 +193,8 @@ func _run() -> void:
 		await frames(4)
 		await RenderingServer.frame_post_draw
 		var frame := root.get_texture().get_image()
-		check(root.size == resized and _has_visible_content(frame),
+		check(root.size == resized and _has_visible_content(frame)
+			and root.get_visible_rect().encloses(game.center.get_child(0).get_global_rect()),
 			"resized standalone window renders the game menu")
 		check(frame.get_width() * 9 == frame.get_height() * 16,
 			"4:3 window preserves a 16:9 render area, got %s" % frame.get_size())
@@ -242,8 +244,15 @@ func _check_carmick(game: Node) -> void:
 	if not arena or not arena.actors.has(1):
 		game.session.stop()
 		return
-	check(game.hud_objectives.get_parent().visible and game.hud_objectives.text.contains("0 / 10"),
-		"Carmick shows its capture goal in the HUD")
+	var markers: Array[Label3D] = game.session.view.capture_markers
+	check(markers.any(func(marker: Label3D): return marker.visible and marker.modulate.a == 0.0),
+		"active capture zones keep their floor pads with hidden floating text")
+	game._escape()
+	await frames(2)
+	check(game.info_objectives.is_visible_in_tree() and game.info_objectives.text.contains("0 / 10")
+		and markers.any(func(marker: Label3D): return marker.visible and marker.modulate.a > 0.0),
+		"the game menu shows the capture goal and active objective labels")
+	game._escape()
 	if OS.get_environment("DHGP2_DEBUG_MOBS") == "1":
 		var shown: Node3D = game.session.view.actors.get(-1)
 		var marker := shown.get_node_or_null("DebugMobHull") as MeshInstance3D if shown else null
@@ -286,6 +295,11 @@ func _check_carmick(game: Node) -> void:
 	await frames(8)
 	_send_key(KEY_ESCAPE, true)
 	_send_key(KEY_ESCAPE, false)
+	await frames(6)
+	check(game.page == "pause" and game.info_status.text.contains("Eliminated") and paused,
+		"Escape opens the ordinary game menu during the defeat delay")
+	_send_key(KEY_ESCAPE, true)
+	_send_key(KEY_ESCAPE, false)
 	await frames(36)
 	var floor_y: float = arena.actors[1].death[1]
 	check(arena.mission.phase == Arena.CarmickMission.Phase.DEFEAT and game.page == ""
@@ -293,15 +307,25 @@ func _check_carmick(game: Node) -> void:
 		and absf(game.camera.rotation.z - deg_to_rad(40)) < 0.05
 		and not game.weapon_layer.visible and not game.hud_crosshair.visible,
 		"Carmick plays the death camera with the arena visible during defeat")
-	await frames(100)
+	await frames(62)
 	check(game.page == "", "the defeat screen stays hidden well after the camera settles")
-	for i in 100:
-		if game.page == "result":
+	game._escape()
+	for i in 155:
+		if game.defeat_elapsed >= 3.0:
 			break
 		await physics_frame
+	check(game.page == "pause" and game.defeat_elapsed >= 3.0,
+		"Game Over waits while the player is using the game menu")
+	game._escape()
+	await frames(4)
 	check(game.page == "result" and Time.get_ticks_msec() - defeated_at >= 2950
 		and game.find_child("Retry", true, false) != null,
 		"Carmick opens Game Over with a Singleplayer retry after three seconds")
+	_send_key(KEY_ESCAPE, true)
+	_send_key(KEY_ESCAPE, false)
+	await frames(4)
+	check(game.page == "pause" and game.find_child("Leave", true, false) != null,
+		"Escape opens the ordinary game menu after Game Over")
 	game.session.stop()
 
 
@@ -458,10 +482,10 @@ func _check_half_life_hud(game: Node) -> void:
 	var atlas: String = game.half_life.directory.path_join("sprites/640hud7.spr")
 	if not FileAccess.file_exists(atlas):
 		return
-	check(hud.shows_health() and hud.health == Arena.MAX_HEALTH and not game.hud_status.text.contains(" HP"),
+	check(hud.shows_health() and hud.health == Arena.MAX_HEALTH and not game.hud_health.is_visible_in_tree(),
 		"the local health cross and digits replace the text counter")
-	check(hud.shows_ammo() and hud.loaded == 6 and hud.reserve == Inventory.STARTER_AMMO[Inventory.Ammo.CARTRIDGE],
-		"the local ammo HUD shows the current weapon load and reserve")
+	check(hud.shows_ammo() and hud.loaded == 6 and hud.total == 6 + Inventory.STARTER_AMMO[Inventory.Ammo.CARTRIDGE],
+		"the local ammo HUD shows the current weapon load and total")
 	hud.update_values(25, Inventory.Ammo.NONE, 0, 0)
 	check(hud.shows_health() and not hud.shows_ammo(), "a weapon without ammo hides only the ammo counter")
 	hud.update_values(0, Inventory.Ammo.CARTRIDGE, 0, 0)
@@ -469,10 +493,11 @@ func _check_half_life_hud(game: Node) -> void:
 
 
 func _ammo_shown(game: Node, weapon: int, loaded: int) -> bool:
+	var ammo: int = Arena.AMMO_TYPE[weapon]
+	var total := loaded + Inventory.count(game.session.local_inventory(), ammo)
 	if game.sprite_hud.shows_ammo():
-		return game.sprite_hud.ammo == Arena.AMMO_TYPE[weapon] and game.sprite_hud.loaded == loaded
-	return game.hud_status.text.contains("%s   %d / %d" % [
-		Inventory.WEAPON_NAMES[weapon], loaded, Arena.AMMO_CAPACITY[weapon]])
+		return game.sprite_hud.ammo == ammo and game.sprite_hud.loaded == loaded and game.sprite_hud.total == total
+	return game.hud_ammo.is_visible_in_tree() and game.hud_ammo.text == "%d / %d" % [loaded, total]
 
 
 func _check_half_life(game: Node) -> void:
@@ -517,7 +542,8 @@ func _check_half_life(game: Node) -> void:
 		check(gun.sequence == ["", "fire1", "shoot", "attack1miss", "fire1"][weapon],
 			"slot %d uses its primary attack sequence" % weapon)
 		if weapon == Arena.Attack.MELEE:
-			check(game.hud_status.text.contains("Crowbar"), "the equipped crowbar is named in the HUD")
+			check(not game.hud_ammo.is_visible_in_tree() and not game.sprite_hud.shows_ammo(),
+				"the equipped crowbar has no ammo counter")
 			game.view_weapon.play_attack(weapon, true)
 			check(gun.sequence == "attack2hit", "contact selects the crowbar hit sequence")
 	game._choose_weapon(Arena.Attack.REVOLVER)
@@ -750,10 +776,11 @@ func _check_crossbow(game: Node) -> void:
 	_send_key(KEY_R, false)
 	await frames(6)
 	var reload_pose: bool = studio.sequence == "reload" if studio else game.view_weapon.visual.position.y < -0.4
-	check(_ammo_shown(game, Arena.Attack.CROSSBOW, 4) and game.hud_status.text.contains("Reloading") and reload_pose,
+	check(_ammo_shown(game, Arena.Attack.CROSSBOW, 4) and not game.session_info.is_visible_in_tree()
+		and game.session.local_reload_weapon() == Arena.Attack.CROSSBOW and reload_pose,
 		"tapping R starts the first-person crossbow reload")
 	await frames(Arena.RELOAD_TICKS[Arena.Attack.CROSSBOW])
-	check(_ammo_shown(game, Arena.Attack.CROSSBOW, 5) and not game.hud_status.text.contains("Reloading")
+	check(_ammo_shown(game, Arena.Attack.CROSSBOW, 5) and game.session.local_reload_weapon() == Arena.Attack.NONE
 		and game.view_weapon.visual.position.is_zero_approx(),
 		"reload completion restores the loaded count and raises the crossbow")
 	_send_key(KEY_1, true)
@@ -768,8 +795,17 @@ func _check_inventory(game: Node, rendered: bool) -> void:
 	var before := Inventory.count(actor.inventory.stacks, ammo)
 	game.pitch = -0.5
 	await frames(4)
-	check(game.hud_pickup.visible and game.hud_pickup.text.contains("Shotgun shells"),
-		"looking at the spawn supplies shows the F pickup prompt")
+	check(not game.info_pickup.is_visible_in_tree(), "looking at supplies leaves the gameplay HUD clear")
+	game._set_inventory(true)
+	await frames(4)
+	await process_frame
+	await process_frame
+	check(game.info_pickup.is_visible_in_tree() and game.info_pickup.text.contains("Shotgun shells")
+		and game.info_help.is_visible_in_tree() and game.info_status.text.ends_with(" FPS"),
+		"the inventory shows the targeted supplies, controls and performance counters (%s, %s, %s, %s)" % [
+			game.info_pickup.is_visible_in_tree(), game.info_pickup.text,
+			game.info_help.is_visible_in_tree(), game.info_status.text])
+	game._set_inventory(false)
 	_send_key(KEY_F, true)
 	_send_key(KEY_F, false)
 	Input.flush_buffered_events()
@@ -788,7 +824,8 @@ func _check_inventory(game: Node, rendered: bool) -> void:
 	var grid: Control = game.inventory_grid
 	if rendered:
 		await RenderingServer.frame_post_draw
-		check(root.get_visible_rect().encloses(grid.get_global_rect()), "the inventory fits the rendered window")
+		check(root.get_visible_rect().encloses(grid.get_parent().get_global_rect()),
+			"the grid and inventory information fit the rendered window")
 	var source := -1
 	for slot in actor.inventory.stacks:
 		var item: Vector3i = actor.inventory.stacks[slot]
@@ -872,8 +909,7 @@ func _check_inventory(game: Node, rendered: bool) -> void:
 	game.pitch = -0.78
 	await frames(5)
 	await process_frame
-	check(game.hud_pickup.text.contains("Shotgun") and game.hud_pickup.text.contains("8 loaded"),
-		"the weapon pickup prompt shows its load")
+	await _check_pickup_info(game, "Shotgun", "8 loaded")
 	_send_key(KEY_F, true)
 	_send_key(KEY_F, false)
 	Input.flush_buffered_events()
@@ -901,7 +937,7 @@ func _check_medkit(game: Node, actor: Arena.Actor, arena: Arena, grid: Control) 
 	game.yaw = atan2(-direction.x, -direction.z)
 	game.pitch = asin(direction.y)
 	await frames(4)
-	check(game.hud_pickup.text.contains("Medkit"), "the interaction prompt names the medkit")
+	await _check_pickup_info(game, "Medkit")
 	_send_key(KEY_F, true)
 	_send_key(KEY_F, false)
 	Input.flush_buffered_events()
@@ -978,6 +1014,17 @@ func _send_mouse(button_index: MouseButton, pressed: bool) -> void:
 	Input.parse_input_event(event)
 
 
+func _check_pickup_info(game: Node, item: String, detail := "") -> void:
+	game._escape()
+	await frames(2)
+	await process_frame
+	await process_frame
+	check(game.info_pickup.is_visible_in_tree() and game.info_pickup.text.contains(item)
+		and (detail.is_empty() or game.info_pickup.text.contains(detail)),
+		"the game menu shows the nearby %s pickup" % item)
+	game._escape()
+
+
 func _check_wall_hitmark(game: Node, rendered: bool) -> void:
 	var arena: Arena = game.session.arena
 	var actor := arena.actors[game.session.own]
@@ -1002,6 +1049,17 @@ func _check_wall_hitmark(game: Node, rendered: bool) -> void:
 		var chip := frame.get_pixelv(center + Vector2i(3, 2))
 		var wall := frame.get_pixelv(center + Vector2i(28, 0))
 		check(chip.get_luminance() < wall.get_luminance() - 0.1, "the wall mark is visible in the rendered arena")
+	actor.motor.reset(Vector3(27.25, 0.87, 10))
+	_send_key(KEY_3, true)
+	_send_key(KEY_3, false)
+	await frames(5)
+	var swing_id := arena.next_effect
+	_send_mouse(MOUSE_BUTTON_LEFT, true)
+	_send_mouse(MOUSE_BUTTON_LEFT, false)
+	await frames(5)
+	check(actor.shot_weapon == Arena.Attack.MELEE and arena.hitmarks.has(swing_id)
+		and not arena.traces.has(swing_id) and not game.session.view.traces.has(swing_id),
+		"a melee hit leaves a wall mark without a rendered beam")
 	game.yaw = 0.0
 
 
