@@ -19,6 +19,7 @@ const INTERPOLATION_TICKS := 6.0
 const CORPSE_FALL_SECONDS := 0.52
 const STEP_CAMERA_SECONDS := 0.05
 const DAMAGE_PEAK_SECONDS := 0.045
+const OBJECTIVE_OPACITY := 0.8
 const HITMARK_SHADER = preload("res://game/hitmark.gdshader")
 # Leave the descending camera below the top of the crouched hull.
 const STEP_CAMERA_HEADROOM := 0.17
@@ -59,7 +60,6 @@ var damage_angles := Vector2.ZERO
 var damage_strength := 0.0
 var capture_markers: Array[Label3D] = []
 var extraction_markers: Array[Label3D] = []
-var objective_labels_visible := false
 var displayed_mission: Arena.CarmickMission
 var debug_mobs := OS.is_debug_build() and OS.get_environment("DHGP2_DEBUG_MOBS") == "1"
 
@@ -243,28 +243,14 @@ func _objective_marker(at: Vector3, pad: Mesh, color: Color, named_site: bool) -
 	# Named sites can be over 100 m apart. Keep names legible at any range.
 	label.fixed_size = named_site
 	label.pixel_size = 0.00085 if named_site else 0.016
-	label.modulate = color
-	_set_objective_label_alpha(label)
+	label.modulate = Color(color, OBJECTIVE_OPACITY)
+	label.outline_modulate.a *= OBJECTIVE_OPACITY
 	add_child(label)
-	var surface := _mesh(pad, Color(color, 0.24), label, true)
+	var surface := _mesh(pad, Color(color, 0.24 * OBJECTIVE_OPACITY), label, true)
 	surface.position.y = -2.07
 	surface.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	(surface.material_override as StandardMaterial3D).transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	return label
-
-
-func set_objective_labels_visible(show_labels: bool) -> void:
-	objective_labels_visible = show_labels
-	for marker in capture_markers:
-		_set_objective_label_alpha(marker)
-	for marker in extraction_markers:
-		_set_objective_label_alpha(marker)
-
-
-func _set_objective_label_alpha(label: Label3D) -> void:
-	# The floor zone is a child mesh with its own material.
-	label.modulate.a = float(objective_labels_visible)
-	label.outline_modulate.a = label.modulate.a
 
 
 func _mob_art(actor: Node3D, ranged: bool, npc_template := 0) -> MobArt:

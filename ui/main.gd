@@ -57,6 +57,8 @@ var menu: VBoxContainer
 var hud: Control
 var hud_health: Label
 var hud_ammo: Label
+var hud_speed: Label
+var hud_fps: Label
 var sprite_hud: HalfLifeHud
 var hud_crosshair: Label
 var session_info: VBoxContainer
@@ -275,6 +277,8 @@ func _build_canvas() -> void:
 	sprite_hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hud_health = _hud_counter(Control.PRESET_BOTTOM_LEFT, Vector2(24, -24))
 	hud_ammo = _hud_counter(Control.PRESET_BOTTOM_RIGHT, Vector2(-24, -24))
+	hud_speed = _hud_counter(Control.PRESET_CENTER_BOTTOM, Vector2(0, -24))
+	hud_fps = _hud_counter(Control.PRESET_TOP_RIGHT, Vector2(-24, 24))
 	_build_inventory()
 
 	backdrop = ColorRect.new()
@@ -345,7 +349,6 @@ func _set_inventory(open: bool) -> void:
 	if open:
 		inventory_grid.show_items(session.local_inventory(), session.local_equipped_id())
 		_refresh_help()
-	session.view.set_objective_labels_visible(open)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if open else Input.MOUSE_MODE_CAPTURED
 
 
@@ -381,8 +384,14 @@ func _hud_counter(anchor: int, offset: Vector2) -> Label:
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(panel)
 	panel.set_anchors_and_offsets_preset(anchor, Control.PRESET_MODE_MINSIZE)
-	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN if anchor == Control.PRESET_BOTTOM_RIGHT else Control.GROW_DIRECTION_END
+	panel.grow_vertical = Control.GROW_DIRECTION_END if anchor == Control.PRESET_TOP_RIGHT else Control.GROW_DIRECTION_BEGIN
+	match anchor:
+		Control.PRESET_BOTTOM_LEFT:
+			panel.grow_horizontal = Control.GROW_DIRECTION_END
+		Control.PRESET_CENTER_BOTTOM:
+			panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+		_:
+			panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	panel.position += offset
 	var label := Label.new()
 	label.add_theme_font_size_override("font_size", 16)
@@ -408,8 +417,6 @@ func _show(next: String) -> void:
 	inventory_layer.hide()
 	hud.visible = next == ""
 	backdrop.visible = next != ""
-	if session.view:
-		session.view.set_objective_labels_visible(next == "pause")
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if next == "" else Input.MOUSE_MODE_VISIBLE
 	if session_info.get_parent() != inventory_content:
 		session_info.reparent(inventory_content, false)
@@ -1078,6 +1085,12 @@ func _process(delta: float) -> void:
 	hud_health.text = "%d HP" % health
 	hud_ammo.get_parent().visible = health > 0 and ammo_type != Inventory.Ammo.NONE and not sprite_hud.shows_ammo()
 	hud_ammo.text = "%d / %d" % [loaded, total]
+	var show_counters := not inventory_layer.visible
+	hud_speed.get_parent().visible = show_counters
+	hud_fps.get_parent().visible = show_counters
+	if show_counters:
+		hud_speed.text = "%.0f u/s" % (session.local_speed() / Motor.QUAKE_UNIT)
+		hud_fps.text = "%d FPS" % Engine.get_frames_per_second()
 
 
 func _update_session_info(health: int) -> void:
@@ -1113,8 +1126,6 @@ func _update_session_info(health: int) -> void:
 	if health > 0 and medkits > 0:
 		status.append("%d medkits" % medkits)
 	status.append(held_weapon)
-	status.append("%.0f u/s" % (session.local_speed() / Motor.QUAKE_UNIT))
-	status.append("%d FPS" % Engine.get_frames_per_second())
 	info_status.text = "   |   ".join(status)
 	var pickup := session.aimed_pickup(yaw, pitch) if health > 0 else []
 	info_pickup.visible = not pickup.is_empty()

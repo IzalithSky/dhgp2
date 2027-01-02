@@ -97,6 +97,12 @@ func _run() -> void:
 	check((game.sprite_hud.shows_health() or game.hud_health.text == "100 HP")
 		and _ammo_shown(game, Arena.Attack.REVOLVER, 6) and game.hud_crosshair.is_visible_in_tree()
 		and not game.session_info.is_visible_in_tree(), "gameplay shows health, loaded and total ammo, and the crosshair")
+	check(game.hud_speed.is_visible_in_tree() and game.hud_speed.text == "0 u/s"
+		and game.hud_fps.is_visible_in_tree() and game.hud_fps.text.trim_suffix(" FPS").is_valid_int(),
+		"gameplay shows movement speed and a numeric FPS counter")
+	if rendered:
+		await RenderingServer.frame_post_draw
+		_check_hud_counter_positions(game)
 	if game.half_life:
 		_check_half_life_hud(game)
 		await _check_half_life(game)
@@ -133,7 +139,8 @@ func _run() -> void:
 	_send_key(KEY_S, true)
 	_send_key(KEY_SHIFT, true)
 	await frames(24)
-	check(is_equal_approx(game.session.local_speed(), 9.6), "holding Shift reaches sprint speed in the running game")
+	check(is_equal_approx(game.session.local_speed(), 9.6) and game.hud_speed.text == "320 u/s",
+		"holding Shift reaches sprint speed and updates the speed counter")
 	check(game.view_weapon.sprint_pose.rotation.x < -0.2 and is_equal_approx(game.camera.fov, 90.0),
 		"sprinting lowers the gun at fixed camera FOV")
 	_send_key(KEY_SHIFT, false)
@@ -184,8 +191,8 @@ func _run() -> void:
 	await frames(2)
 	var resume := game.find_child("Resume", true, false) as Button
 	check(not game.hud.is_visible_in_tree() and game.info_status.is_visible_in_tree()
-		and game.info_status.text.ends_with(" FPS") and game.info_help.is_visible_in_tree(),
-		"the game menu shows performance counters and controls")
+		and not game.info_status.text.contains(" FPS") and not game.info_status.text.contains(" u/s")
+		and game.info_help.is_visible_in_tree(), "the game menu shows controls without copying the speed or FPS counters")
 	check(resume != null and resume.has_focus(), "Escape opens the game menu and focuses Resume")
 	if rendered:
 		var resized := Vector2i(1024, 768)
@@ -202,6 +209,9 @@ func _run() -> void:
 	_send_key(KEY_ENTER, false)
 	await frames(3)
 	check(game.hud.is_visible_in_tree(), "resume returns to the running game")
+	if rendered:
+		await RenderingServer.frame_post_draw
+		_check_hud_counter_positions(game)
 	_send_key(KEY_ESCAPE, true)
 	_send_key(KEY_ESCAPE, false)
 	await frames(2)
@@ -227,6 +237,18 @@ func _run() -> void:
 	finish(label)
 
 
+func _check_hud_counter_positions(game: Node) -> void:
+	var viewport := root.get_visible_rect()
+	var speed: Rect2 = game.hud_speed.get_parent().get_global_rect()
+	var fps: Rect2 = game.hud_fps.get_parent().get_global_rect()
+	check(viewport.encloses(speed) and absf(speed.get_center().x - viewport.get_center().x) < 1.0
+		and absf(viewport.end.y - speed.end.y - 24.0) < 1.0,
+		"the speed counter sits at bottom center")
+	check(viewport.encloses(fps) and absf(viewport.end.x - fps.end.x - 24.0) < 1.0
+		and absf(fps.position.y - viewport.position.y - 24.0) < 1.0,
+		"the FPS counter sits at top right")
+
+
 func _check_carmick(game: Node) -> void:
 	game.find_child("Singleplayer", true, false).pressed.emit()
 	var maps := game.find_child("Map", true, false) as OptionButton
@@ -245,13 +267,12 @@ func _check_carmick(game: Node) -> void:
 		game.session.stop()
 		return
 	var markers: Array[Label3D] = game.session.view.capture_markers
-	check(markers.any(func(marker: Label3D): return marker.visible and marker.modulate.a == 0.0),
-		"active capture zones keep their floor pads with hidden floating text")
+	check(markers.any(func(marker: Label3D): return marker.visible and marker.modulate.a > 0.0 and marker.modulate.a < 1.0),
+		"active capture labels are visible and translucent during play")
 	game._escape()
 	await frames(2)
-	check(game.info_objectives.is_visible_in_tree() and game.info_objectives.text.contains("0 / 10")
-		and markers.any(func(marker: Label3D): return marker.visible and marker.modulate.a > 0.0),
-		"the game menu shows the capture goal and active objective labels")
+	check(game.info_objectives.is_visible_in_tree() and game.info_objectives.text.contains("0 / 10"),
+		"the game menu shows the capture goal")
 	game._escape()
 	if OS.get_environment("DHGP2_DEBUG_MOBS") == "1":
 		var shown: Node3D = game.session.view.actors.get(-1)
@@ -801,10 +822,10 @@ func _check_inventory(game: Node, rendered: bool) -> void:
 	await process_frame
 	await process_frame
 	check(game.info_pickup.is_visible_in_tree() and game.info_pickup.text.contains("Shotgun shells")
-		and game.info_help.is_visible_in_tree() and game.info_status.text.ends_with(" FPS"),
-		"the inventory shows the targeted supplies, controls and performance counters (%s, %s, %s, %s)" % [
-			game.info_pickup.is_visible_in_tree(), game.info_pickup.text,
-			game.info_help.is_visible_in_tree(), game.info_status.text])
+		and game.info_help.is_visible_in_tree(), "the inventory shows the targeted supplies and controls")
+	check(not game.hud_speed.is_visible_in_tree() and not game.hud_fps.is_visible_in_tree()
+		and not game.info_status.text.contains(" FPS") and not game.info_status.text.contains(" u/s"),
+		"the inventory omits the speed and FPS counters")
 	game._set_inventory(false)
 	_send_key(KEY_F, true)
 	_send_key(KEY_F, false)

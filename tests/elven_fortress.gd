@@ -95,8 +95,9 @@ func _run() -> void:
 		_check_regional_captures(arena, mission.regions[index], player)
 	session._publish()
 	check(session.view.extraction_markers.size() == 4
-		and session.view.extraction_markers.all(func(marker: Label3D): return marker.visible),
-		"all four extractions are active and marked at the same time")
+		and session.view.extraction_markers.all(func(marker: Label3D):
+			return marker.visible and marker.modulate.a > 0.0 and marker.modulate.a < 1.0),
+		"all four extractions are active and show translucent labels at the same time")
 	var west: Mission = mission.regions[0]
 	player.reset(west.extraction.position + Vector3.UP * 0.9)
 	for tick in Mission.EXTRACTION_TICKS - 1:
