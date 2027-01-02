@@ -60,6 +60,7 @@ var damage_angles := Vector2.ZERO
 var damage_strength := 0.0
 var capture_markers: Array[Label3D] = []
 var extraction_marker: Label3D
+var displayed_mission: Arena.CarmickMission
 var debug_mobs := OS.is_debug_build() and OS.get_environment("DHGP2_DEBUG_MOBS") == "1"
 
 
@@ -183,6 +184,16 @@ static func _advance_pulse(time: float, delta: float, peak: float) -> float:
 
 
 func show_objectives(mission: Arena.CarmickMission, state: Dictionary) -> void:
+	if displayed_mission != mission:
+		for marker in capture_markers:
+			marker.free()
+		capture_markers.clear()
+		if extraction_marker:
+			extraction_marker.free()
+			extraction_marker = null
+		displayed_mission = mission
+	if not mission:
+		return
 	if not extraction_marker:
 		for point: Marker3D in mission.capture_points.get_children():
 			var capture_pad := CylinderMesh.new()

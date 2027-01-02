@@ -38,6 +38,8 @@ var latest_pickups := {}
 var connect_time := 0.0
 var leave_time := 0.0
 var mission_state := {}
+var local_mission: Arena.CarmickMission
+var local_objectives := {}
 
 
 func _ready() -> void:
@@ -126,6 +128,8 @@ func stop(reason := "") -> void:
 	latest_rows.clear()
 	latest_pickups.clear()
 	mission_state.clear()
+	local_mission = null
+	local_objectives = {}
 	ended.emit(reason)
 
 
@@ -236,7 +240,7 @@ func snapshot(tick: int, acknowledged: int, raw_size: int, part: int, last: bool
 	pending_snapshot = [acknowledged, payload[0]]
 	view.push(tick, own, roster, payload[0], payload[1], payload[2])
 	view.audio.receive(payload[3], own)
-	_show_objectives(payload[4])
+	_show_objectives(payload[4], payload[0])
 	latest_pickups = payload[5]
 	view.show_pickups(latest_pickups)
 	view.show_hitmarks(payload[6])
@@ -358,7 +362,7 @@ func _publish() -> void:
 	if view:
 		latest_rows = rows
 		view.push(arena.tick_number, own, roster, rows, shots, arena.traces)
-		_show_objectives(objectives)
+		_show_objectives(objectives, rows)
 		view.show_pickups(arena.pickups)
 		view.show_hitmarks(arena.hitmarks)
 
@@ -379,11 +383,21 @@ func _send_snapshot(state: Array) -> void:
 		part += 1
 
 
-func _show_objectives(objectives: Dictionary) -> void:
+func _show_objectives(objectives: Dictionary, rows: Dictionary) -> void:
 	if objectives.is_empty():
 		return
 	mission_state = objectives
-	view.show_objectives(arena.mission, objectives)
+	local_mission = arena.mission
+	local_objectives = objectives
+	if arena.mission is Arena.FortressMission:
+		local_mission = null
+		local_objectives = {}
+		if rows.has(own):
+			var index: int = arena.mission.region_at(arena.to_global(rows[own][0][0]))
+			if index >= 0:
+				local_mission = arena.mission.regions[index]
+				local_objectives = objectives["regions"][index]
+	view.show_objectives(local_mission, local_objectives)
 
 
 func mission_finished() -> bool:

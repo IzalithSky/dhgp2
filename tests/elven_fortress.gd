@@ -45,11 +45,12 @@ func _run() -> void:
 	session.set_physics_process(false)
 	var mission := arena.mission
 	var player := arena.actors[1].motor
+	var start_region: int = mission.region_at(player.global_position)
 	check(player.grounded and arena.actors.size() == 7 and arena.pickups.size() == 32
-		and mission.capture_points.get_child_count() == 16 and mission.active.size() == 3,
-		"grounded player, six mobs, eight supply sites and three active objectives")
+		and mission.regions.size() == 4 and mission.regions[start_region].active.size() == 3,
+		"the occupied region starts six mobs and three objectives, with supplies at all eight starts")
 	var map := arena.navigation_region.get_navigation_map()
-	var anchor: Vector3 = mission.enemy_spawns.get_node("Crypt").position
+	var anchor: Vector3 = mission.regions[2].enemy_spawns.get_node("Crypt").position
 	for frame in 90:
 		if NavigationServer3D.map_get_iteration_id(map) > 0 \
 				and NavigationServer3D.map_get_closest_point_owner(map, anchor) == arena.navigation_region.get_rid():
@@ -57,8 +58,15 @@ func _run() -> void:
 		await physics_frame
 	for spawn: Vector3 in Fortress.PLAYER_SPAWNS:
 		_check_site(arena, map, anchor, spawn - Vector3.UP * 0.9)
-	for point in mission.capture_points.get_children() + mission.enemy_spawns.get_children() + [mission.extraction]:
-		_check_site(arena, map, anchor, point.position)
+	var point_count := 0
+	for region: Mission in mission.regions:
+		point_count += region.capture_points.get_child_count()
+		check(region.enemy_spawns.get_child_count() == 3 and region.capture_limit == region.capture_points.get_child_count(),
+			"%s has three spawners and requires its own capture points" % region.name)
+		for point in region.capture_points.get_children() + region.enemy_spawns.get_children() + [region.extraction]:
+			check(mission.region_at(point.global_position) == region.get_index(), "%s belongs to %s" % [point.name, region.name])
+			_check_site(arena, map, anchor, point.position)
+	check(point_count == 16, "all original capture sites are distributed across the four regions")
 	_check_gatehouse_clearance(arena)
 	for id in arena.pickups:
 		var at: Vector3 = arena.pickups[id][0]
@@ -70,27 +78,22 @@ func _run() -> void:
 				break
 		check(reachable, "collect supplies from a start at %s" % at)
 
-	var mob := arena.actors[-1] if arena.actors.has(-1) else arena.actors[-4]
-	arena._eliminate(mob)
-	mission.next_wave = arena.tick_number + 1
+	_check_waves(arena)
+	_check_region_boundary(arena)
+	_check_vault_chase(arena, mission.regions[2])
+	var gatehouse: Mission = mission.regions[3]
+	player.reset(Fortress.PLAYER_SPAWNS[7])
 	arena.tick()
-	check(mob.health > 0 and mob.life == 2, "a reinforcement wave refills a vacant enemy slot")
-	for id in arena.actors.keys():
-		if id < 0:
-			arena.remove_actor(id)
-	mission.next_wave = 100000
-	_check_vault_chase(arena, mission)
-	for capture in Mission.CAPTURE_LIMIT:
-		if mission.active.is_empty():
-			break
-		var point := mission.capture_points.get_child(mission.active.keys()[0]) as Marker3D
+	for capture in gatehouse.capture_limit:
+		var point := gatehouse.capture_points.get_child(gatehouse.active.keys()[0]) as Marker3D
 		player.reset(point.position + Vector3.UP * 0.9)
 		for tick in Mission.CAPTURE_TICKS:
 			arena.tick()
-	check(mission.phase == Mission.Phase.EXTRACTION, "ten captures unlock the east entrance")
-	player.reset(Vector3(260, 13.1525, mission.extraction.position.z))
+	check(gatehouse.phase == Mission.Phase.EXTRACTION and mission.regions[0].phase == Mission.Phase.CAPTURE,
+		"completing the gatehouse sites unlocks only the gatehouse extraction")
+	player.reset(Vector3(260, 13.1525, gatehouse.extraction.position.z))
 	for tick in 720:
-		if player.position.x >= mission.extraction.position.x - 1.5:
+		if player.position.x >= gatehouse.extraction.position.x - 1.5:
 			break
 		player.tick(Vector2.RIGHT, 0, false, AABB())
 	for tick in Mission.EXTRACTION_TICKS:
@@ -101,7 +104,8 @@ func _run() -> void:
 	session._publish()
 	game._show("result")
 	game.menu.get_node("Retry").pressed.emit()
-	check(session.arena != arena and session.arena.map_id == MAP_ID and session.arena.mission.captured == 0,
+	check(session.arena != arena and session.arena.map_id == MAP_ID
+		and session.arena.mission.regions.all(func(region: Mission): return region.captured == 0),
 		"retry starts a fresh fortress mission")
 	session.stop()
 	game.queue_free()
@@ -125,18 +129,77 @@ func _run() -> void:
 	finish("Elven Fortress navigation, waves, supplies, extraction, retry and local scenery")
 
 
+func _check_waves(arena: Arena) -> void:
+	var player := arena.actors[1].motor
+	for id in arena.actors.keys():
+		if id < 0:
+			arena.remove_actor(id)
+	for region: Mission in arena.mission.regions:
+		region.next_wave = arena.tick_number + 1
+	player.reset(Vector3(0, 80, 0))
+	arena.tick()
+	check(arena.actors.size() == 1, "no region spawns while the living player is outside the fortress")
+	var west: Mission = arena.mission.regions[0]
+	player.reset(west.enemy_spawns.get_child(0).position + Vector3.UP * 0.9)
+	arena.tick()
+	check(arena.actors.size() == 7 and arena.actors.has_all([-4, -5, -6, -7, -8, -9]),
+		"only the occupied region spawns and its nearest spawner sits out")
+	if not arena.actors.has_all([-4, -7]):
+		return
+	var newly_nearest := arena.actors[-4]
+	var farther := arena.actors[-7]
+	arena._eliminate(newly_nearest)
+	arena._eliminate(farther)
+	player.reset(west.enemy_spawns.get_child(1).position + Vector3.UP * 0.9)
+	west.next_wave = arena.tick_number + 1
+	arena.tick()
+	check(arena.actors.has_all([-1, -2, -3]) and newly_nearest.health == 0 and farther.life == 2,
+		"the wave uses the player's new position, skips the newly nearest spawner and refills the others")
+	for id in arena.actors.keys():
+		if id < 0:
+			arena.remove_actor(id)
+	for region: Mission in arena.mission.regions:
+		region.next_wave = 100000
+
+
+func _check_region_boundary(arena: Arena) -> void:
+	var player := arena.actors[1]
+	var west := arena._ammo_floor(Vector3(-212, 20.5, 13), 2.0) + Vector3.UP * 0.82
+	var player_start := arena._ammo_floor(Vector3(-205, 20.5, 13), 3.0) + Vector3.UP * 0.82
+	player.motor.reset(player_start)
+	arena.add_actor(-1, Arena.Kind.MELEE_AI, west)
+	var mob := arena.actors[-1]
+	arena.tick()
+	check(mob.nav.target_id == 0, "a nearby player across the region boundary is ignored")
+	player.motor.reset(west + Vector3.LEFT * 3)
+	arena.tick()
+	check(mob.nav.target_id == 1, "the mob acquires a player inside its home region")
+	player.motor.reset(player_start)
+	mob.nav.windup_until = arena.tick_number + 5
+	arena.tick()
+	check(mob.nav.target_id == 0 and mob.nav.path.is_empty() and mob.nav.windup_until == 0,
+		"crossing the boundary cancels pursuit and attack windup")
+	for tick in 110:
+		mob.motor.tick(Vector2.RIGHT, 0, false, AABB())
+	check(arena.mission.region_at(mob.motor.global_position) == 0, "mob movement stops at the region seam")
+	arena.remove_actor(-1)
+	for tick in 110:
+		player.motor.tick(Vector2.LEFT, 0, false, AABB())
+	check(arena.mission.region_at(player.motor.global_position) == 0, "players can walk through the same seam")
+
+
 func _check_vault_chase(arena: Arena, mission: Mission) -> void:
 	var player := arena.actors[1]
 	var vault: Marker3D = mission.capture_points.get_node("SouthVault")
-	var colonnade: Marker3D = mission.enemy_spawns.get_node("Colonnade")
+	var crypt: Marker3D = mission.enemy_spawns.get_node("Crypt")
 	player.motor.reset(vault.position + Vector3.UP * 0.9)
 	player.health = Arena.MAX_HEALTH
-	arena.add_actor(-1, Arena.Kind.MELEE_AI, colonnade.position + Vector3.UP * 0.9)
-	for tick in 9000:
+	arena.add_actor(-1, Arena.Kind.MELEE_AI, crypt.position + Vector3.UP * 0.9)
+	for tick in 2400:
 		arena.tick()
 		if player.health < Arena.MAX_HEALTH:
 			break
-	check(player.health < Arena.MAX_HEALTH, "a melee enemy can reach the vault from the colonnade")
+	check(player.health < Arena.MAX_HEALTH, "a melee enemy can follow the route inside its home region")
 	arena.remove_actor(-1)
 	player.health = Arena.MAX_HEALTH
 

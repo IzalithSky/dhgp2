@@ -508,17 +508,20 @@ func _check_runtime_map(server: Session, first: Session, second: Session, map_id
 		and second.latest_rows.has(first.own) and first.latest_rows.has(second.own)), 180)
 	check(joined, "both players join the local map")
 	if joined:
+		var fortress := map_id == Arena.MapId.ELVEN_FORTRESS
 		for client in [first, second]:
 			check(client.arena.map_id == map_id and client.arena.navigation_region.has_node("Masonry")
 				and not client.arena.navigation_region.navigation_mesh
-				and client.mission_state.points.size() == 3 and client.latest_pickups.size() == 32
-				and client.latest_rows.size() == 8, "clients load collision and receive objectives, pickups and mobs")
+				and client.local_objectives.points.size() == 3 and client.latest_pickups.size() == 32
+				and (client.latest_rows.size() in [8, 14] if fortress else client.latest_rows.size() == 8),
+				"clients load collision and receive local objectives, pickups and mobs")
 		var arena := server.arena
+		if fortress:
+			await _check_fortress_regions(server, first, second)
 		for id in arena.actors.keys():
 			if id < 0:
 				arena.remove_actor(id)
 		var player := arena.actors[first.own].motor
-		var fortress := map_id == Arena.MapId.ELVEN_FORTRESS
 		var start := Vector3(295.75, 20.595, -98.5725) if fortress else Vector3(52, 22.3, -107.5)
 		player.reset(start)
 		arena.actors[second.own].motor.reset(Vector3(234, 13.1525, -97.5) if fortress else Vector3(10.75, 29.37, -99))
@@ -548,6 +551,27 @@ func _check_runtime_map(server: Session, first: Session, second: Session, map_id
 	first.stop()
 	second.stop()
 	server.stop()
+
+
+func _check_fortress_regions(server: Session, first: Session, second: Session) -> void:
+	var mission := server.arena.mission as Arena.FortressMission
+	var west := mission.regions[0]
+	var east := mission.regions[3]
+	var one := server.arena.actors[first.own].motor
+	var two := server.arena.actors[second.own].motor
+	one.reset(Arena.Fortress.PLAYER_SPAWNS[0])
+	two.reset(Arena.Fortress.PLAYER_SPAWNS[7])
+	var switched := await _until(func(): return (first.local_mission.name == west.name
+		and second.local_mission.name == east.name and first.mission_state.regions.size() == 4), 60)
+	check(switched, "clients in different fortress regions see their own objectives")
+	east.captured = east.capture_limit - 1
+	var index: int = east.active.keys()[0]
+	east.active[index] = Arena.CarmickMission.CAPTURE_TICKS - 1
+	two.reset(east.capture_points.get_child(index).position + Vector3.UP * 0.9)
+	var unlocked := await _until(func(): return second.view.extraction_marker.visible, 30)
+	check(unlocked and not first.view.extraction_marker.visible
+		and second.local_objectives.phase == Arena.CarmickMission.Phase.EXTRACTION,
+		"one region can show extraction while another shows capture points")
 
 
 func _check_large_snapshot(server: Session, client: Session) -> void:

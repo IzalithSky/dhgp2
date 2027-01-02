@@ -32,7 +32,10 @@ func prepare(render: bool, authoritative: bool) -> bool:
 	nav.detail_sample_distance = 3.0
 	# Keep paths off the raised lips around the vault's pool and pillars.
 	nav.agent_max_climb = 0.3125
-	return build_world(geometry.faces, authoritative, $SpawnerController/EnemySpawns/Crypt.position, nav)
+	var mission := $SpawnerController
+	if authoritative:
+		mission.add_mob_boundaries()
+	return build_world(geometry.faces, authoritative, $SpawnerController/Regions/Vault/EnemySpawns/Crypt.position, nav)
 
 
 func _ready() -> void:

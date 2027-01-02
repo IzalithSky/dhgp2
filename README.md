@@ -94,7 +94,9 @@ export DHGP2_L2PE="/path/to/L2ClientTools/l2tool+pe/L2pe-2.3.3.jar"
 
 Godot reads the dungeon into memory when you enter it. The server builds collision and navigation. Each player reads the same collision plus the local scenery, textures and lights. The dungeon uses 0.0325 Godot metres per Unreal unit, using the skeleton props as a reference for the 1.7 metre players and enemies. The surface exit is sealed for play. Use only installations you have permission to use. See [supported files and reader](docs/source-decisions.md#local-elven-fortress).
 
-Each of the eight starts has ammunition and a medkit. Three of sixteen sites are active at once. Hold each for three seconds, capture ten, then hold the east entrance for five seconds. The two spawners farther from the team fill vacant enemy slots every minute. Eliminated players stay out until the next mission. A team wipe ends the run.
+Each of the eight starts has ammunition and a medkit. The fortress has four regions from west to east: West Towers, Cloister, Vault and Gatehouse. Each region shows up to three of its own capture points at once. Hold each for three seconds and complete every capture in a region to open its extraction. Hold any open extraction for five seconds to win the team's mission.
+
+Each region has three enemy spawners. Its opening wave runs when a living player first enters. Reinforcements are due every minute, and a due wave waits for a living player to enter if the region is empty. At wave time, measure each spawner's distance to the nearest living player in that region. The closest spawner sits out and the other two fill vacant slots. Enemies pursue players within their home region. Eliminated players stay out until the next mission. A team wipe ends the run.
 
 ### Alder Landing
 

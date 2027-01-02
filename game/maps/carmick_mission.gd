@@ -13,10 +13,11 @@ const CAPTURE_RADIUS := 2.0
 const EXTRACTION_HALF_WIDTH := 2.1617
 
 @export var use_point_names := false
+@export var capture_limit := CAPTURE_LIMIT
 
-@onready var capture_points := $CapturePoints
-@onready var extraction: Marker3D = $Extraction
-@onready var enemy_spawns := $EnemySpawns
+@onready var capture_points := get_node_or_null("CapturePoints")
+@onready var extraction := get_node_or_null("Extraction") as Marker3D
+@onready var enemy_spawns := get_node_or_null("EnemySpawns")
 
 var phase := Phase.WAITING
 var captured := 0
@@ -24,6 +25,23 @@ var active: Dictionary[int, int] = {}
 var extraction_ticks := 0
 var remaining_points: Array[int] = []
 var next_wave := 0
+
+
+class Wave:
+	var spawners: Array[Node]
+	var players: Array[Vector3]
+	var spawner_offset: int
+	var region: int
+
+	func _init(markers: Node, occupants: Array[Vector3], offset := 0, region_index := -1) -> void:
+		spawners = markers.get_children()
+		players = occupants
+		spawner_offset = offset
+		region = region_index
+
+
+func waves(players: Array[Vector3], now: int) -> Array[Wave]:
+	return [Wave.new(enemy_spawns, players)] if tick(players, now) else []
 
 
 func tick(players: Array[Vector3], now: int) -> bool:
@@ -48,7 +66,7 @@ func tick(players: Array[Vector3], now: int) -> bool:
 			if active[index] == CAPTURE_TICKS:
 				active.erase(index)
 				captured += 1
-				if captured == CAPTURE_LIMIT:
+				if captured == capture_limit:
 					active.clear()
 					phase = Phase.EXTRACTION
 					break

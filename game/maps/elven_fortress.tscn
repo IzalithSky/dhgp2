@@ -2,6 +2,7 @@
 
 [ext_resource type="Script" path="res://game/maps/elven_fortress.gd" id="1"]
 [ext_resource type="Script" path="res://game/maps/carmick_mission.gd" id="2"]
+[ext_resource type="Script" path="res://game/maps/fortress_mission.gd" id="3"]
 
 [sub_resource type="Environment" id="Dungeon"]
 background_mode = 1
@@ -22,69 +23,138 @@ environment = SubResource("Dungeon")
 [node name="Architecture" type="Node3D" parent="."]
 
 [node name="SpawnerController" type="Node3D" parent="."]
+script = ExtResource("3")
+
+[node name="Regions" type="Node3D" parent="SpawnerController"]
+
+[node name="WestTowers" type="Node3D" parent="SpawnerController/Regions"]
 script = ExtResource("2")
 use_point_names = true
+capture_limit = 3
 
-[node name="CapturePoints" type="Node3D" parent="SpawnerController"]
+[node name="CapturePoints" type="Node3D" parent="SpawnerController/Regions/WestTowers"]
 
-[node name="WestSanctum" type="Marker3D" parent="SpawnerController/CapturePoints"]
+[node name="WestSanctum" type="Marker3D" parent="SpawnerController/Regions/WestTowers/CapturePoints"]
 position = Vector3(-273, 21.6125, 13)
 
-[node name="NorthTower" type="Marker3D" parent="SpawnerController/CapturePoints"]
+[node name="NorthTower" type="Marker3D" parent="SpawnerController/Regions/WestTowers/CapturePoints"]
 position = Vector3(-237.25, 20.5725, -95.875)
 
-[node name="SouthTower" type="Marker3D" parent="SpawnerController/CapturePoints"]
+[node name="SouthTower" type="Marker3D" parent="SpawnerController/Regions/WestTowers/CapturePoints"]
 position = Vector3(-237.25, 20.5725, 125.125)
 
-[node name="SunkenHall" type="Marker3D" parent="SpawnerController/CapturePoints"]
-position = Vector3(-188.5, 9.6525, -42.25)
+[node name="Extraction" type="Marker3D" parent="SpawnerController/Regions/WestTowers"]
+position = Vector3(-273, 21.6125, 55)
 
-[node name="WestGate" type="Marker3D" parent="SpawnerController/CapturePoints"]
-position = Vector3(-146.25, 12.2525, 13)
+[node name="EnemySpawns" type="Node3D" parent="SpawnerController/Regions/WestTowers"]
 
-[node name="Cloister" type="Marker3D" parent="SpawnerController/CapturePoints"]
-position = Vector3(-152.75, 12.7725, 71.5)
-
-[node name="LowerGallery" type="Marker3D" parent="SpawnerController/CapturePoints"]
-position = Vector3(-97.5, 12.2525, 97.5)
-
-[node name="Crypt" type="Marker3D" parent="SpawnerController/CapturePoints"]
-position = Vector3(-45.5, 1.8525, 35.75)
-
-[node name="WestPillars" type="Marker3D" parent="SpawnerController/CapturePoints"]
-position = Vector3(-48.75, 1.8525, -32.5)
-
-[node name="SouthVault" type="Marker3D" parent="SpawnerController/CapturePoints"]
-position = Vector3(0, 3.9325, 100.75)
-
-[node name="Ossuary" type="Marker3D" parent="SpawnerController/CapturePoints"]
-position = Vector3(39, 3.9325, 35.75)
-
-[node name="EastPillars" type="Marker3D" parent="SpawnerController/CapturePoints"]
-position = Vector3(35.75, 1.8525, -32.5)
-
-[node name="EastGallery" type="Marker3D" parent="SpawnerController/CapturePoints"]
-position = Vector3(104, 12.2525, 97.5)
-
-[node name="GuardRoom" type="Marker3D" parent="SpawnerController/CapturePoints"]
-position = Vector3(133.25, 12.2525, 35.75)
-
-[node name="Colonnade" type="Marker3D" parent="SpawnerController/CapturePoints"]
-position = Vector3(201.5, 12.2525, -32.5)
-
-[node name="Gatehouse" type="Marker3D" parent="SpawnerController/CapturePoints"]
-position = Vector3(234, 12.2525, -97.5)
-
-[node name="Extraction" type="Marker3D" parent="SpawnerController"]
-position = Vector3(308.75, 21.6125, -98.5725)
-
-[node name="EnemySpawns" type="Node3D" parent="SpawnerController"]
-
-[node name="Sanctum" type="Marker3D" parent="SpawnerController/EnemySpawns"]
+[node name="WestSanctum" type="Marker3D" parent="SpawnerController/Regions/WestTowers/EnemySpawns"]
 position = Vector3(-273, 21.6125, 13)
 
-[node name="Crypt" type="Marker3D" parent="SpawnerController/EnemySpawns"]
+[node name="NorthTower" type="Marker3D" parent="SpawnerController/Regions/WestTowers/EnemySpawns"]
+position = Vector3(-237.25, 20.5725, -95.875)
+
+[node name="SouthTower" type="Marker3D" parent="SpawnerController/Regions/WestTowers/EnemySpawns"]
+position = Vector3(-237.25, 20.5725, 125.125)
+
+[node name="Cloister" type="Node3D" parent="SpawnerController/Regions"]
+script = ExtResource("2")
+use_point_names = true
+capture_limit = 4
+
+[node name="CapturePoints" type="Node3D" parent="SpawnerController/Regions/Cloister"]
+
+[node name="SunkenHall" type="Marker3D" parent="SpawnerController/Regions/Cloister/CapturePoints"]
+position = Vector3(-188.5, 9.6525, -42.25)
+
+[node name="WestGate" type="Marker3D" parent="SpawnerController/Regions/Cloister/CapturePoints"]
+position = Vector3(-146.25, 12.2525, 13)
+
+[node name="Cloister" type="Marker3D" parent="SpawnerController/Regions/Cloister/CapturePoints"]
+position = Vector3(-152.75, 12.7725, 71.5)
+
+[node name="LowerGallery" type="Marker3D" parent="SpawnerController/Regions/Cloister/CapturePoints"]
+position = Vector3(-97.5, 12.2525, 97.5)
+
+[node name="Extraction" type="Marker3D" parent="SpawnerController/Regions/Cloister"]
+position = Vector3(-112, 13.2925, 120)
+
+[node name="EnemySpawns" type="Node3D" parent="SpawnerController/Regions/Cloister"]
+
+[node name="SunkenHall" type="Marker3D" parent="SpawnerController/Regions/Cloister/EnemySpawns"]
+position = Vector3(-188.5, 9.6525, -42.25)
+
+[node name="WestGate" type="Marker3D" parent="SpawnerController/Regions/Cloister/EnemySpawns"]
+position = Vector3(-146.25, 12.2525, 13)
+
+[node name="LowerGallery" type="Marker3D" parent="SpawnerController/Regions/Cloister/EnemySpawns"]
+position = Vector3(-97.5, 12.2525, 97.5)
+
+[node name="Vault" type="Node3D" parent="SpawnerController/Regions"]
+script = ExtResource("2")
+use_point_names = true
+capture_limit = 6
+
+[node name="CapturePoints" type="Node3D" parent="SpawnerController/Regions/Vault"]
+
+[node name="Crypt" type="Marker3D" parent="SpawnerController/Regions/Vault/CapturePoints"]
 position = Vector3(-45.5, 1.8525, 35.75)
 
-[node name="Colonnade" type="Marker3D" parent="SpawnerController/EnemySpawns"]
+[node name="WestPillars" type="Marker3D" parent="SpawnerController/Regions/Vault/CapturePoints"]
+position = Vector3(-48.75, 1.8525, -32.5)
+
+[node name="SouthVault" type="Marker3D" parent="SpawnerController/Regions/Vault/CapturePoints"]
+position = Vector3(0, 3.9325, 100.75)
+
+[node name="Ossuary" type="Marker3D" parent="SpawnerController/Regions/Vault/CapturePoints"]
+position = Vector3(39, 3.9325, 35.75)
+
+[node name="EastPillars" type="Marker3D" parent="SpawnerController/Regions/Vault/CapturePoints"]
+position = Vector3(35.75, 1.8525, -32.5)
+
+[node name="EastGallery" type="Marker3D" parent="SpawnerController/Regions/Vault/CapturePoints"]
+position = Vector3(104, 12.2525, 97.5)
+
+[node name="Extraction" type="Marker3D" parent="SpawnerController/Regions/Vault"]
+position = Vector3(16, 2.9325, 125)
+
+[node name="EnemySpawns" type="Node3D" parent="SpawnerController/Regions/Vault"]
+
+[node name="Crypt" type="Marker3D" parent="SpawnerController/Regions/Vault/EnemySpawns"]
+position = Vector3(-45.5, 1.8525, 35.75)
+
+[node name="EastPillars" type="Marker3D" parent="SpawnerController/Regions/Vault/EnemySpawns"]
+position = Vector3(35.75, 1.8525, -32.5)
+
+[node name="EastGallery" type="Marker3D" parent="SpawnerController/Regions/Vault/EnemySpawns"]
+position = Vector3(104, 12.2525, 97.5)
+
+[node name="Gatehouse" type="Node3D" parent="SpawnerController/Regions"]
+script = ExtResource("2")
+use_point_names = true
+capture_limit = 3
+
+[node name="CapturePoints" type="Node3D" parent="SpawnerController/Regions/Gatehouse"]
+
+[node name="GuardRoom" type="Marker3D" parent="SpawnerController/Regions/Gatehouse/CapturePoints"]
+position = Vector3(133.25, 12.2525, 35.75)
+
+[node name="Colonnade" type="Marker3D" parent="SpawnerController/Regions/Gatehouse/CapturePoints"]
 position = Vector3(201.5, 12.2525, -32.5)
+
+[node name="Gatehouse" type="Marker3D" parent="SpawnerController/Regions/Gatehouse/CapturePoints"]
+position = Vector3(234, 12.2525, -97.5)
+
+[node name="Extraction" type="Marker3D" parent="SpawnerController/Regions/Gatehouse"]
+position = Vector3(308.75, 21.6125, -98.5725)
+
+[node name="EnemySpawns" type="Node3D" parent="SpawnerController/Regions/Gatehouse"]
+
+[node name="GuardRoom" type="Marker3D" parent="SpawnerController/Regions/Gatehouse/EnemySpawns"]
+position = Vector3(133.25, 12.2525, 35.75)
+
+[node name="Colonnade" type="Marker3D" parent="SpawnerController/Regions/Gatehouse/EnemySpawns"]
+position = Vector3(201.5, 12.2525, -32.5)
+
+[node name="Gatehouse" type="Marker3D" parent="SpawnerController/Regions/Gatehouse/EnemySpawns"]
+position = Vector3(234, 12.2525, -97.5)

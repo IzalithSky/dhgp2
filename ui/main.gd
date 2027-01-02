@@ -993,18 +993,19 @@ func _process(delta: float) -> void:
 			return
 	if get_tree().paused:
 		return
-	var objectives_visible := not objectives.is_empty() and not defeated
+	var local_objectives := session.local_objectives
+	var objectives_visible := not local_objectives.is_empty() and not defeated
 	hud_objectives.get_parent().visible = objectives_visible
 	if objectives_visible:
-		if objectives["phase"] == Arena.CarmickMission.Phase.EXTRACTION:
+		if local_objectives["phase"] == Arena.CarmickMission.Phase.EXTRACTION:
 			hud_objectives.text = "Hold the extraction zone for 5 seconds"
 			if session.arena.map_id == Arena.MapId.UNDEAD_PARISH:
 				hud_objectives.text = "Take the east yard stairs to the church roof  ·  Hold for 5 seconds"
-			elif session.arena.map_id == Arena.MapId.ELVEN_FORTRESS:
-				hud_objectives.text = "Return to the east entrance  ·  Hold for 5 seconds"
 		else:
 			hud_objectives.text = "Capture points  %d / %d  ·  Hold each zone for 3 seconds" % [
-				objectives["captured"], Arena.CarmickMission.CAPTURE_LIMIT]
+				local_objectives["captured"], session.local_mission.capture_limit]
+		if session.arena.map_id == Arena.MapId.ELVEN_FORTRESS:
+			hud_objectives.text = "%s  ·  %s" % [session.local_mission.name.capitalize(), hud_objectives.text]
 	var health := session.local_health()
 	if inventory_layer.visible:
 		if health > 0:

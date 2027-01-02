@@ -10,6 +10,7 @@ const Parish = preload("res://game/maps/undead_parish.gd")
 const Fortress = preload("res://game/maps/elven_fortress.gd")
 const RuntimeRegion = preload("res://game/maps/runtime_region.gd")
 const CarmickMission = preload("res://game/maps/carmick_mission.gd")
+const FortressMission = preload("res://game/maps/fortress_mission.gd")
 const Mob = preload("res://game/mob.gd")
 const CrowdDirector = preload("res://game/crowd_director.gd")
 
@@ -121,6 +122,7 @@ class Actor:
 	var reload_until := 0
 	var shotgun_reload := ShotgunReload.NONE
 	var nav: Mob
+	var home_region := -1
 
 	func cancel_reload() -> void:
 		reload_queued = false
@@ -283,6 +285,8 @@ func add_actor(id: int, kind: int, spawn: Vector3) -> void:
 	var actor := Actor.new()
 	actor.spawn = spawn
 	actor.kind = kind
+	if kind != Kind.PLAYER and mission is FortressMission:
+		actor.home_region = mission.region_at(to_global(spawn))
 	actor.last_command_tick = tick_number
 	if kind == Kind.PLAYER:
 		actor.inventory = Inventory.new()
@@ -295,6 +299,8 @@ func add_actor(id: int, kind: int, spawn: Vector3) -> void:
 		actor.motor.ai_controlled = true
 		actor.motor.step_height = MOB_STEP_HEIGHT
 	add_child(actor.motor)
+	if actor.home_region >= 0:
+		actor.motor.collision_mask |= FortressMission.MOB_BOUNDARY_LAYER
 	actor.motor.solid_body.set_meta("actor_id", id)
 	actors[id] = actor
 	if not _try_spawn(actor):
@@ -426,25 +432,27 @@ func _tick_mission() -> void:
 	for actor in actors.values():
 		if actor.kind == Kind.PLAYER and actor.health > 0:
 			players.append(actor.motor.global_position)
-	if mission.tick(players, tick_number):
-		_spawn_wave(players)
+	for wave in mission.waves(players, tick_number):
+		_spawn_wave(wave)
 	if mission.phase >= CarmickMission.Phase.VICTORY:
 		projectiles.clear()
 		traces.clear()
 
 
-func _spawn_wave(players: Array[Vector3]) -> void:
-	var spawners := mission.enemy_spawns.get_children()
+func _spawn_wave(wave: CarmickMission.Wave) -> void:
 	var closest: Marker3D
 	var closest_distance := INF
-	for marker: Marker3D in spawners:
-		for player in players:
+	for marker: Marker3D in wave.spawners:
+		for player in wave.players:
 			var distance := marker.global_position.distance_squared_to(player)
 			if distance < closest_distance:
 				closest = marker
 				closest_distance = distance
 	var slots_per_spawn := CarmickMission.MELEE_PER_SPAWN + CarmickMission.RANGED_PER_SPAWN
-	for marker: Marker3D in spawners:
+	var spawn_mask := Motor.SOLID_LAYERS
+	if wave.region >= 0:
+		spawn_mask |= FortressMission.MOB_BOUNDARY_LAYER
+	for marker: Marker3D in wave.spawners:
 		if marker == closest:
 			continue
 		var center := to_local(marker.global_position)
@@ -453,12 +461,14 @@ func _spawn_wave(players: Array[Vector3]) -> void:
 			for angle in range(8):
 				candidates.append(center + Vector3(radius, 0, 0).rotated(Vector3.UP, angle * TAU / 8.0))
 		for slot in slots_per_spawn:
-			var id := -1 - marker.get_index() * slots_per_spawn - slot
+			var id := -1 - (wave.spawner_offset + marker.get_index()) * slots_per_spawn - slot
 			if actors.has(id) and actors[id].health > 0:
 				continue
 			while not candidates.is_empty():
 				var at := _wave_spawn_position(candidates.pop_front())
-				if at == Vector3.INF or not _spawn_clear(at, Motor.SOLID_LAYERS):
+				if at == Vector3.INF or not _spawn_clear(at, spawn_mask):
+					continue
+				if wave.region >= 0 and mission.region_at(to_global(at)) != wave.region:
 					continue
 				if actors.has(id):
 					actors[id].spawn = at
@@ -867,7 +877,7 @@ func _mob_melee_goal(actor: Actor, target: Actor) -> Vector3:
 	var crowded := false
 	var reserved := 0
 	for other in actors.values():
-		if other == actor or other.kind != Kind.MELEE_AI or other.health <= 0:
+		if other == actor or other.kind != Kind.MELEE_AI or other.health <= 0 or other.home_region != actor.home_region:
 			continue
 		if Mob.feet(other.motor).distance_squared_to(goal) <= 16.0:
 			crowded = true
@@ -896,13 +906,15 @@ func _mob_melee_goal(actor: Actor, target: Actor) -> Vector3:
 		if reserved & (1 << slot):
 			continue
 		var point := goal + Vector3.BACK.rotated(Vector3.UP, slot * angle_step) * MELEE_SLOT_RADIUS
+		if actor.home_region >= 0 and mission.region_at(point) != actor.home_region:
+			continue
 		var floor_hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(
 			point + Vector3.UP * 0.5, point - Vector3.UP * 0.5, Motor.WORLD_LAYER))
 		if floor_hit.is_empty() or floor_hit.normal.y < Motor.WALKABLE:
 			continue
 		var floor_position: Vector3 = floor_hit.position
 		var center := floor_position + Vector3.UP * (Motor.STANDING_HEIGHT * 0.5 + 0.045)
-		if not _spawn_clear(to_local(center), Motor.SOLID_LAYERS, [actor.motor.solid_body.get_rid()]):
+		if not _spawn_clear(to_local(center), actor.motor.collision_mask, [actor.motor.solid_body.get_rid()]):
 			continue
 		var eye := floor_position + Vector3.UP * (Motor.STANDING_HEIGHT * 0.5 + Motor.EYE.y)
 		var sight := PhysicsRayQueryParameters3D.create(eye, to_global(target.motor.eye_position()), Motor.WORLD_LAYER)
@@ -1123,7 +1135,7 @@ func _mob_side_clearance(motor: Motor, offset: Vector3, mask := Motor.WORLD_LAYE
 		return 0.0
 	var space := get_world_3d().direct_space_state
 	mob_side_probe.shape = motor.hull.shape
-	mob_side_probe.collision_mask = mask
+	mob_side_probe.collision_mask = mask | (motor.collision_mask & FortressMission.MOB_BOUNDARY_LAYER)
 	mob_side_probe.exclude = [motor.solid_body.get_rid()]
 	mob_side_probe.transform = Transform3D(Basis.IDENTITY, motor.global_position + Vector3.UP * 0.02)
 	mob_side_probe.motion = offset
@@ -1140,6 +1152,8 @@ func _mob_target(actor: Actor) -> Actor:
 	var nearest := INF if navigation_region else FIXTURE_AGGRO_RANGE ** 2
 	for target in actors.values():
 		if target.kind != Kind.PLAYER or target.health <= 0:
+			continue
+		if actor.home_region >= 0 and mission.region_at(target.motor.global_position) != actor.home_region:
 			continue
 		var distance := actor.motor.position.distance_squared_to(target.motor.position)
 		if distance < nearest:
