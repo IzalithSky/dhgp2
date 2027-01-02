@@ -277,8 +277,8 @@ func _build_canvas() -> void:
 	sprite_hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hud_health = _hud_counter(Control.PRESET_BOTTOM_LEFT, Vector2(24, -24))
 	hud_ammo = _hud_counter(Control.PRESET_BOTTOM_RIGHT, Vector2(-24, -24))
-	hud_speed = _hud_counter(Control.PRESET_CENTER_BOTTOM, Vector2(0, -24))
-	hud_fps = _hud_counter(Control.PRESET_TOP_RIGHT, Vector2(-24, 24))
+	hud_speed = _hud_counter(Control.PRESET_CENTER_BOTTOM, Vector2(0, -24), false)
+	hud_fps = _hud_counter(Control.PRESET_TOP_RIGHT, Vector2(-24, 24), false)
 	_build_inventory()
 
 	backdrop = ColorRect.new()
@@ -379,8 +379,10 @@ func _build_damage_flash() -> void:
 	damage_flash.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 
-func _hud_counter(anchor: int, offset: Vector2) -> Label:
+func _hud_counter(anchor: int, offset: Vector2, show_background := true) -> Label:
 	var panel := PanelContainer.new()
+	if not show_background:
+		panel.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(panel)
 	panel.set_anchors_and_offsets_preset(anchor, Control.PRESET_MODE_MINSIZE)
