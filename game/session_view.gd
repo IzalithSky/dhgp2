@@ -59,7 +59,7 @@ var damage_time := 1.0
 var damage_angles := Vector2.ZERO
 var damage_strength := 0.0
 var capture_markers: Array[Label3D] = []
-var extraction_marker: Label3D
+var extraction_markers: Array[Label3D] = []
 var displayed_mission: Arena.CarmickMission
 var debug_mobs := OS.is_debug_build() and OS.get_environment("DHGP2_DEBUG_MOBS") == "1"
 
@@ -183,18 +183,15 @@ static func _advance_pulse(time: float, delta: float, peak: float) -> float:
 	return minf(delta, peak) if time == 0.0 else minf(time + delta, 1.0)
 
 
-func show_objectives(mission: Arena.CarmickMission, state: Dictionary) -> void:
+func show_capture_points(mission: Arena.CarmickMission, state: Dictionary) -> void:
 	if displayed_mission != mission:
 		for marker in capture_markers:
 			marker.free()
 		capture_markers.clear()
-		if extraction_marker:
-			extraction_marker.free()
-			extraction_marker = null
 		displayed_mission = mission
 	if not mission:
 		return
-	if not extraction_marker:
+	if capture_markers.is_empty():
 		for point: Marker3D in mission.capture_points.get_children():
 			var capture_pad := CylinderMesh.new()
 			capture_pad.top_radius = Arena.CarmickMission.CAPTURE_RADIUS
@@ -202,11 +199,6 @@ func show_objectives(mission: Arena.CarmickMission, state: Dictionary) -> void:
 			capture_pad.height = 0.04
 			capture_markers.append(_objective_marker(point.global_position, capture_pad,
 				Color("#72dafa"), mission.use_point_names))
-		var pad := BoxMesh.new()
-		var width := Arena.CarmickMission.EXTRACTION_HALF_WIDTH * 2.0
-		pad.size = Vector3(width, 0.04, width)
-		extraction_marker = _objective_marker(mission.extraction.global_position, pad,
-			Color("#aaf288"), mission.use_point_names)
 	var points: Dictionary = state["points"]
 	for index in capture_markers.size():
 		var marker := capture_markers[index]
@@ -219,9 +211,29 @@ func show_objectives(mission: Arena.CarmickMission, state: Dictionary) -> void:
 				marker.text = title
 			else:
 				marker.text = "%s  ·  %d%%" % [title, points[index] * 100.0 / Arena.CarmickMission.CAPTURE_TICKS]
-	extraction_marker.visible = state["phase"] == Arena.CarmickMission.Phase.EXTRACTION
-	if extraction_marker.visible:
-		extraction_marker.text = "Extraction  ·  %d%%" % [state["extraction"] * 100.0 / Arena.CarmickMission.EXTRACTION_TICKS]
+
+
+func show_extractions(mission: Arena.CarmickMission, state: Dictionary) -> void:
+	var missions: Array[Arena.CarmickMission] = [mission]
+	var states: Array = [state]
+	var regional := mission is Arena.FortressMission
+	if regional:
+		missions = mission.regions
+		states = state["regions"]
+	if extraction_markers.is_empty():
+		var pad := BoxMesh.new()
+		var width := Arena.CarmickMission.EXTRACTION_HALF_WIDTH * 2.0
+		pad.size = Vector3(width, 0.04, width)
+		for region in missions:
+			extraction_markers.append(_objective_marker(region.extraction.global_position, pad,
+				Color("#aaf288"), region.use_point_names))
+	for index in extraction_markers.size():
+		var marker := extraction_markers[index]
+		var objective: Dictionary = states[index]
+		marker.visible = objective["phase"] == Arena.CarmickMission.Phase.EXTRACTION
+		if marker.visible:
+			var title := "%s Extraction" % missions[index].name.capitalize() if regional else "Extraction"
+			marker.text = "%s  ·  %d%%" % [title, objective["extraction"] * 100.0 / Arena.CarmickMission.EXTRACTION_TICKS]
 
 
 func _objective_marker(at: Vector3, pad: Mesh, color: Color, named_site: bool) -> Label3D:

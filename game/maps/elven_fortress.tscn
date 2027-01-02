@@ -30,7 +30,6 @@ script = ExtResource("3")
 [node name="WestTowers" type="Node3D" parent="SpawnerController/Regions"]
 script = ExtResource("2")
 use_point_names = true
-capture_limit = 3
 
 [node name="CapturePoints" type="Node3D" parent="SpawnerController/Regions/WestTowers"]
 
@@ -42,6 +41,27 @@ position = Vector3(-237.25, 20.5725, -95.875)
 
 [node name="SouthTower" type="Marker3D" parent="SpawnerController/Regions/WestTowers/CapturePoints"]
 position = Vector3(-237.25, 20.5725, 125.125)
+
+[node name="Crossing" type="Marker3D" parent="SpawnerController/Regions/WestTowers/CapturePoints"]
+position = Vector3(-228, 20.5724, 13)
+
+[node name="NorthLanding" type="Marker3D" parent="SpawnerController/Regions/WestTowers/CapturePoints"]
+position = Vector3(-235, 20.5725, -68)
+
+[node name="NorthOctagon" type="Marker3D" parent="SpawnerController/Regions/WestTowers/CapturePoints"]
+position = Vector3(-265, 21.6124, -38)
+
+[node name="NorthRamp" type="Marker3D" parent="SpawnerController/Regions/WestTowers/CapturePoints"]
+position = Vector3(-232, 20.5724, -45)
+
+[node name="SouthLanding" type="Marker3D" parent="SpawnerController/Regions/WestTowers/CapturePoints"]
+position = Vector3(-236, 20.5724, 84)
+
+[node name="SouthRamp" type="Marker3D" parent="SpawnerController/Regions/WestTowers/CapturePoints"]
+position = Vector3(-228, 20.5724, 53)
+
+[node name="WestAlcove" type="Marker3D" parent="SpawnerController/Regions/WestTowers/CapturePoints"]
+position = Vector3(-303, 24.2124, 13)
 
 [node name="Extraction" type="Marker3D" parent="SpawnerController/Regions/WestTowers"]
 position = Vector3(-273, 21.6125, 55)
@@ -60,7 +80,6 @@ position = Vector3(-237.25, 20.5725, 125.125)
 [node name="Cloister" type="Node3D" parent="SpawnerController/Regions"]
 script = ExtResource("2")
 use_point_names = true
-capture_limit = 4
 
 [node name="CapturePoints" type="Node3D" parent="SpawnerController/Regions/Cloister"]
 
@@ -75,6 +94,24 @@ position = Vector3(-152.75, 12.7725, 71.5)
 
 [node name="LowerGallery" type="Marker3D" parent="SpawnerController/Regions/Cloister/CapturePoints"]
 position = Vector3(-97.5, 12.2525, 97.5)
+
+[node name="CloisterAnnex" type="Marker3D" parent="SpawnerController/Regions/Cloister/CapturePoints"]
+position = Vector3(-203, 12.7724, 93)
+
+[node name="EastPassage" type="Marker3D" parent="SpawnerController/Regions/Cloister/CapturePoints"]
+position = Vector3(-99, 12.2524, -19)
+
+[node name="GateAnnex" type="Marker3D" parent="SpawnerController/Regions/Cloister/CapturePoints"]
+position = Vector3(-151, 12.2524, -7)
+
+[node name="HallLanding" type="Marker3D" parent="SpawnerController/Regions/Cloister/CapturePoints"]
+position = Vector3(-180, 9.6524, -56)
+
+[node name="NorthAnnex" type="Marker3D" parent="SpawnerController/Regions/Cloister/CapturePoints"]
+position = Vector3(-170, 9.6525, -86)
+
+[node name="SouthPassage" type="Marker3D" parent="SpawnerController/Regions/Cloister/CapturePoints"]
+position = Vector3(-132, 12.2524, 130)
 
 [node name="Extraction" type="Marker3D" parent="SpawnerController/Regions/Cloister"]
 position = Vector3(-112, 13.2925, 120)
@@ -93,7 +130,6 @@ position = Vector3(-97.5, 12.2525, 97.5)
 [node name="Vault" type="Node3D" parent="SpawnerController/Regions"]
 script = ExtResource("2")
 use_point_names = true
-capture_limit = 6
 
 [node name="CapturePoints" type="Node3D" parent="SpawnerController/Regions/Vault"]
 
@@ -115,6 +151,18 @@ position = Vector3(35.75, 1.8525, -32.5)
 [node name="EastGallery" type="Marker3D" parent="SpawnerController/Regions/Vault/CapturePoints"]
 position = Vector3(104, 12.2525, 97.5)
 
+[node name="LowerAnnex" type="Marker3D" parent="SpawnerController/Regions/Vault/CapturePoints"]
+position = Vector3(78, 12.2524, 46)
+
+[node name="NorthAnnex" type="Marker3D" parent="SpawnerController/Regions/Vault/CapturePoints"]
+position = Vector3(15, 2.8925, -77)
+
+[node name="RoundChamber" type="Marker3D" parent="SpawnerController/Regions/Vault/CapturePoints"]
+position = Vector3(104, 6.0652, -35)
+
+[node name="WestAnnex" type="Marker3D" parent="SpawnerController/Regions/Vault/CapturePoints"]
+position = Vector3(-73, 1.8525, -64)
+
 [node name="Extraction" type="Marker3D" parent="SpawnerController/Regions/Vault"]
 position = Vector3(16, 2.9325, 125)
 
@@ -132,7 +180,6 @@ position = Vector3(104, 12.2525, 97.5)
 [node name="Gatehouse" type="Node3D" parent="SpawnerController/Regions"]
 script = ExtResource("2")
 use_point_names = true
-capture_limit = 3
 
 [node name="CapturePoints" type="Node3D" parent="SpawnerController/Regions/Gatehouse"]
 
@@ -144,6 +191,27 @@ position = Vector3(201.5, 12.2525, -32.5)
 
 [node name="Gatehouse" type="Marker3D" parent="SpawnerController/Regions/Gatehouse/CapturePoints"]
 position = Vector3(234, 12.2525, -97.5)
+
+[node name="EastAnnex" type="Marker3D" parent="SpawnerController/Regions/Gatehouse/CapturePoints"]
+position = Vector3(233, 12.2524, -66)
+
+[node name="EastWatch" type="Marker3D" parent="SpawnerController/Regions/Gatehouse/CapturePoints"]
+position = Vector3(240, 12.2524, 5)
+
+[node name="LowerPassage" type="Marker3D" parent="SpawnerController/Regions/Gatehouse/CapturePoints"]
+position = Vector3(199, 12.2524, 58)
+
+[node name="MainCrossing" type="Marker3D" parent="SpawnerController/Regions/Gatehouse/CapturePoints"]
+position = Vector3(199, 12.2524, 37)
+
+[node name="SouthAnnex" type="Marker3D" parent="SpawnerController/Regions/Gatehouse/CapturePoints"]
+position = Vector3(241, 12.2524, 117)
+
+[node name="SouthChamber" type="Marker3D" parent="SpawnerController/Regions/Gatehouse/CapturePoints"]
+position = Vector3(202, 12.2524, 90)
+
+[node name="WestAnnex" type="Marker3D" parent="SpawnerController/Regions/Gatehouse/CapturePoints"]
+position = Vector3(155, 12.2524, -65)
 
 [node name="Extraction" type="Marker3D" parent="SpawnerController/Regions/Gatehouse"]
 position = Vector3(308.75, 21.6125, -98.5725)

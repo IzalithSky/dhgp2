@@ -516,11 +516,15 @@ func _check_runtime_map(server: Session, first: Session, second: Session, map_id
 				and (client.latest_rows.size() in [8, 14] if fortress else client.latest_rows.size() == 8),
 				"clients load collision and receive local objectives, pickups and mobs")
 		var arena := server.arena
-		if fortress:
-			await _check_fortress_regions(server, first, second)
 		for id in arena.actors.keys():
 			if id < 0:
 				arena.remove_actor(id)
+		if fortress:
+			# Opening waves were checked above. Keep the objective and slope
+			# checks independent of combat as both players change regions.
+			for region: Arena.CarmickMission in arena.mission.regions:
+				region.next_wave = arena.tick_number + Arena.CarmickMission.WAVE_TICKS
+			await _check_fortress_regions(server, first, second)
 		var player := arena.actors[first.own].motor
 		var start := Vector3(295.75, 20.595, -98.5725) if fortress else Vector3(52, 22.3, -107.5)
 		player.reset(start)
@@ -535,6 +539,14 @@ func _check_runtime_map(server: Session, first: Session, second: Session, map_id
 			and first.predicted.position.distance_to(player.position) < 0.12
 			and second.latest_rows[first.own][0][0].distance_to(player.position) < 0.12,
 			"slope movement agrees on authority, prediction and remote view")
+		if fortress:
+			var west: Arena.CarmickMission = arena.mission.regions[0]
+			player.reset(west.extraction.position + Vector3.UP * 0.9)
+			west.extraction_ticks = Arena.CarmickMission.EXTRACTION_TICKS - 1
+			var extracted := await _until(func(): return first.mission_finished() and second.mission_finished(), 90)
+			check(extracted and west.phase == Arena.CarmickMission.Phase.VICTORY
+				and arena.mission.regions[3].phase == Arena.CarmickMission.Phase.EXTRACTION,
+				"the team can leave through West Towers while Gatehouse is also open")
 		# Let the headless mixer release both ambience streams before
 		# the last disconnect synchronously rebuilds the server world.
 		for client in [first, second]:
@@ -562,16 +574,25 @@ func _check_fortress_regions(server: Session, first: Session, second: Session) -
 	one.reset(Arena.Fortress.PLAYER_SPAWNS[0])
 	two.reset(Arena.Fortress.PLAYER_SPAWNS[7])
 	var switched := await _until(func(): return (first.local_mission.name == west.name
-		and second.local_mission.name == east.name and first.mission_state.regions.size() == 4), 60)
+		and second.local_mission.name == east.name and first.mission_state.regions.size() == 4), 120)
 	check(switched, "clients in different fortress regions see their own objectives")
 	east.captured = east.capture_limit - 1
 	var index: int = east.active.keys()[0]
 	east.active[index] = Arena.CarmickMission.CAPTURE_TICKS - 1
 	two.reset(east.capture_points.get_child(index).position + Vector3.UP * 0.9)
-	var unlocked := await _until(func(): return second.view.extraction_marker.visible, 30)
-	check(unlocked and not first.view.extraction_marker.visible
-		and second.local_objectives.phase == Arena.CarmickMission.Phase.EXTRACTION,
-		"one region can show extraction while another shows capture points")
+	var unlocked := await _until(func(): return (first.view.extraction_markers[3].visible
+		and second.view.extraction_markers[3].visible), 90)
+	check(unlocked and not first.view.extraction_markers[0].visible
+		and first.local_objectives.phase == Arena.CarmickMission.Phase.CAPTURE,
+		"clients see the open Gatehouse extraction while West Towers still has captures")
+	west.captured = west.capture_limit - 1
+	index = west.active.keys()[0]
+	west.active[index] = Arena.CarmickMission.CAPTURE_TICKS - 1
+	one.reset(west.capture_points.get_child(index).position + Vector3.UP * 0.9)
+	var both_open := func(): return (first.view.extraction_markers[0].visible
+		and first.view.extraction_markers[3].visible and second.view.extraction_markers[0].visible
+		and second.view.extraction_markers[3].visible)
+	check(await _until(both_open, 90), "both open extractions are marked on both clients")
 
 
 func _check_large_snapshot(server: Session, client: Session) -> void:
@@ -628,7 +649,7 @@ func _check_carmick_result(server: Session, client: Session, host_ui: Node, clie
 	mission.active[index] = rules.CAPTURE_TICKS - 1
 	player.reset(mission.capture_points.get_child(index).position + Vector3.UP * 0.87)
 	var unlocked := await _until(func(): return client.mission_state.get("phase") == rules.Phase.EXTRACTION, 30)
-	check(unlocked and client.view.extraction_marker.visible, "the server unlocks extraction on the client")
+	check(unlocked and client.view.extraction_markers[0].visible, "the server unlocks extraction on the client")
 	if not unlocked:
 		return
 	player.reset(mission.extraction.position + Vector3.UP * 0.87)

@@ -397,7 +397,8 @@ func _show_objectives(objectives: Dictionary, rows: Dictionary) -> void:
 			if index >= 0:
 				local_mission = arena.mission.regions[index]
 				local_objectives = objectives["regions"][index]
-	view.show_objectives(local_mission, local_objectives)
+	view.show_capture_points(local_mission, local_objectives)
+	view.show_extractions(arena.mission, objectives)
 
 
 func mission_finished() -> bool:

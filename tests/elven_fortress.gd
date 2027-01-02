@@ -58,15 +58,13 @@ func _run() -> void:
 		await physics_frame
 	for spawn: Vector3 in Fortress.PLAYER_SPAWNS:
 		_check_site(arena, map, anchor, spawn - Vector3.UP * 0.9)
-	var point_count := 0
 	for region: Mission in mission.regions:
-		point_count += region.capture_points.get_child_count()
-		check(region.enemy_spawns.get_child_count() == 3 and region.capture_limit == region.capture_points.get_child_count(),
-			"%s has three spawners and requires its own capture points" % region.name)
+		check(region.enemy_spawns.get_child_count() == 3 and region.capture_limit == 10
+			and region.capture_points.get_child_count() >= region.capture_limit,
+			"%s has three spawners and enough sites for ten captures" % region.name)
 		for point in region.capture_points.get_children() + region.enemy_spawns.get_children() + [region.extraction]:
 			check(mission.region_at(point.global_position) == region.get_index(), "%s belongs to %s" % [point.name, region.name])
 			_check_site(arena, map, anchor, point.position)
-	check(point_count == 16, "all original capture sites are distributed across the four regions")
 	_check_gatehouse_clearance(arena)
 	for id in arena.pickups:
 		var at: Vector3 = arena.pickups[id][0]
@@ -82,15 +80,21 @@ func _run() -> void:
 	_check_region_boundary(arena)
 	_check_vault_chase(arena, mission.regions[2])
 	var gatehouse: Mission = mission.regions[3]
-	player.reset(Fortress.PLAYER_SPAWNS[7])
-	arena.tick()
-	for capture in gatehouse.capture_limit:
-		var point := gatehouse.capture_points.get_child(gatehouse.active.keys()[0]) as Marker3D
-		player.reset(point.position + Vector3.UP * 0.9)
-		for tick in Mission.CAPTURE_TICKS:
-			arena.tick()
-	check(gatehouse.phase == Mission.Phase.EXTRACTION and mission.regions[0].phase == Mission.Phase.CAPTURE,
-		"completing the gatehouse sites unlocks only the gatehouse extraction")
+	_check_regional_captures(arena, gatehouse, player)
+	check(mission.regions[0].phase == Mission.Phase.CAPTURE,
+		"ten captures in Gatehouse open only its extraction")
+	for index in [0, 1, 2]:
+		_check_regional_captures(arena, mission.regions[index], player)
+	session._publish()
+	check(session.view.extraction_markers.size() == 4
+		and session.view.extraction_markers.all(func(marker: Label3D): return marker.visible),
+		"all four extractions are active and marked at the same time")
+	var west: Mission = mission.regions[0]
+	player.reset(west.extraction.position + Vector3.UP * 0.9)
+	for tick in Mission.EXTRACTION_TICKS - 1:
+		arena.tick()
+	check(west.extraction_ticks == Mission.EXTRACTION_TICKS - 1 and gatehouse.extraction_ticks == 0,
+		"holding one extraction leaves the other extraction timers untouched")
 	player.reset(Vector3(260, 13.1525, gatehouse.extraction.position.z))
 	for tick in 720:
 		if player.position.x >= gatehouse.extraction.position.x - 1.5:
@@ -98,7 +102,8 @@ func _run() -> void:
 		player.tick(Vector2.RIGHT, 0, false, AABB())
 	for tick in Mission.EXTRACTION_TICKS:
 		arena.tick()
-	check(mission.phase == Mission.Phase.VICTORY, "walk up the entrance ramp and hold extraction")
+	check(mission.phase == Mission.Phase.VICTORY and west.extraction_ticks == 0,
+		"switching regions resets the old hold, and the first region cleared can still extract")
 	var collider := arena.navigation_region.get_node("Masonry").get_child(0) as CollisionShape3D
 	var collision := (collider.shape as ConcavePolygonShape3D).get_faces()
 	session._publish()
@@ -127,6 +132,23 @@ func _run() -> void:
 	check(skeleton_height > 0.8 and skeleton_height < 0.9, "seated skeleton prop has the calibrated scale")
 	art.free()
 	finish("Elven Fortress navigation, waves, supplies, extraction, retry and local scenery")
+
+
+func _check_regional_captures(arena: Arena, region: Mission, player: Arena.Motor) -> void:
+	var first: Marker3D = region.capture_points.get_child(0)
+	player.reset(first.position + Vector3.UP * 0.9)
+	arena.tick()
+	for captured in range(region.captured, 10):
+		check(region.phase == Mission.Phase.CAPTURE and not region.active.is_empty(),
+			"%s still requires a capture at %d of 10" % [region.name, captured])
+		if region.active.is_empty():
+			break
+		var point: Marker3D = region.capture_points.get_child(region.active.keys()[0])
+		player.reset(point.position + Vector3.UP * 0.9)
+		for tick in Mission.CAPTURE_TICKS:
+			arena.tick()
+	check(region.captured == 10 and region.phase == Mission.Phase.EXTRACTION and region.active.is_empty(),
+		"%s opens its extraction after exactly ten captures" % region.name)
 
 
 func _check_waves(arena: Arena) -> void:
